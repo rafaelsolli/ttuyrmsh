@@ -436,16 +436,25 @@ pub async fn mail_headers(h: AppHandle, id: String) -> Result<Vec<(String, Strin
     mail::headers(&b.http, &t, &id).await.map_err(err)
 }
 
-/// The message as a .eml file in the downloads folder, named by its
-/// subject. Gives where it went.
+/// The message as a .eml file named by its subject: in the downloads
+/// folder, or (`attach`) in a folder of its own under the system's
+/// temporary one, to go out attached to a new e-mail ("Forward as
+/// attachment"). Gives where it went.
 #[tauri::command]
-pub async fn mail_save_eml(h: AppHandle, id: String, subject: String) -> Result<String, String> {
+pub async fn mail_save_eml(h: AppHandle, id: String, subject: String, attach: Option<bool>) -> Result<String, String> {
     use ttuyrmsh_core::share;
     let (b, t) = token(&h).await?;
     let bytes = mail::mime(&b.http, &t, &id).await.map_err(err)?;
     let base: String = subject.chars().map(|c| if c.is_alphanumeric() || " -_.,()".contains(c) { c } else { '_' }).collect::<String>().trim().chars().take(80).collect();
     let name = format!("{}.eml", if base.is_empty() { "message" } else { &base });
-    let path = share::save(&share::downloads_dir().map_err(err)?, &name, &bytes).map_err(err)?;
+    let dir = if attach == Some(true) {
+        let d = std::env::temp_dir().join(format!("ttuyrmsh-forward-{}", std::process::id()));
+        std::fs::create_dir_all(&d).map_err(err)?;
+        d
+    } else {
+        share::downloads_dir().map_err(err)?
+    };
+    let path = share::save(&dir, &name, &bytes).map_err(err)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -671,6 +680,7 @@ fn mime_of(name: &str) -> String {
         "webp" => "image/webp",
         "pdf" => "application/pdf",
         "txt" => "text/plain",
+        "eml" => "message/rfc822",
         "csv" => "text/csv",
         "zip" => "application/zip",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

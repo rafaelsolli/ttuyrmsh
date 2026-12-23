@@ -611,6 +611,7 @@ async function openThread(r, folder) {
     for (const li of $("chats").querySelectorAll(".chat.on")) li.classList.remove("on");
   }
   if (mailbox.open) stashMail();
+  setContext(null); // no "Replying to …" from what was open before
   mailbox.open = { row: r, folder, got: null };
   markMailRows();
   composerToMail(true);
@@ -1314,6 +1315,35 @@ function ignoreMail(r) {
   });
 }
 
+// a subject with Outlook's prefix once
+const prefixed = (pre, subject) => (new RegExp("^" + pre, "i").test(subject || "") ? subject : `${pre} ${subject || ""}`.trim());
+
+// Outlook's "Forward as attachment": a new e-mail with this one as a .eml file
+async function forwardAttached(r) {
+  let path;
+  try {
+    path = await invoke("mail_save_eml", { id: r.id, subject: r.subject || "", attach: true });
+  } catch (e) {
+    return toast(t("Couldn't: {0}", { 0: e }));
+  }
+  newMail();
+  mailTo.subject = prefixed("Fw:", r.subject);
+  attachments = [...attachments.filter((a) => a.path !== path), { path, name: path.split(/[\\/]/).pop(), image: false }];
+  drawAttachments();
+  drawMailTo();
+}
+
+// Outlook's "Resend", on one of yours: a new e-mail with its people, subject
+// and words, to change before it goes (its files are not carried over)
+function sendAgain(r) {
+  const who = (list) => (list || []).map((p) => ({ name: p.name, email: p.email }));
+  newMail();
+  mailTo = { ...mailTo, to: who(r.to_addr), cc: who(r.cc_addr), bcc: who(r.bcc_addr), shown: new Set([...(r.cc_addr?.length ? ["cc"] : []), ...(r.bcc_addr?.length ? ["bcc"] : [])]), subject: r.subject || "" };
+  setEditor(r.html || "");
+  drawMailTo();
+  if (r.files && r.files.length) toast(t("Its files are not attached again: add them if they should go"));
+}
+
 // Outlook's "Stop ignoring", in Deleted Items: what comes to it stays again
 async function unignoreMail(r) {
   try {
@@ -1390,6 +1420,8 @@ function mailMessageMenu(m, anchor) {
     r.conversation && (place === "deleteditems"
       ? { icon: "bell", label: t("Stop ignoring"), act: () => unignoreMail(r) }
       : { icon: "bell-slash", label: t("Ignore conversation"), act: () => ignoreMail(r) }),
+    { icon: "paperclip", label: t("Forward as attachment"), act: () => forwardAttached(r) },
+    r.mine && { icon: "arrow-clockwise", label: t("Send again"), act: () => sendAgain(r) },
     "-",
     place === "junkemail"
       ? { icon: "arrow-u-up-left", label: t("Not junk"), act: () => junkMail(r, false) }
@@ -1800,6 +1832,7 @@ function newMail() {
   }
   if (mailbox.open) stashMail();
   const key = "new:mail";
+  setContext(null); // no "Replying to …" from what was open before
   mailbox.open = { row: { conversation: key, subject: "", people: [], emails: [] }, folder: null, got: [], fresh: true };
   markMailRows();
   composerToMail(true);

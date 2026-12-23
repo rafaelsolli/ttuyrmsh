@@ -106,8 +106,14 @@ Set/GetMailboxJunkEmailConfiguration, and the message to Junk Email; Settings
 unblock checked live on a test mail between the user's own addresses; the
 blocked list came back identical.
 
-Still to do: forward as attachment, send again. Report phishing is left
-out: it reports to Microsoft, which can't be taken back.
+Then Forward as attachment (the message's MIME saved as a .eml in a
+temporary folder, attached to a new e-mail as message/rfc822; sent live
+from the work address to the user's own Gmail, which got the .eml) and
+Send again (yours only: a new e-mail with its people, subject and words to
+change before sending; its files are not carried over, a toast says so).
+
+Left out: Report phishing (it reports to Microsoft, which can't be taken
+back).
 
 ## The order, as Teams'
 

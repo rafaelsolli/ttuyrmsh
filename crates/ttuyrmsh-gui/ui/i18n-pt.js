@@ -1077,4 +1077,7 @@ DICT.pt = {
   "Block {0}? What they send goes straight to Junk Email. Settings › E-mail undoes it.": "Bloquear {0}? O que mandar vai direto para o Lixo Eletrônico. Em Configurações › E-mail dá para desfazer.",
   "Block": "Bloquear",
   "Blocked {0}": "{0} bloqueado",
+  "Forward as attachment": "Encaminhar como anexo",
+  "Send again": "Enviar de novo",
+  "Its files are not attached again: add them if they should go": "Os arquivos dele não vão de novo: anexe-os se devem ir",
 };
