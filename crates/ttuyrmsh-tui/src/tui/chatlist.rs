@@ -132,11 +132,6 @@ impl App {
                     .map(ListRow::Conv),
             );
             rows.extend((0..self.filter_people().len()).map(ListRow::Person));
-            // no chat folders (yet): the e-mail and the task lists still follow
-            if self.filter.is_empty() && self.forwarding.is_none() && self.chat_filter.is_none() {
-                rows.extend(self.mail_rows());
-                rows.extend(self.work_rows());
-            }
             return rows;
         }
         for (n, sec) in self.sections().iter().enumerate() {
@@ -145,10 +140,7 @@ impl App {
                 rows.extend(sec.convs.iter().filter(|&&i| !sec.unread_only || self.unread_or_open(&self.convs[i].id)).map(|&i| ListRow::Conv(i)));
             }
         }
-        // then your e-mail's folders (mail.rs)
-        rows.extend(self.mail_rows());
-        // and your task lists (work.rs)
-        rows.extend(self.work_rows());
+        // (the e-mail and the task lists have boards of their own: boards.rs)
         rows
     }
 
@@ -350,6 +342,8 @@ impl App {
                 self.focus = Focus::NewChat;
             }
             KeyCode::Char('z') => self.compact = !self.compact,
+            KeyCode::Char('e') if self.forwarding.is_none() => self.focus_board(boards::Which::Mail),
+            KeyCode::Char('t') if self.forwarding.is_none() => self.focus_board(boards::Which::Tasks),
             KeyCode::Char('f') if self.forwarding.is_none() => self.cycle_chat_filter(),
             // your status and status message
             KeyCode::Char('s') if self.forwarding.is_none() => self.open_status_menu(),

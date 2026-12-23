@@ -283,7 +283,7 @@ impl App {
         self.work.scroll = if up { self.work.scroll.saturating_sub(3) } else { self.work.scroll + 3 };
     }
 
-    pub(super) const WORK_HINT: &'static str = "↑↓ PgUp/PgDn scroll · o or Enter open on the web · r read again · Esc chats";
+    pub(super) const WORK_HINT: &'static str = "↑↓ PgUp/PgDn scroll · o or Enter open on the web · r read again · Esc the tasks";
 
     pub(super) fn key_work(&mut self, k: KeyEvent) {
         let page = self.chat_area.height.saturating_sub(2).max(1);
@@ -306,7 +306,7 @@ impl App {
                     self.load_work_detail(list, key);
                 }
             }
-            KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => self.focus = Focus::List,
+            KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => self.focus_board(boards::Which::Tasks),
             _ => {}
         }
     }

@@ -73,7 +73,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Answer invitations, new Teams meeting           | ✅ | ✅ | ✅ | — |
 | A meeting's e-mail: when it is and what changed | — Outlook | ✅ | ✅ | — |
 | Call history                                    | ✅ | ✅ | ✅ | — |
-| Task lists: Jira issues, GitHub issues and pull requests | — | ◐ read, set up in the GUI | ✅ | — |
+| Task lists: Jira issues, GitHub issues and pull requests | — | ◐ read (a board under the agenda), set up in the GUI | ✅ | — |
 | Calls and meetings (audio, video, screen)       | ✅ | ◐ meetings, built with calls | ◐ meetings, built with calls | ◐ `ttuyrmsh call --meeting` |
 | Desktop notifications (messages, calls, meetings) | ✅ | ✅ | ✅ | — |
 | Activity (the bell: mentions, reactions, replies, invitations) | ✅ | — | ◐ read here, not marked read in Teams | — |

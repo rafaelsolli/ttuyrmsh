@@ -28,6 +28,7 @@ mod reminders;
 mod calls;
 mod meeting;
 mod work;
+mod boards;
 mod agenda;
 mod talkback;
 mod schedule;
@@ -331,6 +332,9 @@ enum Focus {
     Members,
     /// the calendar (F3)
     Agenda,
+    /// the e-mail's board, the task lists' board (boards.rs)
+    MailBoard,
+    TaskBoard,
 }
 
 /// The people panel of a group chat.
@@ -559,6 +563,8 @@ struct App {
     meeting: Option<meeting::Meeting>,
     /// your task lists (work.rs)
     work: work::WorkState,
+    mail_board: boards::Board,
+    task_board: boards::Board,
     /// ✦ talking to Claude about the open chat, and what only you see
     talkback: talkback::Talkback,
     /// ⏱ Teams' scheduled send
@@ -1007,6 +1013,8 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         agenda: Default::default(),
         meeting: None,
         work: Default::default(),
+        mail_board: Default::default(),
+        task_board: Default::default(),
         talkback: Default::default(),
         sched: Default::default(),
         previews,
@@ -1760,6 +1768,8 @@ impl App {
         }
         match self.focus {
             Focus::List => self.key_list(k),
+            Focus::MailBoard => self.key_board(boards::Which::Mail, k),
+            Focus::TaskBoard => self.key_board(boards::Which::Tasks, k),
             Focus::Filter => self.key_filter(k),
             Focus::Input => self.key_input(k),
             Focus::Messages => self.key_messages(k),
@@ -1781,6 +1791,10 @@ impl App {
         match m.kind {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.shared.is_some() && inside(self.chat_area) => {
                 self.scroll_shared(m.kind == MouseEventKind::ScrollUp);
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.board_at(x, y).is_some() => {
+                let w = self.board_at(x, y).unwrap_or(boards::Which::Mail);
+                self.scroll_board(w, m.kind == MouseEventKind::ScrollUp);
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside(self.agenda.area) => {
                 self.scroll_agenda(m.kind == MouseEventKind::ScrollUp);
@@ -1862,6 +1876,8 @@ impl App {
                 }
                 if self.meeting.as_ref().is_some_and(|m| inside(m.area)) {
                     self.click_meeting(x, y);
+                } else if let Some(w) = self.board_at(x, y) {
+                    self.click_board(w, y);
                 } else if inside(self.agenda.area) {
                     self.click_agenda(x, y);
                 } else if inside(self.list_area) {
@@ -1949,6 +1965,29 @@ impl App {
             Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(f.area());
         let [left, right] =
             Layout::horizontal([Constraint::Length(LIST_WIDTH), Constraint::Min(20)]).areas(main);
+        // under the chats: the e-mail's board, and the tasks' when the agenda
+        // is no pane (else theirs is under the agenda)
+        let tasks_in_pane = !self.agenda.hidden && f.area().width >= agenda::WIDE && self.meeting.is_none();
+        self.mail_board.area = Rect::default();
+        self.task_board.area = Rect::default();
+        let mut left_boards = Vec::new();
+        if self.has_board(boards::Which::Mail) {
+            left_boards.push(boards::Which::Mail);
+        }
+        if self.has_board(boards::Which::Tasks) && !tasks_in_pane {
+            left_boards.push(boards::Which::Tasks);
+        }
+        let mut left = left;
+        let mut drawn_boards = Vec::new();
+        for w in left_boards.into_iter().rev() {
+            let h = self.board_height(w, main.height, 0.3);
+            if left.height < h + 8 {
+                break;
+            }
+            let [rest, board] = Layout::vertical([Constraint::Min(8), Constraint::Length(h)]).areas(left);
+            left = rest;
+            drawn_boards.push((board, w));
+        }
         self.list_area = left;
         self.chat_area = Rect::default();
         self.input_area = Rect::default();
@@ -1958,6 +1997,9 @@ impl App {
         self.more_button = None;
         self.shared_button = None;
         self.draw_list(f, left);
+        for (area, w) in drawn_boards {
+            self.draw_board(f, area, w);
+        }
         // the agenda: a pane when wide, a strip above the chat when not
         self.agenda.area = Rect::default();
         if let Some(m) = self.meeting.as_mut() {
@@ -1990,7 +2032,14 @@ impl App {
             right
         } else if f.area().width >= agenda::WIDE {
             let [chat, pane] = Layout::horizontal([Constraint::Min(20), Constraint::Length(agenda::PANE_WIDTH)]).areas(right);
-            self.draw_agenda(f, pane);
+            if self.has_board(boards::Which::Tasks) {
+                let h = self.board_height(boards::Which::Tasks, pane.height, 0.45);
+                let [ag, tasks] = Layout::vertical([Constraint::Min(8), Constraint::Length(h)]).areas(pane);
+                self.draw_agenda(f, ag);
+                self.draw_board(f, tasks, boards::Which::Tasks);
+            } else {
+                self.draw_agenda(f, pane);
+            }
             chat
         } else if let Some(strip) = self.agenda_strip() {
             let [top, chat] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(right);
@@ -2093,7 +2142,9 @@ impl App {
                 _ if self.forwarding.is_some() && self.focus != Focus::Input => {
                     "FORWARD · ↑↓ pick the chat · / filter · Enter send there · Esc cancel"
                 }
-                Focus::List => "↑↓/jk move · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J join a call that started · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
+                Focus::MailBoard => "E-MAIL · ↑↓ pick · Enter open the folder or the thread · t the tasks · c or Esc the chats",
+                Focus::TaskBoard => "TASKS · ↑↓ pick · Enter open the list or the item · r read the lists again · e the e-mail · c or Esc the chats · (lists are made in the GUI's Settings)",
+                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J join a call that started · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
                 Focus::Filter => "type to filter chats, groups and people (a nickname or the real name) · #tag your tags · Enter open (or start a chat with a person) · Esc clear",
                 Focus::Members => "↑↓ pick · Enter rename / add / chat with them / leave · Delete or x remove someone (twice) · n nickname · # tags (only here) · Esc close",
                 Focus::Search => "type words · ↑↓ pick · Enter open the chat at that message · Ctrl+F (later) back to these results · Esc close",
