@@ -157,6 +157,9 @@ enum Msg {
     MailThread(String, Result<Vec<ttuyrmsh_core::mail::Mail>>),
     MailSent(String, Result<()>),
     MailReload(String),
+    /// something done to a message of this thread (moved, flagged…): read
+    /// the folders and the thread again
+    MailChanged(String),
     /// every `CLOCK`: reminders, scheduled messages, the agenda
     Clock,
     /// someone is calling us
@@ -1244,7 +1247,7 @@ impl App {
     fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Input(ev) => self.on_input(ev),
-            m @ (Msg::MailFolders(_) | Msg::MailThreads(..) | Msg::MailThread(..) | Msg::MailSent(..) | Msg::MailReload(_)) => self.on_mail(m),
+            m @ (Msg::MailFolders(_) | Msg::MailThreads(..) | Msg::MailThread(..) | Msg::MailSent(..) | Msg::MailReload(_) | Msg::MailChanged(_)) => self.on_mail(m),
             Msg::Convs(Ok(list)) => {
                 let keep = self.selected_id();
                 self.convs = list.into_iter().filter(Conversation::is_chat).collect();
@@ -1832,7 +1835,9 @@ impl App {
             MouseEventKind::Down(MouseButton::Right) if inside(self.list_area) && self.forwarding.is_none() => {
                 if let Some(index) = self.list_row_at(y) {
                     self.list_state.select(Some(index));
-                    if let Some(id) = self.selected_id().filter(|id| !is_panel(id)) {
+                    if let Some(ListRow::MailHeader(fi)) = self.selected_row() {
+                        self.open_mail_folder_menu(fi, x, y + 1);
+                    } else if let Some(id) = self.selected_id().filter(|id| !is_panel(id)) {
                         self.open_chat_menu(id, x, y + 1);
                     }
                 }

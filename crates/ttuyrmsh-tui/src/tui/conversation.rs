@@ -343,6 +343,26 @@ impl App {
             self.status = "this message was deleted · h or ⋯ shows what it said".into();
             return;
         }
+        // an e-mail thread: its own actions (the menu's keys), not a chat's
+        if self.open.as_deref().is_some_and(|c| c.starts_with(mail::MAIL_PREFIX)) {
+            use mail::MailAct as A;
+            let act = match k.code {
+                KeyCode::Char('y') => Some(A::CopyText),
+                KeyCode::Char('c') => Some(A::CopyLink),
+                KeyCode::Char('s') => Some(A::Save),
+                KeyCode::Char('d') | KeyCode::Delete => Some(A::Delete),
+                KeyCode::Char('u') => Some(A::Unread),
+                // a chat's keys that mean nothing on an e-mail
+                KeyCode::Char('r' | 'q' | 'f' | 'F' | 'e' | 'h' | 'p' | 'w' | '+' | '1'..='6') => {
+                    self.status = "e-mail: Enter in the box answers all · m or ⋯ has what an e-mail can do".into();
+                    return;
+                }
+                _ => None,
+            };
+            if let Some(a) = act {
+                return self.mail_act(a);
+            }
+        }
         match k.code {
             KeyCode::Up | KeyCode::Char('k') => self.move_message_selection(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_message_selection(1),

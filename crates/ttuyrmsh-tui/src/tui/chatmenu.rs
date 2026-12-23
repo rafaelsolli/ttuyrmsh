@@ -28,6 +28,11 @@ enum Mode {
     /// an agenda event's (its id), and its answers with a message
     Event(String),
     EventMsg(String),
+    /// a mail folder's (the menu's `conv` is the folder's id); its new
+    /// name being typed; emptying it, to say yes to
+    MailFolder,
+    FolderName(String),
+    EmptyAsk,
 }
 
 /// The open menu: for which chat, which one, at which cell.
@@ -82,6 +87,11 @@ pub(super) enum ChatAct {
     EventAnswerText(String, ttuyrmsh_core::calendar::Response),
     EventWeb(String),
     EventDelete(String),
+    FolderAllRead,
+    FolderRename,
+    FolderRenameSave,
+    FolderEmptyAsk,
+    FolderEmpty,
 }
 
 struct Entry {
@@ -110,6 +120,12 @@ impl App {
             Mode::Nick(text) => return vec![entry(format!("nickname: {text}▏"), "Enter", ChatAct::NickSave)],
             Mode::Tags(text) => return vec![entry(format!("tags: {text}▏"), "Enter", ChatAct::TagsSave)],
             Mode::Event(id) => return self.event_entries(id),
+            Mode::MailFolder => return self.mail_folder_entries(conv),
+            Mode::FolderName(text) => return vec![entry(format!("name: {text}▏"), "Enter", ChatAct::FolderRenameSave)],
+            Mode::EmptyAsk => {
+                let (name, total) = self.mail.folders.iter().find(|(f, _)| f.id == conv).map_or((String::new(), 0), |(f, _)| (f.name.clone(), f.total));
+                return vec![entry(format!("Yes: {total} messages of {name} to Deleted Items"), "Y", ChatAct::FolderEmpty), entry("No", "N", ChatAct::FolderEmptyAsk)];
+            }
             Mode::EventMsg(id) => {
                 use ttuyrmsh_core::calendar::Response as R;
                 return vec![
@@ -141,7 +157,7 @@ impl App {
                     })
                     .collect();
             }
-            Mode::Chat | Mode::Sections | Mode::Status | Mode::Note(_) | Mode::Nick(_) | Mode::Tags(_) | Mode::Event(_) | Mode::EventMsg(_) => {}
+            _ => {}
         }
         if *mode == Mode::Sections {
             return self
@@ -189,6 +205,25 @@ impl App {
             return;
         }
         self.chat_menu = Some(ChatMenu { conv, mode: Mode::Chat, sel: 0, x, y, hits: Vec::new(), area: Rect::default() });
+    }
+
+    /// Mail folder `fi`'s menu, by its row.
+    pub(super) fn open_mail_folder_menu(&mut self, fi: usize, x: u16, y: u16) {
+        let Some((f, _)) = self.mail.folders.get(fi) else { return };
+        self.chat_menu = Some(ChatMenu { conv: f.id.clone(), mode: Mode::MailFolder, sel: 0, x, y, hits: Vec::new(), area: Rect::default() });
+    }
+
+    fn mail_folder_entries(&self, id: &str) -> Vec<Entry> {
+        let Some((f, _)) = self.mail.folders.iter().find(|(f, _)| f.id == id) else { return Vec::new() };
+        let mut v = vec![entry("Mark all as read", "U", ChatAct::FolderAllRead)];
+        // Outlook's own folders keep their names, and are not emptied here
+        if f.well_known.is_none() {
+            v.push(entry("Rename folder…", "R", ChatAct::FolderRename));
+            if f.total > 0 {
+                v.push(entry("Empty folder…", "E", ChatAct::FolderEmptyAsk));
+            }
+        }
+        v
     }
 
     /// An agenda event's menu: join, its chat, your answer, Outlook.
@@ -313,10 +348,13 @@ impl App {
 
     /// The menu of the list's selected chat, by its row.
     pub(super) fn open_selected_chat_menu(&mut self) {
-        let Some(id) = self.selected_id().filter(|id| !is_panel(id)) else { return };
         let chips = self.forwarding.is_none() as u16 * 2;
         let row = self.list_state.selected().unwrap_or(0).saturating_sub(self.list_state.offset()) as u16;
         let y = self.list_area.y + 2 + chips + row;
+        if let Some(ListRow::MailHeader(fi)) = self.selected_row() {
+            return self.open_mail_folder_menu(fi, self.list_area.x + 4, y);
+        }
+        let Some(id) = self.selected_id().filter(|id| !is_panel(id)) else { return };
         self.open_chat_menu(id, self.list_area.x + 4, y);
     }
 
@@ -331,20 +369,25 @@ impl App {
         }
         let sel = m.sel.min(items.len() - 1);
         // typing the status message, a nickname or tags: keys are text
-        if let Mode::Note(text) | Mode::Nick(text) | Mode::Tags(text) = &mode {
+        if let Mode::Note(text) | Mode::Nick(text) | Mode::Tags(text) | Mode::FolderName(text) = &mode {
             let mut text = text.clone();
             match k.code {
                 KeyCode::Enter => {
                     let save = match mode {
                         Mode::Nick(_) => ChatAct::NickSave,
                         Mode::Tags(_) => ChatAct::TagsSave,
+                        Mode::FolderName(_) => ChatAct::FolderRenameSave,
                         _ => ChatAct::NoteSave,
                     };
                     return self.chat_act(&conv, save);
                 }
                 KeyCode::Esc => {
                     if let Some(m) = self.chat_menu.as_mut() {
-                        m.mode = if matches!(mode, Mode::Note(_)) { Mode::Status } else { Mode::Chat };
+                        m.mode = match mode {
+                            Mode::Note(_) => Mode::Status,
+                            Mode::FolderName(_) => Mode::MailFolder,
+                            _ => Mode::Chat,
+                        };
                     }
                     return;
                 }
@@ -358,6 +401,7 @@ impl App {
                 m.mode = match mode {
                     Mode::Nick(_) => Mode::Nick(text),
                     Mode::Tags(_) => Mode::Tags(text),
+                    Mode::FolderName(_) => Mode::FolderName(text),
                     _ => Mode::Note(text),
                 };
             }
@@ -385,6 +429,10 @@ impl App {
                 if let Mode::EventMsg(id) = mode {
                     m.mode = Mode::Event(id);
                 }
+                m.sel = 0;
+            }
+            KeyCode::Esc | KeyCode::Left if mode == Mode::EmptyAsk => {
+                m.mode = Mode::MailFolder;
                 m.sel = 0;
             }
             KeyCode::Esc | KeyCode::Left => self.chat_menu = None,
@@ -421,6 +469,9 @@ impl App {
         }
         if act == ChatAct::SeeAll {
             return self.open_pinned_list();
+        }
+        if matches!(act, ChatAct::FolderAllRead | ChatAct::FolderRename | ChatAct::FolderRenameSave | ChatAct::FolderEmptyAsk | ChatAct::FolderEmpty) {
+            return self.mail_folder_act(conv, act);
         }
         if let ChatAct::EventMsgMenu(id) = &act {
             if let Some(m) = self.chat_menu.as_mut() {
@@ -516,9 +567,39 @@ impl App {
                 }
             }
             ChatAct::Sections | ChatAct::SeeAll | ChatAct::NoteEdit | ChatAct::NickEdit | ChatAct::TagsEdit => {}
+            ChatAct::FolderAllRead | ChatAct::FolderRename | ChatAct::FolderRenameSave | ChatAct::FolderEmptyAsk | ChatAct::FolderEmpty => {}
             ChatAct::EventJoin(_) | ChatAct::EventChat(_) | ChatAct::EventAnswer(..) | ChatAct::EventMsgMenu(_) | ChatAct::EventAnswerText(..) | ChatAct::EventWeb(_) | ChatAct::EventDelete(_) => {}
         }
         self.select_id(keep.as_deref());
+    }
+
+    /// A mail folder menu's choice; the changes in Outlook itself.
+    fn mail_folder_act(&mut self, id: &str, act: ChatAct) {
+        let next = match (&act, self.chat_menu.as_ref().map(|m| &m.mode)) {
+            (ChatAct::FolderRename, _) => Some(Mode::FolderName(self.mail.folders.iter().find(|(f, _)| f.id == id).map(|(f, _)| f.name.clone()).unwrap_or_default())),
+            // "No" goes back; the menu's "Empty folder…" asks
+            (ChatAct::FolderEmptyAsk, Some(Mode::EmptyAsk)) => Some(Mode::MailFolder),
+            (ChatAct::FolderEmptyAsk, _) => Some(Mode::EmptyAsk),
+            _ => None,
+        };
+        if let Some(mode) = next {
+            if let Some(m) = self.chat_menu.as_mut() {
+                m.mode = mode;
+                m.sel = 0;
+            }
+            return;
+        }
+        let name = match self.chat_menu.take().map(|m| m.mode) {
+            Some(Mode::FolderName(t)) => t.trim().to_string(),
+            _ => String::new(),
+        };
+        let what = match act {
+            ChatAct::FolderAllRead => mail::FolderAct::AllRead,
+            ChatAct::FolderRenameSave if name.is_empty() => return,
+            ChatAct::FolderRenameSave => mail::FolderAct::Rename(name),
+            _ => mail::FolderAct::Empty,
+        };
+        self.mail_folder_change(id.to_string(), what);
     }
 
     /// Read up to its last message, and a "Mark as unread" cleared, as

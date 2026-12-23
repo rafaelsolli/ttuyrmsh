@@ -154,6 +154,8 @@ enum Act {
     Color(u8),
     Highlight(u8),
     Msg(MsgAct),
+    /// an e-mail's
+    Mail(super::mail::MailAct),
     /// on the selected reminder of the panel
     Rem(super::reminders::RemAct),
     /// the selected reminder's message, in its chat
@@ -281,6 +283,33 @@ impl App {
                     ..item(name, "", Act::Color(i as u8 + 1), true)
                 }))
                 .collect(),
+            Menu::Message if self.open.as_deref().is_some_and(|c| c.starts_with(super::mail::MAIL_PREFIX)) => {
+                use super::mail::MailAct as A;
+                let Some(m) = self.selected_mail() else {
+                    return vec![item("Copy text", "Y", Act::Mail(A::CopyText), true)];
+                };
+                let mine = self.mail_is_mine(&m);
+                let mut v = vec![
+                    item("Copy link", "C", Act::Mail(A::CopyLink), true),
+                    item("Copy text", "Y", Act::Mail(A::CopyText), true),
+                    item(if m.flagged { "Remove from saved" } else { "Save this message" }, "S", Act::Mail(A::Save), true),
+                    item("Delete", "D", Act::Mail(A::Delete), true),
+                    sep(),
+                    item("Mark as unread", "U", Act::Mail(A::Unread), true),
+                    item("Ignore conversation", "I", Act::Mail(A::Ignore), true),
+                    sep(),
+                ];
+                if self.mail_in_junk(&m) {
+                    v.push(item("Not junk", "N", Act::Mail(A::Junk(false)), true));
+                } else if !mine {
+                    v.push(item("Report junk", "J", Act::Mail(A::Junk(true)), true));
+                }
+                if !mine {
+                    v.push(item(&format!("Block {}", m.from.email), "B", Act::Mail(A::Block), !m.from.email.is_empty()));
+                }
+                v.extend([sep(), item("Message details (copy headers)", "H", Act::Mail(A::Details), true), item("Save as file (.eml)", "E", Act::Mail(A::SaveEml), true)]);
+                v
+            }
             Menu::Message => {
                 let Some(m) = self.selected_message() else { return Vec::new() };
                 if m.is_removed() {
@@ -470,6 +499,10 @@ impl App {
             Act::Msg(a) => {
                 self.popup = None;
                 return self.message_act(a);
+            }
+            Act::Mail(a) => {
+                self.popup = None;
+                return self.mail_act(a);
             }
             Act::Rem(a) => {
                 self.popup = None;

@@ -126,3 +126,16 @@ file, print), More actions ▸ (copy text).
 
 Keys, as the chats': F forward, S save, U unread, Del delete. R reply and
 A reply all, as Outlook's.
+
+## In the terminal
+
+An e-mail's ⋯ (m, or right-click): copy link, copy text, save (flag),
+delete, mark as unread, ignore the conversation, report junk or not junk,
+block the sender, message details (its headers to the clipboard) and save as
+file (.eml, in Downloads). Keys, as the chats': s save, u unread, d delete,
+c link, y text; Enter in the box answers all. A chat's keys that mean nothing
+on mail (reply to one, forward, edit, react) say so.
+
+A folder's menu (m on its header, or right-click): mark all as read; your
+own folders also rename and empty (to Deleted Items, after a yes).
+Forwarding, as attachment or not, and printing stay in the app.

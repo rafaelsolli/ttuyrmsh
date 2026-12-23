@@ -150,7 +150,157 @@ fn as_message(m: &Mail, me_mri: &str, me_mail: &str) -> Message {
     }
 }
 
+/// What an e-mail's menu does (the GUI's, docs/mail-actions.md).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum MailAct {
+    /// flag it, or take the flag off
+    Save,
+    Unread,
+    Delete,
+    /// to Junk Email (true), or back to the Inbox
+    Junk(bool),
+    Block,
+    Ignore,
+    CopyLink,
+    CopyText,
+    /// its headers, to the clipboard
+    Details,
+    SaveEml,
+}
+
+/// What a folder's menu does.
+pub(super) enum FolderAct {
+    AllRead,
+    Rename(String),
+    /// its messages to Deleted Items (and its folders')
+    Empty,
+}
+
 impl App {
+    /// A folder menu's change, in Outlook; the folders read again after.
+    pub(super) fn mail_folder_change(&mut self, id: String, what: FolderAct) {
+        self.status = "…".into();
+        let (b, tx) = (self.backend.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let res: Result<String> = async {
+                let t = Self::mail_token(&b).await?;
+                Ok(match what {
+                    FolderAct::AllRead => {
+                        let ids = mail::unread_in(&b.http, &t, &id, 2000).await?;
+                        mail::act(&b.http, &t, &ids, &mail::Act::Read(true)).await?;
+                        format!("{} marked as read", ids.len())
+                    }
+                    FolderAct::Rename(name) => {
+                        mail::rename_folder(&b.http, &t, &id, &name).await?;
+                        format!("renamed {name}, in Outlook too")
+                    }
+                    FolderAct::Empty => {
+                        mail::empty_folder(&b.http, &t, &id, true).await?;
+                        "emptied: its messages are in Deleted Items".into()
+                    }
+                })
+            }
+            .await;
+            let _ = tx.send(Msg::Status(res.unwrap_or_else(|e| format!("Outlook did not take it: {e:#}"))));
+            let _ = tx.send(Msg::MailChanged(String::new()));
+        });
+    }
+
+    /// The selected bubble's e-mail, when it is one of the thread's own (not
+    /// one only quoted in another).
+    pub(super) fn selected_mail(&self) -> Option<Mail> {
+        let ms: i64 = self.selected_message()?.id?.parse().ok()?;
+        self.mail.held.iter().find(|m| m.received.timestamp_millis() == ms).cloned()
+    }
+
+    pub(super) fn mail_is_mine(&self, m: &Mail) -> bool {
+        !m.from.email.is_empty() && m.from.email.eq_ignore_ascii_case(&self.mail.me)
+    }
+
+    pub(super) fn mail_in_junk(&self, m: &Mail) -> bool {
+        self.mail.folders.iter().any(|(f, _)| f.id == m.folder && f.well_known.as_deref() == Some("junkemail"))
+    }
+
+    /// An e-mail menu's choice, on the selected one.
+    pub(super) fn mail_act(&mut self, a: MailAct) {
+        if a == MailAct::CopyText {
+            return self.copy_selected();
+        }
+        let Some(m) = self.selected_mail() else {
+            self.status = "only quoted here: open the message it came in".into();
+            return;
+        };
+        if a == MailAct::CopyLink {
+            self.status = match copy_to_clipboard(&mail::web_link(&m.id)) {
+                Ok(_) => "link copied".into(),
+                Err(e) => format!("copy failed: {e:#}"),
+            };
+            return;
+        }
+        let conv = m.conversation.clone();
+        self.status = "…".into();
+        let (b, tx) = (self.backend.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let res: Result<(String, bool)> = async {
+                let t = Self::mail_token(&b).await?;
+                let one = [m.id.clone()];
+                Ok(match a {
+                    MailAct::Save => {
+                        mail::act(&b.http, &t, &one, &mail::Act::Flag(!m.flagged)).await?;
+                        ((if m.flagged { "removed from saved" } else { "saved (flagged in Outlook)" }).into(), true)
+                    }
+                    MailAct::Unread => {
+                        mail::act(&b.http, &t, &one, &mail::Act::Read(false)).await?;
+                        ("marked as unread".into(), true)
+                    }
+                    MailAct::Delete => {
+                        mail::act(&b.http, &t, &one, &mail::Act::Delete).await?;
+                        ("deleted: in Deleted Items".into(), true)
+                    }
+                    MailAct::Junk(junk) => {
+                        mail::mark_junk(&b.http, &t, &m.id, junk).await?;
+                        ((if junk { "moved to Junk Email" } else { "back in the Inbox" }).into(), true)
+                    }
+                    MailAct::Block => {
+                        ttuyrmsh_core::outlook_settings::block_sender(&b.http, &t, &m.from.email, true).await?;
+                        mail::mark_junk(&b.http, &t, &m.id, true).await?;
+                        (format!("blocked {}: what they send goes to Junk Email (Outlook's options undo it)", m.from.email), true)
+                    }
+                    MailAct::Ignore => {
+                        mail::ignore(&b.http, &t, &m.conversation, true).await?;
+                        ("ignored: it and what comes to it go to Deleted Items".into(), true)
+                    }
+                    MailAct::Details => {
+                        let h = mail::headers(&b.http, &t, &m.id).await?;
+                        let text: String = h.iter().map(|(n, v)| format!("{n}: {v}\n")).collect();
+                        copy_to_clipboard(&text)?;
+                        (format!("its {} headers copied", h.len()), false)
+                    }
+                    MailAct::SaveEml => {
+                        let bytes = mail::mime(&b.http, &t, &m.id).await?;
+                        let base: String = mail::plain_subject(&m.subject).chars().map(|c| if c.is_alphanumeric() || " -_.,()".contains(c) { c } else { '_' }).take(80).collect();
+                        let name = format!("{}.eml", if base.trim().is_empty() { "message" } else { base.trim() });
+                        let path = ttuyrmsh_core::share::save(&ttuyrmsh_core::share::downloads_dir()?, &name, &bytes)?;
+                        (format!("saved in {}", path.display()), false)
+                    }
+                    MailAct::CopyLink | MailAct::CopyText => unreachable!(),
+                })
+            }
+            .await;
+            match res {
+                Ok((said, changed)) => {
+                    let _ = tx.send(Msg::Status(said));
+                    if changed {
+                        let _ = tx.send(Msg::MailChanged(conv));
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Status(format!("Outlook did not take it: {e:#}")));
+                }
+            }
+        });
+    }
+
     async fn mail_token(b: &Backend) -> Result<String> {
         let mut s = b.session.lock().await;
         s.ensure_fresh(&b.http).await?;
@@ -269,6 +419,16 @@ impl App {
                 }
                 Err(e) => self.status = format!("not sent: {e:#}"),
             },
+            Msg::MailChanged(conv) => {
+                // the folders' counts and lists again, and the thread
+                self.mail.last = None;
+                // folded ones are read again when unfolded
+                self.mail.threads.retain(|f, _| !self.collapsed.contains(&format!("{MAIL_PREFIX}{f}")));
+                self.load_mail_folders();
+                if self.open.as_deref() == Some(format!("{MAIL_PREFIX}{conv}").as_str()) {
+                    self.load_mail_thread(&conv);
+                }
+            }
             Msg::MailReload(conv) => {
                 if self.open.as_deref() == Some(format!("{MAIL_PREFIX}{conv}").as_str()) {
                     self.load_mail_thread(&conv);
