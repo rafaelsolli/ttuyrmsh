@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use ttuyrmsh_core::activity::Activity;
 use ttuyrmsh_core::calendar;
 use ttuyrmsh_core::chatsvc::{Conversation, ConversationKind, Message};
-use ttuyrmsh_core::notify::{desktop_alert, desktop_notify};
+use ttuyrmsh_core::notify::{self, desktop_alert, desktop_notify, Mode};
 use ttuyrmsh_core::profiles::Names;
 
 use crate::App;
@@ -90,6 +90,7 @@ pub fn notify_prefs(
     meetings: bool,
     preview: bool,
     dnd: bool,
+    style: String,
     hush: Option<bool>,
     urgent: Option<bool>,
     sounds: Option<bool>,
@@ -109,6 +110,7 @@ pub fn notify_prefs(
             reaction_banner: reactions.as_deref() == Some("banner"),
         };
     }
+    notify::set_mode(Mode::parse(&style).unwrap_or_default());
 }
 
 /// The page tells what it shows (on opening a chat, on focus and blur).
