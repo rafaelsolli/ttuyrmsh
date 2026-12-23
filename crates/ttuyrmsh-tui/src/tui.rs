@@ -165,7 +165,7 @@ enum Msg {
     /// the folders and the thread again
     MailChanged(String),
     /// F5's settings, as Teams and Outlook have them; read them again
-    Settings(Result<ttuyrmsh_core::teams_settings::TeamsSettings>, Box<ttuyrmsh_core::outlook_settings::OutlookSettings>),
+    Settings(Result<ttuyrmsh_core::teams_settings::TeamsSettings>, Box<ttuyrmsh_core::outlook_settings::OutlookSettings>, Option<ttuyrmsh_core::signatures::Signatures>),
     SettingsReload,
     /// every `CLOCK`: reminders, scheduled messages, the agenda
     Clock,
@@ -1504,7 +1504,7 @@ impl App {
                 self.on_events(events);
             }
             Msg::Ring(call) => self.on_ring(call),
-            Msg::Settings(teams, outlook) => self.on_settings(teams, *outlook),
+            Msg::Settings(teams, outlook, sigs) => self.on_settings(teams, *outlook, sigs),
             Msg::SettingsReload => self.reload_settings(),
             Msg::Clock => {
                 self.mail_tick();
