@@ -173,6 +173,49 @@ pub async fn item(http: &Client, cache: &Cache, id: &str, key: &str) -> Result<(
     }
 }
 
+/// List `which` by its id or its name (case ignored).
+pub fn find(cache: &Cache, which: &str) -> Option<WorkList> {
+    let all = lists(cache);
+    all.iter().find(|l| l.id == which).or_else(|| all.iter().find(|l| l.name.eq_ignore_ascii_case(which.trim()))).cloned()
+}
+
+/// Where a list's item is read and changed: Jira's account and site, or
+/// GitHub's token.
+enum Reach {
+    Jira(Jira, String),
+    Github(String),
+}
+
+fn reach(cache: &Cache, id: &str) -> Result<Reach> {
+    let list = get::<WorkList>(cache, LIST, id).context("that list is gone")?;
+    let src = Source::parse(&list.source).context("a list is of Jira or GitHub")?;
+    let q = work::query(src, &list.text())?;
+    if src == Source::Jira {
+        let j = jira(cache, &list.account, q.site.as_deref()).context("set your Jira account first")?;
+        let site = q.site.clone().unwrap_or_else(|| j.site.clone());
+        Ok(Reach::Jira(j, site))
+    } else {
+        Ok(Reach::Github(github(cache, &list.account).context("set your GitHub token first")?))
+    }
+}
+
+/// The moves list `id`'s item `key` can make now: Jira's transitions,
+/// GitHub's close or reopen.
+pub async fn moves(http: &Client, cache: &Cache, id: &str, key: &str) -> Result<Vec<work::Move>> {
+    match reach(cache, id)? {
+        Reach::Jira(j, site) => work::jira_moves(http, work::JiraAuth { site: &j.site, email: &j.email, token: &j.token }, Some(&site), key).await,
+        Reach::Github(token) => Ok(work::github_moves(work::github_is_open(http, &token, key).await?)),
+    }
+}
+
+/// Does `act` to list `id`'s item `key` (seen by the people on it).
+pub async fn act(http: &Client, cache: &Cache, id: &str, key: &str, act: &work::Act) -> Result<()> {
+    match reach(cache, id)? {
+        Reach::Jira(j, site) => work::jira_act(http, work::JiraAuth { site: &j.site, email: &j.email, token: &j.token }, Some(&site), key, act).await,
+        Reach::Github(token) => work::github_act(http, &token, key, act).await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -546,8 +546,166 @@ fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &V
     }
 }
 
+/// Something to do to an issue or pull request.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// a comment (plain text; Jira reads its wiki markup, GitHub Markdown)
+    Comment(String),
+    /// a move: Jira's transition (its id), GitHub's "close" or "reopen"
+    Move(String),
+    /// a pull request's review: "APPROVE", "REQUEST_CHANGES" or "COMMENT", with its text
+    Review(String, String),
+}
+
+/// A move it can make now: (id, name, where it goes).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Move {
+    pub id: String,
+    pub name: String,
+    pub to: String,
+}
+
+fn jira_basic(auth: &JiraAuth<'_>) -> String {
+    format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", auth.email, auth.token)))
+}
+
+async fn jira_send(http: &Client, auth: &JiraAuth<'_>, site: Option<&str>, path: &str, body: Option<Value>) -> Result<Value> {
+    let site = site.unwrap_or(auth.site).trim_end_matches('/');
+    let url = format!("{site}{path}");
+    let req = match &body {
+        Some(b) => http.post(url).json(b),
+        None => http.get(url),
+    };
+    let r = req.header("Authorization", jira_basic(auth)).header("Accept", "application/json").send().await.context("asking Jira")?;
+    let status = r.status();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        bail!("Jira: HTTP {}: {}", status.as_u16(), jira_error(&body));
+    }
+    Ok(body)
+}
+
+async fn gh_send(http: &Client, token: &str, patch: bool, path: String, body: Value) -> Result<Value> {
+    let url = format!("https://api.github.com{path}");
+    let req = if patch { http.patch(url) } else { http.post(url) };
+    let r = req.json(&body).bearer_auth(token).header("Accept", "application/vnd.github+json").header("User-Agent", "ttuyrmsh").send().await.context("asking GitHub")?;
+    let status = r.status();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let why = body["errors"].as_array().into_iter().flatten().filter_map(|e| e.as_str().or(e["message"].as_str())).collect::<Vec<_>>().join("; ");
+        bail!("GitHub: HTTP {}: {}{}", status.as_u16(), body["message"].as_str().unwrap_or(""), if why.is_empty() { String::new() } else { format!(": {why}") });
+    }
+    Ok(body)
+}
+
+/// A Jira issue's transitions now.
+pub async fn jira_moves(http: &Client, auth: JiraAuth<'_>, site: Option<&str>, key: &str) -> Result<Vec<Move>> {
+    let body = jira_send(http, &auth, site, &format!("/rest/api/3/issue/{key}/transitions"), None).await?;
+    Ok(jira_moves_of(&body))
+}
+
+fn jira_moves_of(body: &Value) -> Vec<Move> {
+    body["transitions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| Some(Move { id: t["id"].as_str()?.to_string(), name: t["name"].as_str().unwrap_or("").to_string(), to: t["to"]["name"].as_str().unwrap_or("").to_string() }))
+        .collect()
+}
+
+/// Does `act` to Jira issue `key`.
+pub async fn jira_act(http: &Client, auth: JiraAuth<'_>, site: Option<&str>, key: &str, act: &Act) -> Result<()> {
+    let (path, body) = jira_request(key, act)?;
+    jira_send(http, &auth, site, &path, Some(body)).await.map(|_| ())
+}
+
+fn jira_request(key: &str, act: &Act) -> Result<(String, Value)> {
+    match act {
+        // v2 takes the text as it is (wiki markup), v3 only its document format
+        Act::Comment(text) if !text.trim().is_empty() => Ok((format!("/rest/api/2/issue/{key}/comment"), serde_json::json!({ "body": text }))),
+        Act::Comment(_) => bail!("an empty comment"),
+        Act::Move(id) => Ok((format!("/rest/api/3/issue/{key}/transitions"), serde_json::json!({ "transition": { "id": id } }))),
+        Act::Review(..) => bail!("a Jira issue has no review: comment or move it"),
+    }
+}
+
+/// GitHub's moves for an issue or pull request now open (or not).
+pub fn github_moves(open: bool) -> Vec<Move> {
+    if open {
+        vec![Move { id: "close".into(), name: "Close".into(), to: "closed".into() }]
+    } else {
+        vec![Move { id: "reopen".into(), name: "Reopen".into(), to: "open".into() }]
+    }
+}
+
+/// Whether GitHub's "owner/repo#12" is open.
+pub async fn github_is_open(http: &Client, token: &str, key: &str) -> Result<bool> {
+    let (repo, n) = key.rsplit_once('#').context("not owner/repo#number")?;
+    Ok(gh_get(http, token, format!("/repos/{repo}/issues/{n}")).await?["state"] == "open")
+}
+
+/// Does `act` to GitHub's "owner/repo#12".
+pub async fn github_act(http: &Client, token: &str, key: &str, act: &Act) -> Result<()> {
+    let (patch, path, body) = github_request(key, act)?;
+    gh_send(http, token, patch, path, body).await.map(|_| ())
+}
+
+fn github_request(key: &str, act: &Act) -> Result<(bool, String, Value)> {
+    let (repo, n) = key.rsplit_once('#').context("not owner/repo#number")?;
+    match act {
+        Act::Comment(text) if !text.trim().is_empty() => Ok((false, format!("/repos/{repo}/issues/{n}/comments"), serde_json::json!({ "body": text }))),
+        Act::Comment(_) => bail!("an empty comment"),
+        Act::Move(m) if m == "close" || m == "reopen" => Ok((true, format!("/repos/{repo}/issues/{n}"), serde_json::json!({ "state": if m == "close" { "closed" } else { "open" } }))),
+        Act::Move(m) => bail!("GitHub moves are close and reopen, not {m}"),
+        Act::Review(event, text) => {
+            let event = event.to_uppercase();
+            if !["APPROVE", "REQUEST_CHANGES", "COMMENT"].contains(&event.as_str()) {
+                bail!("a review approves, requests changes or comments");
+            }
+            if event != "APPROVE" && text.trim().is_empty() {
+                bail!("say what, for that review");
+            }
+            let mut body = serde_json::json!({ "event": event });
+            if !text.trim().is_empty() {
+                body["body"] = Value::String(text.clone());
+            }
+            Ok((false, format!("/repos/{repo}/pulls/{n}/reviews"), body))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_each_act_asks() {
+        let (path, body) = jira_request("ABC-1", &Act::Comment("done *here*".into())).unwrap();
+        assert_eq!(path, "/rest/api/2/issue/ABC-1/comment");
+        assert_eq!(body["body"], "done *here*");
+        let (path, body) = jira_request("ABC-1", &Act::Move("31".into())).unwrap();
+        assert_eq!(path, "/rest/api/3/issue/ABC-1/transitions");
+        assert_eq!(body["transition"]["id"], "31");
+        assert!(jira_request("ABC-1", &Act::Comment("  ".into())).is_err());
+        assert!(jira_request("ABC-1", &Act::Review("APPROVE".into(), String::new())).is_err());
+
+        let (patch, path, body) = github_request("acme/app#7", &Act::Move("close".into())).unwrap();
+        assert!(patch);
+        assert_eq!(path, "/repos/acme/app/issues/7");
+        assert_eq!(body["state"], "closed");
+        let (patch, path, body) = github_request("acme/app#7", &Act::Review("approve".into(), String::new())).unwrap();
+        assert!(!patch);
+        assert_eq!(path, "/repos/acme/app/pulls/7/reviews");
+        assert_eq!(body, serde_json::json!({ "event": "APPROVE" }));
+        assert!(github_request("acme/app#7", &Act::Review("REQUEST_CHANGES".into(), String::new())).is_err());
+        let (_, path, _) = github_request("acme/app#7", &Act::Comment("ok".into())).unwrap();
+        assert_eq!(path, "/repos/acme/app/issues/7/comments");
+    }
+
+    #[test]
+    fn jira_transitions_read() {
+        let body = serde_json::json!({ "transitions": [{ "id": "21", "name": "Start", "to": { "name": "In progress" } }] });
+        assert_eq!(jira_moves_of(&body), vec![Move { id: "21".into(), name: "Start".into(), to: "In progress".into() }]);
+    }
+
     use super::*;
     use serde_json::json;
 
