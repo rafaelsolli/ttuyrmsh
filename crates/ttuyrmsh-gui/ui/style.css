@@ -2005,7 +2005,7 @@ body.call-on .meetbar { display: none; }
 .callbar-state { flex: 1; color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .callbar-lobby { display: flex; align-items: center; gap: 8px; color: var(--brand); white-space: nowrap; }
 .callbar .btn { height: 28px; padding: 0 12px; font-size: 13px; }
-.callbar-mic.off { color: #e0566e; }
+.callbar-mic.off, .callbar-cam.off { color: #e0566e; }
 .callbar .callbar-leave { display: inline-flex; align-items: center; gap: 6px; background: #c4314b; border-color: #c4314b; color: #fff; }
 .callbar .callbar-leave:hover { background: #a72840; }
 .callbar-leave .ico { width: 16px; height: 16px; }

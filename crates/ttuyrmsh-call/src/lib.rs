@@ -3,7 +3,8 @@
 
 mod error;
 pub mod log;
-pub mod media;
+pub mod camera;
+mod media;
 pub mod sdp;
 pub mod signal;
 
@@ -38,6 +39,8 @@ pub enum Update {
     Muted(bool),
     /// who waits in the meeting's lobby (names), when it changes
     Lobby(Vec<String>),
+    /// our camera, as it is now
+    Camera(bool),
     Ended(String),
 }
 
@@ -49,6 +52,8 @@ pub struct VideoIn {
     pub shot: Option<std::path::PathBuf>,
     /// and ours sent, from this
     pub send: Option<VideoOut>,
+    /// from the start (else when asked: ToggleCamera)
+    pub camera_on: bool,
 }
 
 /// What whoever shows the call asks of it.
@@ -58,6 +63,8 @@ pub enum Command {
     HangUp,
     /// let in everyone waiting in the lobby (as the organizer)
     AdmitLobby,
+    /// our camera on or off (a call with video in, and a camera to send)
+    ToggleCamera,
 }
 
 /// The asks of a call while it runs.
@@ -147,14 +154,15 @@ async fn place(
     let mut media = media::Media::new(&relay, source)?;
     // before the offer: not a word goes out of a muted microphone
     media.mute(muted);
-    if let Some(v) = video {
-        media.receive_video(v.shot);
-        if let Some(out) = v.send {
-            media.send_video(out);
+    if let Some(v) = &video {
+        media.receive_video(v.shot.clone());
+        if let (Some(out), true) = (&v.send, v.camera_on) {
+            media.send_video(out.clone())?;
         }
     }
+    let camera_out = video.as_ref().and_then(|v| v.send.clone());
+    let takes_video = media.takes_video();
     let offer_sdp = media.offer().await?.signaled.sdp.clone();
-    let sends_video = media.sends_video();
 
     let from = Participant { mri: me.mri.clone(), display_name: me.display_name.clone(), endpoint_id: epid.clone(), participant_id: uuid() };
     let callbacks = CallbackLinks::new(&push.surl, &uuid());
@@ -162,7 +170,7 @@ async fn place(
     let media_leg_id = uuid();
     log.sdp("our offer", &offer_sdp);
     let target = meeting.map_or(Target::Echo, Target::Meeting);
-    let body = signal::epconv_body(&from, &callbacks, &target, &offer_sdp, &media_leg_id, sends_video);
+    let body = signal::epconv_body(&from, &callbacks, &target, &offer_sdp, &media_leg_id, takes_video);
     let conversation = match meeting {
         None => {
             tell(Update::Step("calling the test bot".into()));
@@ -177,7 +185,7 @@ async fn place(
 
     let polling = tokio::spawn(keep_polling(signaling.clone(), conversation.links.get("subscribe").cloned()));
     let on_answer = if meeting.is_some() { OnAnswer::SayMuted(muted) } else { OnAnswer::AddBot(me.echo_thread.as_deref()) };
-    let outcome = run(&mut push, &signaling, &conversation, &from, &callbacks, &mut media, on_answer, length, &mut commands, &log, &media_leg_id, &tell).await;
+    let outcome = run(&mut push, &signaling, &conversation, &from, &callbacks, &mut media, camera_out, on_answer, length, &mut commands, &log, &media_leg_id, &tell).await;
     polling.abort();
     // whatever happened, we leave the call
     if let Ok(url) = conversation.link("leave") {
@@ -223,6 +231,7 @@ async fn run(
     from: &Participant,
     callbacks: &CallbackLinks,
     media: &mut media::Media,
+    camera_out: Option<VideoOut>,
     on_answer: OnAnswer<'_>,
     length: Duration,
     commands: &mut Commands,
@@ -281,6 +290,27 @@ async fn run(
             });
         }
     };
+    // our camera's line and where to say it is on: from the answer
+    let mut camera_at: Option<(String, String)> = None;
+    let mut camera_asks: u32 = 0;
+    let say_camera = |on: bool, media: &media::Media, camera_at: &Option<(String, String)>, ask_at: &Option<String>, asks: &mut u32| {
+        let Some((mid, url)) = camera_at else { return };
+        *asks += 1;
+        let posts = [
+            Some(("our camera", url.clone(), signal::camera_body(mid, on, *asks))),
+            ask_at.as_ref().filter(|_| on).map(|at| {
+                let (w, h) = media.camera_size();
+                ("what our camera sends", at.clone(), signal::send_capabilities_body(mid, w, h, *asks as u64))
+            }),
+        ];
+        log.line(&format!("video: our camera {} on line {mid}", if on { "on" } else { "off" }));
+        let signaling = signaling.clone();
+        tokio::spawn(async move {
+            for (what, url, body) in posts.into_iter().flatten() {
+                let _ = signaling.post(what, &url, Some(&body)).await;
+            }
+        });
+    };
     // who was there as we came in
     if roster_lobby(&conversation.roster, &mut lobby) {
         tell(Update::Lobby(lobby.values().cloned().collect()));
@@ -313,6 +343,22 @@ async fn run(
                             Ok(_) => tell(Update::Step(format!("letting {} in", if name.is_empty() { "a guest" } else { name.as_str() }))),
                             Err(e) => tell(Update::Step(format!("could not let them in: {e:#}"))),
                         }
+                    }
+                }
+                Command::ToggleCamera => {
+                    let Some(out) = &camera_out else {
+                        tell(Update::Step("no camera in this call".into()));
+                        continue;
+                    };
+                    let on = !media.sends_video();
+                    let done: Result<()> = if on { media.send_video(out.clone()) } else { media.stop_video(); Ok(()) };
+                    match done {
+                        Ok(()) => {
+                            log.line(if on { "camera on" } else { "camera off" });
+                            tell(Update::Camera(on));
+                            say_camera(on, &media, &camera_at, &ask_at, &mut camera_asks);
+                        }
+                        Err(e) => tell(Update::Step(format!("the camera: {e:#}"))),
                     }
                 }
                 Command::ToggleMute => {
@@ -397,17 +443,9 @@ async fn run(
                             log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
+                        camera_at = media.camera_mid(sdp).zip(accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string));
                         if media.sends_video() {
-                            match (media.camera_mid(sdp), accepted["links"]["updateMediaDescriptions"].as_str()) {
-                                (Some(mid), Some(url)) => {
-                                    log.line(&format!("video: our camera on line {mid}"));
-                                    let _ = signaling.post("our camera on", url, Some(&signal::camera_on_body(&mid, 1))).await;
-                                    if let Some(at) = &ask_at {
-                                        let _ = signaling.post("what our camera sends", at, Some(&signal::send_capabilities_body(&mid, 640, 360, 1))).await;
-                                    }
-                                }
-                                _ => log.line("video: nowhere to say our camera is on"),
-                            }
+                            say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
                         }
                         if accepted["controllerName"] == "lobby" {
                             tell(Update::Step("in the lobby: someone must let you in".into()));
@@ -442,7 +480,7 @@ async fn run(
                         let (what, link, body) = match media.answer(&offer.sdp, offer.new_peer).await {
                             Ok(sdp) => {
                                 log.sdp("our answer", &sdp);
-                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, media.sends_video()))
+                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, media.takes_video()))
                             }
                             Err(e) => {
                                 log.line("could not answer Teams' offer");

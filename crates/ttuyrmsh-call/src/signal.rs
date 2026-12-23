@@ -355,11 +355,9 @@ pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequen
 /// Adds Teams' test bot to the conversation (after the mixer answered).
 /// Our camera on: the mixer takes a line as sending only when told so
 /// (its SDP alone leaves it receiving, and nobody sees the picture).
-pub fn camera_on_body(mid: &str, request_id: u32) -> Value {
-    json!({ "UpdateMediaDescriptions": { "mediaDescriptions": {
-        "descriptions": [{ "mid": mid, "direction": "sendrecv", "label": "main-video" }],
-        "requestId": request_id,
-    } } })
+pub fn camera_body(mid: &str, on: bool, request_id: u32) -> Value {
+    let line = if on { json!({ "mid": mid, "direction": "sendrecv", "label": "main-video" }) } else { json!({ "mid": mid, "direction": "recvonly" }) };
+    json!({ "UpdateMediaDescriptions": { "mediaDescriptions": { "descriptions": [line], "requestId": request_id } } })
 }
 
 /// What our camera can send: its picture's longer side, 15 a second, one

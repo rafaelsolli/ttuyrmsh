@@ -13,7 +13,7 @@ use libwebrtc::media_stream_track::MediaStreamTrack;
 use libwebrtc::peer_connection::{AnswerOptions, OfferOptions, PeerConnection, PeerConnectionState};
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcConfiguration};
-use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
+use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
 use libwebrtc::stats::RtcStats;
 use libwebrtc::video_source::native::NativeVideoSource;
@@ -54,13 +54,19 @@ pub struct Media {
     video: Option<Arc<video::Received>>,
     /// ours, when we send one: its track, and its producer's switch
     camera: Option<(RtcVideoTrack, Arc<AtomicBool>)>,
+    /// the size it sends
+    camera_size: (u32, u32),
+    /// our camera's line: it is offered sending, a picture or not
+    camera_line: Option<RtpTransceiver>,
 }
 
 /// What our camera line sends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoOut {
     /// a moving test pattern: for tests that must not open the camera
     Pattern,
+    /// the webcam: its number or path, none for the first
+    Camera(Option<String>),
 }
 
 /// A moment's counts, from libwebrtc's stats.
@@ -102,7 +108,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -129,6 +135,11 @@ impl Media {
         self.video = Some(received);
     }
 
+    /// Whether we take video (the others' cameras, and so a camera line).
+    pub fn takes_video(&self) -> bool {
+        self.video.is_some()
+    }
+
     /// Whether our camera line carries a picture.
     pub fn sends_video(&self) -> bool {
         self.camera.is_some()
@@ -136,20 +147,53 @@ impl Media {
 
     /// We send a camera too (and so take the others'): a track on our
     /// camera line, fed by `out`.
-    pub fn send_video(&mut self, out: VideoOut) {
+    pub fn send_video(&mut self, out: VideoOut) -> Result<()> {
         if self.video.is_none() {
             self.receive_video(None);
         }
-        let (w, h) = (640u32, 360u32);
-        let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
-        let track = self.factory.create_video_track("camera", source.clone());
+        if self.camera.is_some() {
+            return Ok(());
+        }
         let running = Arc::new(AtomicBool::new(true));
-        match out {
+        let source = match out {
             VideoOut::Pattern => {
-                tokio::spawn(video::pattern(source, w, h, running.clone()));
+                let (w, h) = (640u32, 360u32);
+                let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
+                tokio::spawn(video::pattern(source.clone(), w, h, running.clone()));
+                self.camera_size = (w, h);
+                source
+            }
+            VideoOut::Camera(device) => {
+                let (w, h) = crate::camera::WANT;
+                let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
+                self.camera_size = crate::camera::start(device, source.clone(), running.clone())?;
+                source
+            }
+        };
+        let track = self.factory.create_video_track("camera", source);
+        if let Some(line) = &self.camera_line {
+            if let Err(e) = line.sender().set_track(Some(MediaStreamTrack::Video(track.clone()))) {
+                running.store(false, Ordering::Relaxed);
+                return Err(anyhow!("the camera: {e}"));
             }
         }
         self.camera = Some((track, running));
+        Ok(())
+    }
+
+    /// Our camera off: the camera closes, its line stays (sending nothing).
+    pub fn stop_video(&mut self) {
+        if let Some((_, running)) = self.camera.take() {
+            running.store(false, Ordering::Relaxed);
+        }
+        if let Some(line) = &self.camera_line {
+            let _ = line.sender().set_track(None);
+        }
+    }
+
+    /// The size our camera sends.
+    pub fn camera_size(&self) -> (u32, u32) {
+        self.camera_size
     }
 
     /// The offer for a new call: one audio line and, if we take video, a
@@ -177,6 +221,9 @@ impl Media {
                 }
                 .map_err(|e| anyhow!("call: video: {e}"))?;
                 t.set_codec_preferences(codecs).map_err(|e| anyhow!("call: video: {e}"))?;
+                if n == 0 {
+                    self.camera_line = Some(t);
+                }
             }
         }
         let offer = self
@@ -329,9 +376,7 @@ impl Drop for Media {
         if let Some(t) = &self.tone {
             t.store(false, Ordering::Relaxed);
         }
-        if let Some((_, running)) = &self.camera {
-            running.store(false, Ordering::Relaxed);
-        }
+        self.stop_video();
         self.peer.on_track(None);
         self.peer.close();
         if let Some(old) = &self.old {

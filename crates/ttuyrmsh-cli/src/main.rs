@@ -113,6 +113,12 @@ enum Cmd {
         /// With --video: send a moving test picture as our camera (a test: the camera stays shut)
         #[arg(long, requires = "video")]
         test_picture: bool,
+        /// With --video: send our webcam (this one: its number, or its path on Linux; bare, the first)
+        #[arg(long, requires = "video", num_args = 0..=1, default_missing_value = "")]
+        camera: Option<String>,
+        /// With --camera or --test-picture: join with it off (c and Enter, or "camera" with --events, turns it on)
+        #[arg(long, requires = "video")]
+        camera_off: bool,
         /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, admit, hangup; its end hangs up)
         #[arg(long)]
         events: bool,
@@ -298,8 +304,13 @@ async fn main() -> Result<()> {
         Cmd::Chats { all, limit } => chats(&http, all, limit).await,
         Cmd::Read { chat, limit } => read(&http, &chat, limit).await,
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, seconds, log, events } => {
-            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send: test_picture.then_some(ttuyrmsh_call::VideoOut::Pattern) });
+        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
+            let send = match (test_picture, camera) {
+                (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
+                (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
+                _ => None,
+            };
+            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send, camera_on: !camera_off });
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
             call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
@@ -1046,6 +1057,7 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                 let command = match line.trim() {
                     "mute" => Command::ToggleMute,
                     "admit" => Command::AdmitLobby,
+                    "camera" => Command::ToggleCamera,
                     "hangup" => Command::HangUp,
                     _ => continue,
                 };
@@ -1061,8 +1073,12 @@ fn call_keys() -> ttuyrmsh_call::Commands {
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { break };
-            // "a" and Enter: let in who waits in the lobby; Enter alone: the microphone
-            let command = if line.trim().eq_ignore_ascii_case("a") { Command::AdmitLobby } else { Command::ToggleMute };
+            // "a" and Enter: let in who waits in the lobby; "c": the camera; Enter alone: the microphone
+            let command = match line.trim().to_ascii_lowercase().as_str() {
+                "a" => Command::AdmitLobby,
+                "c" => Command::ToggleCamera,
+                _ => Command::ToggleMute,
+            };
             if keys.send(command).is_err() {
                 break;
             }
@@ -1084,6 +1100,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Counts(c) => serde_json::json!({ "type": "counts", "sent": c.packets_sent, "received": c.packets_received, "level": c.level_in }),
             Update::Muted(m) => serde_json::json!({ "type": "muted", "muted": m }),
             Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
+            Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
         use std::io::Write;
@@ -1106,6 +1123,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Muted(m) => eprintln!("· microphone {}", if m { "off" } else { "ON" }),
         Update::Lobby(names) if names.is_empty() => eprintln!("· nobody in the lobby now"),
         Update::Lobby(names) => eprintln!("· in the lobby: {} (a and Enter lets them in)", names.iter().map(|n| if n.is_empty() { "a guest" } else { n.as_str() }).collect::<Vec<_>>().join(", ")),
+        Update::Camera(on) => eprintln!("· camera {}", if on { "ON" } else { "off" }),
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }

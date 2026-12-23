@@ -2,7 +2,7 @@
 //! --meeting <link> --events`), a process of its own, so the media stack
 //! (WebRTC) is loaded only while a call runs and never in the GUI. Its
 //! news come as JSON lines, emitted to the page as `call`; the page's asks
-//! go back as words (mute, admit, hangup). The GUI closing closes its
+//! go back as words (mute, camera, admit, hangup). The GUI closing closes its
 //! input: the call hangs up.
 
 use std::io::{BufRead, Write};
@@ -23,7 +23,7 @@ pub fn call_available() -> bool {
         let mut cmd = Command::new(exe);
         cmd.args(["call", "--help"]).stdin(Stdio::null()).stderr(Stdio::null());
         ttuyrmsh_core::system::no_window(&mut cmd);
-        cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--events"))
+        cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--camera-off"))
     })
 }
 
@@ -36,7 +36,8 @@ pub fn call_join(h: AppHandle, url: String, mic: bool) -> Result<(), String> {
     }
     let exe = crate::claude::tui_exe().ok_or("the ttuyrmsh program (it runs calls) isn't installed")?;
     let mut cmd = Command::new(exe);
-    cmd.args(["call", "--meeting", &url, "--events"]);
+    // video in (the others' cameras) and our camera ready, off until asked
+    cmd.args(["call", "--meeting", &url, "--events", "--video", "--camera", "--camera-off"]);
     if mic {
         cmd.arg("--mic");
     }
@@ -61,10 +62,10 @@ pub fn call_join(h: AppHandle, url: String, mic: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// An ask of the running call: "mute" (on/off), "admit", "hangup".
+/// An ask of the running call: "mute", "camera" (on/off), "admit", "hangup".
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
-    if !["mute", "admit", "hangup"].contains(&what.as_str()) {
+    if !["mute", "camera", "admit", "hangup"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }
     let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
