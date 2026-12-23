@@ -449,7 +449,7 @@ pub async fn mail_save_eml(h: AppHandle, id: String, subject: String, attach: Op
     let name = format!("{}.eml", if base.is_empty() { "message" } else { &base });
     let dir = if attach == Some(true) {
         let d = std::env::temp_dir().join(format!("ttuyrmsh-forward-{}", std::process::id()));
-        std::fs::create_dir_all(&d).map_err(err)?;
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
         d
     } else {
         share::downloads_dir().map_err(err)?
