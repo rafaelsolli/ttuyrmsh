@@ -16,6 +16,8 @@ use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcCo
 use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
 use libwebrtc::stats::RtcStats;
+use libwebrtc::video_stream::native::NativeVideoStream;
+use libwebrtc::MediaType;
 
 use crate::sdp::{self, OfferPlan, SignaledOffer};
 use crate::signal::Relay;
@@ -45,6 +47,8 @@ pub struct Media {
     source: Source,
     tone: Option<Arc<AtomicBool>>,
     offer: Option<Offer>,
+    /// the others' cameras, when we take them
+    video: Option<Arc<video::Received>>,
 }
 
 /// A moment's counts, from libwebrtc's stats.
@@ -57,6 +61,11 @@ pub struct Counts {
     pub level_in: f64,
     /// seconds of sound that came in, weighted by loudness
     pub energy_in: f64,
+    /// pictures of the others' cameras shown so far
+    pub video_frames: u64,
+    /// video packets that came in, and the lines that carry them
+    pub video_packets: u64,
+    pub video_tracks: u64,
 }
 
 impl Media {
@@ -81,16 +90,59 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None })
     }
 
-    /// The offer for a new call: one audio line, in Teams' dialect.
+    /// We take the others' cameras too: lines for them in the offer, and
+    /// their pictures counted (and the last one kept in `shot`, if given).
+    pub fn receive_video(&mut self, shot: Option<std::path::PathBuf>) {
+        let received = Arc::new(video::Received::new(shot));
+        let pumps = received.clone();
+        // libwebrtc calls back on its own thread, outside the runtime
+        let runtime = tokio::runtime::Handle::current();
+        self.peer.on_track(Some(Box::new(move |event| {
+            if let MediaStreamTrack::Video(track) = event.track {
+                let mid = event.transceiver.mid().unwrap_or_default();
+                let received = pumps.clone();
+                received.tracks.fetch_add(1, Ordering::Relaxed);
+                runtime.spawn(async move {
+                    use futures_util::StreamExt;
+                    let mut frames = NativeVideoStream::new(track);
+                    while let Some(frame) = frames.next().await {
+                        received.frame(&mid, frame);
+                    }
+                });
+            }
+        })));
+        self.video = Some(received);
+    }
+
+    /// The offer for a new call: one audio line and, if we take video, a
+    /// camera line (ours, quiet for now) and [`video::SLOTS`] lines for the
+    /// others' cameras, as Teams web; in Teams' dialect.
     pub async fn offer(&mut self) -> Result<&Offer> {
         let init = RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["microphone".into()], send_encodings: Vec::new() };
         self.peer.add_transceiver(MediaStreamTrack::Audio(self.track.clone()), init).map_err(|e| anyhow!("call: audio: {e}"))?;
+        if self.video.is_some() {
+            let h264 = |caps: libwebrtc::rtp_parameters::RtpCapabilities| {
+                caps.codecs.into_iter().filter(|c| matches!(c.mime_type.to_ascii_lowercase().as_str(), "video/h264" | "video/rtx")).collect::<Vec<_>>()
+            };
+            let receiving = h264(self.factory.get_rtp_receiver_capabilities(MediaType::Video));
+            let sending = h264(self.factory.get_rtp_sender_capabilities(MediaType::Video));
+            for n in 0..=video::SLOTS {
+                let (direction, stream_ids, codecs) = if n == 0 {
+                    (RtpTransceiverDirection::SendRecv, vec!["camera".to_string()], sending.clone())
+                } else {
+                    (RtpTransceiverDirection::RecvOnly, Vec::new(), receiving.clone())
+                };
+                let init = RtpTransceiverInit { direction, stream_ids, send_encodings: Vec::new() };
+                let t = self.peer.add_transceiver_for_media(MediaType::Video, init).map_err(|e| anyhow!("call: video: {e}"))?;
+                t.set_codec_preferences(codecs).map_err(|e| anyhow!("call: video: {e}"))?;
+            }
+        }
         let offer = self
             .peer
-            .create_offer(OfferOptions { offer_to_receive_audio: true, ..OfferOptions::default() })
+            .create_offer(OfferOptions { offer_to_receive_audio: true, offer_to_receive_video: self.video.is_some(), ..OfferOptions::default() })
             .await
             .map_err(|e| anyhow!("call: audio offer: {e}"))?;
         let browser = sdp::with_teams_red_payload(&offer.to_string());
@@ -107,6 +159,19 @@ impl Media {
         let answer = sdp::to_browser_answer(teams_sdp, &offer.signaled, &offer.browser).map_err(|e| anyhow!("call: {e}"))?;
         let desc = SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| anyhow!("call: answer: {e:?}"))?;
         self.peer.set_remote_description(desc).await.map_err(|e| anyhow!("call: answer: {e}"))
+    }
+
+    /// Our lines for the others' cameras, as Teams' answer numbers them:
+    /// (our mid, Teams' stream id), the first camera line (ours) left out.
+    pub fn video_slots(&self, teams_sdp: &str) -> Vec<(String, u32)> {
+        let Some(offer) = &self.offer else { return Vec::new() };
+        let Ok(lines) = sdp::stream_lines(teams_sdp, &offer.signaled.lines) else { return Vec::new() };
+        lines
+            .into_iter()
+            .filter(|l| l.role == sdp::LineRole::MainVideo)
+            .skip(1)
+            .filter_map(|l| Some((l.browser_mid, l.source_stream_id?)))
+            .collect()
     }
 
     /// Answers an offer Teams makes during the call: our SDP, in its
@@ -198,10 +263,13 @@ impl Media {
                     c.level_in = c.level_in.max(i.inbound.audio_level);
                     c.energy_in += i.inbound.total_audio_energy;
                 }
+                RtcStats::InboundRtp(i) if i.stream.kind == "video" => c.video_packets += i.received.packets_received,
                 RtcStats::OutboundRtp(o) if o.stream.kind == "audio" => c.packets_sent += o.sent.packets_sent,
                 _ => {}
             }
         }
+        c.video_frames = self.video.as_ref().map_or(0, |v| v.count());
+        c.video_tracks = self.video.as_ref().map_or(0, |v| v.tracks.load(Ordering::Relaxed));
         c
     }
 
@@ -215,6 +283,7 @@ impl Drop for Media {
         if let Some(t) = &self.tone {
             t.store(false, Ordering::Relaxed);
         }
+        self.peer.on_track(None);
         self.peer.close();
         if let Some(old) = &self.old {
             old.close();
@@ -245,3 +314,82 @@ async fn tone(source: NativeAudioSource, running: Arc<AtomicBool>) {
     }
 }
 
+
+/// The others' cameras, as they come in.
+pub mod video {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    use libwebrtc::video_frame::{BoxVideoFrame, VideoBuffer};
+
+    /// Lines for the others' cameras in our offer.
+    pub const SLOTS: usize = 4;
+    /// How often the kept picture is written again.
+    const SHOT_EVERY: Duration = Duration::from_secs(2);
+
+    pub struct Received {
+        frames: AtomicU64,
+        pub tracks: AtomicU64,
+        shot: Option<PathBuf>,
+        last_shot: Mutex<Option<Instant>>,
+    }
+
+    impl Received {
+        pub fn new(shot: Option<PathBuf>) -> Self {
+            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None) }
+        }
+
+        pub fn count(&self) -> u64 {
+            self.frames.load(Ordering::Relaxed)
+        }
+
+        pub fn frame(&self, mid: &str, frame: BoxVideoFrame) {
+            self.frames.fetch_add(1, Ordering::Relaxed);
+            let Some(path) = &self.shot else { return };
+            {
+                let mut last = self.last_shot.lock().unwrap_or_else(|e| e.into_inner());
+                if last.is_some_and(|t| t.elapsed() < SHOT_EVERY) {
+                    return;
+                }
+                *last = Some(Instant::now());
+            }
+            let i420 = frame.buffer.to_i420();
+            let (w, h) = (i420.width() as usize, i420.height() as usize);
+            let (sy, su, sv) = i420.strides();
+            let (y, u, v) = i420.data();
+            let ppm = ppm(w, h, |x, r| {
+                let yy = y[r * sy as usize + x] as f32;
+                let uu = u[(r / 2) * su as usize + x / 2] as f32 - 128.0;
+                let vv = v[(r / 2) * sv as usize + x / 2] as f32 - 128.0;
+                [yy + 1.402 * vv, yy - 0.344 * uu - 0.714 * vv, yy + 1.772 * uu]
+            });
+            // one file per line, beside the asked one: <name>-<mid>.ppm
+            let file = path.with_file_name(format!("{}-{mid}.ppm", path.file_stem().and_then(|s| s.to_str()).unwrap_or("video")));
+            let _ = std::fs::write(file, ppm);
+        }
+    }
+
+    /// A picture as PPM: plain, and every viewer opens it.
+    fn ppm(w: usize, h: usize, rgb: impl Fn(usize, usize) -> [f32; 3]) -> Vec<u8> {
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        out.reserve(w * h * 3);
+        for r in 0..h {
+            for x in 0..w {
+                out.extend(rgb(x, r).map(|c| c.clamp(0.0, 255.0) as u8));
+            }
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_ppm_has_its_header_and_three_bytes_a_pixel() {
+            let p = super::ppm(2, 1, |x, _| if x == 0 { [300.0, 0.0, -5.0] } else { [1.0, 2.0, 3.0] });
+            assert_eq!(&p[..11], b"P6\n2 1\n255\n");
+            assert_eq!(&p[11..], &[255, 0, 0, 1, 2, 3]);
+        }
+    }
+}

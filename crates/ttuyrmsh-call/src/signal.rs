@@ -98,6 +98,9 @@ impl CallbackLinks {
 pub struct Conversation {
     pub controller: String,
     pub links: BTreeMap<String, String>,
+    /// who is in it as we came in (a meeting's join answers with it):
+    /// the roster updates after that are only what changed
+    pub roster: Value,
 }
 
 impl Conversation {
@@ -108,7 +111,7 @@ impl Conversation {
 
 fn conversation_of(v: &Value) -> Result<Conversation> {
     let controller = v["conversationController"].as_str().ok_or_else(|| anyhow!("call: no conversation in the answer"))?.to_string();
-    Ok(Conversation { controller, links: string_links(&v["links"]) })
+    Ok(Conversation { controller, links: string_links(&v["links"]), roster: v["roster"].clone() })
 }
 
 fn string_links(v: &Value) -> BTreeMap<String, String> {
@@ -313,7 +316,6 @@ impl Renegotiation {
     }
 }
 
-/// Adds Teams' test bot to the conversation (after the mixer answered).
 /// Letting one person in from the lobby (Teams web's admit, as
 /// rusty-teams found it, MIT).
 pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &CallbackLinks) -> Value {
@@ -327,6 +329,24 @@ pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &Callbac
     })
 }
 
+/// Asks for someone's camera (`source`, from the roster) on one of our
+/// video lines, or for none: the call leg's applyChannelParameters, as
+/// rusty-teams found it (MIT). Up to 720p at 30 fps.
+pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64) -> Value {
+    let control = json!({
+        "controlVideoStreaming": {
+            "sequenceNumber": sequence,
+            "controlInfo": {
+                "sourceId": source.map_or(-1, i64::from),
+                "streamMsid": stream_id,
+                "fmtParams": [{ "max-fs": 3600, "max-mbps": 108_000, "max-fps": 3000, "profile-level-id": "64001f" }],
+            },
+        },
+    });
+    json!({ "applyChannelParameters": { "multiChannelParameter": { "mids": [mid], "mediaParameter": control.to_string() } } })
+}
+
+/// Adds Teams' test bot to the conversation (after the mixer answered).
 pub fn echo_bot_body(from: &Participant, thread: Option<&str>, callbacks: &CallbackLinks) -> Value {
     json!({
         "disableUnmute": false,
@@ -442,7 +462,7 @@ impl Signaling {
         let Ok(joined) = conversation_of(&v) else { return Ok(subscribed) };
         let mut links = subscribed.links;
         links.extend(joined.links);
-        Ok(Conversation { controller: joined.controller, links })
+        Ok(Conversation { controller: joined.controller, links, roster: joined.roster })
     }
 }
 

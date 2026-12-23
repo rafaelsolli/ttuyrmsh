@@ -104,6 +104,12 @@ enum Cmd {
         /// Send a soft tone instead of the microphone, and play nothing
         #[arg(long, conflicts_with = "mic")]
         tone: bool,
+        /// Take the others' cameras too (in a meeting); --video-shot keeps their pictures
+        #[arg(long, requires = "meeting")]
+        video: bool,
+        /// With --video: write the last picture of each camera beside this file (<name>-<line>.ppm), every two seconds
+        #[arg(long, requires = "video")]
+        video_shot: Option<std::path::PathBuf>,
         /// Seconds to stay once the call connects [default: 50 (the bot plays you back from about 25 on), 4 hours in a meeting]
         #[arg(long)]
         seconds: Option<u64>,
@@ -286,7 +292,10 @@ async fn main() -> Result<()> {
         Cmd::Chats { all, limit } => chats(&http, all, limit).await,
         Cmd::Read { chat, limit } => read(&http, &chat, limit).await,
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, meeting: Some(m), mic, tone, seconds, log } => call_meeting(&http, &m, mic, tone, seconds.unwrap_or(4 * 3600), log).await,
+        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, seconds, log } => {
+            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot });
+            call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
+        }
         #[cfg(feature = "calls")]
         Cmd::Call { test, tone, seconds, log, .. } => call(&http, test, tone, seconds.unwrap_or(50), log).await,
         Cmd::Watch {
@@ -983,7 +992,7 @@ async fn call(http: &Client, test: bool, tone: bool, seconds: u64, log: Option<s
 }
 
 #[cfg(feature = "calls")]
-async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
+async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, video: Option<ttuyrmsh_call::VideoIn>, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
     let log = call_log(log)?;
     use ttuyrmsh_call::{Meeting, Source};
     let mut s = load(http).await?;
@@ -998,7 +1007,7 @@ async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, seconds
     let me = ttuyrmsh_call::Me { mri: s.me.clone(), display_name: s.display_name.clone(), skype_token: s.skype_token.clone(), ic3_token, echo_thread: None };
     let source = if tone { Source::Tone } else { Source::Device };
     eprintln!("meeting, microphone {} (Enter: on/off · a and Enter: let in who waits in the lobby · Ctrl+C leaves)", if mic { "ON" } else { "off" });
-    ttuyrmsh_call::join_meeting(http.clone(), me, &meeting, source, !mic, Duration::from_secs(seconds), call_keys(), log, call_news).await
+    ttuyrmsh_call::join_meeting(http.clone(), me, &meeting, source, !mic, video, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
 #[cfg(feature = "calls")]
@@ -1036,12 +1045,13 @@ fn call_news(u: ttuyrmsh_call::Update) {
     match u {
         Update::Step(s) => eprintln!("· {s}"),
         Update::Counts(c) => eprintln!(
-            "  sent {} · received {} packets ({} KB) · level {:.2} · energy {:.3}",
+            "  sent {} · received {} packets ({} KB) · level {:.2} · energy {:.3}{}",
             c.packets_sent,
             c.packets_received,
             c.bytes_received / 1024,
             c.level_in,
-            c.energy_in
+            c.energy_in,
+            if c.video_frames > 0 { format!(" · {} video pictures", c.video_frames) } else { String::new() }
         ),
         Update::Muted(m) => eprintln!("· microphone {}", if m { "off" } else { "ON" }),
         Update::Lobby(names) if names.is_empty() => eprintln!("· nobody in the lobby now"),

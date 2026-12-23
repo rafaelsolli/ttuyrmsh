@@ -41,6 +41,14 @@ pub enum Update {
     Ended(String),
 }
 
+/// The others' cameras, in a meeting: we take them; their pictures are
+/// counted, and the last one of each line written beside `shot`
+/// (`<stem>-<line>.ppm`) every two seconds, when given.
+#[derive(Debug, Clone, Default)]
+pub struct VideoIn {
+    pub shot: Option<std::path::PathBuf>,
+}
+
 /// What whoever shows the call asks of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -95,10 +103,11 @@ pub async fn test_call(
     log: Log,
     tell: impl Fn(Update),
 ) -> Result<()> {
-    place(http, me, None, source, false, length, commands, log, tell).await
+    place(http, me, None, source, false, None, length, commands, log, tell).await
 }
 
-/// Joins a meeting's call, audio only. `muted`: we only listen.
+/// Joins a meeting's call. `muted`: we only listen; `video`: we take the
+/// others' cameras too.
 #[allow(clippy::too_many_arguments)]
 pub async fn join_meeting(
     http: reqwest::Client,
@@ -106,12 +115,13 @@ pub async fn join_meeting(
     meeting: &Meeting,
     source: Source,
     muted: bool,
+    video: Option<VideoIn>,
     length: Duration,
     commands: Commands,
     log: Log,
     tell: impl Fn(Update),
 ) -> Result<()> {
-    place(http, me, Some(meeting), source, muted, length, commands, log, tell).await
+    place(http, me, Some(meeting), source, muted, video, length, commands, log, tell).await
 }
 
 /// A call to the test bot, or into `meeting`.
@@ -122,6 +132,7 @@ async fn place(
     meeting: Option<&Meeting>,
     source: Source,
     muted: bool,
+    video: Option<VideoIn>,
     length: Duration,
     mut commands: Commands,
     log: Log,
@@ -134,6 +145,9 @@ async fn place(
     let mut media = media::Media::new(&relay, source)?;
     // before the offer: not a word goes out of a muted microphone
     media.mute(muted);
+    if let Some(v) = video {
+        media.receive_video(v.shot);
+    }
     let offer_sdp = media.offer().await?.signaled.sdp.clone();
 
     let from = Participant { mri: me.mri.clone(), display_name: me.display_name.clone(), endpoint_id: epid.clone(), participant_id: uuid() };
@@ -236,6 +250,38 @@ async fn run(
     let mut broken: Option<Instant> = None;
     let mut mic_opened = false;
     let mut ticks: u64 = 0;
+    // the others' cameras: who sends one (mri → source), our lines for
+    // them (mid, stream id), what each line was asked for, and where to ask
+    let mut cameras: std::collections::BTreeMap<String, u32> = Default::default();
+    let mut slots: Vec<(String, u32)> = Vec::new();
+    let mut asked: Vec<Option<u32>> = Vec::new();
+    let mut ask_at: Option<String> = None;
+    let mut asks: u64 = 0;
+    let mut ask_cameras = |cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &mut Vec<Option<u32>>, ask_at: &Option<String>| {
+        let Some(url) = ask_at else { return };
+        asked.resize(slots.len(), None);
+        let mut sources = cameras.values().copied();
+        for ((mid, stream), had) in slots.iter().zip(asked.iter_mut()) {
+            let want = sources.next();
+            if want == *had {
+                continue;
+            }
+            *had = want;
+            asks += 1;
+            log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for a camera" } else { "asks for none" }));
+            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, asks));
+            tokio::spawn(async move {
+                let _ = signaling.post("asking for a camera", &url, Some(&body)).await;
+            });
+        }
+    };
+    // who was there as we came in
+    if roster_lobby(&conversation.roster, &mut lobby) {
+        tell(Update::Lobby(lobby.values().cloned().collect()));
+    }
+    if roster_cameras(&conversation.roster, &from.mri, &mut cameras) {
+        log.line(&format!("video: {} camera(s) on as we came in", cameras.len()));
+    }
     loop {
         if connected_at.is_some_and(|t| t.elapsed() > length) {
             return Ok("done".into());
@@ -280,8 +326,8 @@ async fn run(
                     tell(Update::Counts(counts));
                     if ticks % 5 == 0 {
                         log.line(&format!(
-                            "{} sent {} received {} level {:.2} energy {:.2}",
-                            media.connected(), counts.packets_sent, counts.packets_received, counts.level_in, counts.energy_in
+                            "{} sent {} received {} level {:.2} energy {:.2} video lines {} packets {} pictures {}",
+                            media.connected(), counts.packets_sent, counts.packets_received, counts.level_in, counts.energy_in, counts.video_tracks, counts.video_packets, counts.video_frames
                         ));
                     }
                     ticks += 1;
@@ -339,6 +385,12 @@ async fn run(
                         log.sdp("Teams' answer", sdp);
                         media.answered(sdp).await?;
                         let accepted = &body["callAcceptance"];
+                        slots = media.video_slots(sdp);
+                        ask_at = accepted["links"]["applyChannelParameters"].as_str().map(str::to_string);
+                        if !slots.is_empty() {
+                            log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
+                            ask_cameras(&cameras, &slots, &mut asked, &ask_at);
+                        }
                         if accepted["controllerName"] == "lobby" {
                             tell(Update::Step("in the lobby: someone must let you in".into()));
                         }
@@ -406,6 +458,10 @@ async fn run(
                             log.line(&format!("lobby: {} waiting", lobby.len()));
                             tell(Update::Lobby(lobby.values().cloned().collect()));
                         }
+                        if roster_cameras(&body, &from.mri, &mut cameras) {
+                            log.line(&format!("video: {} camera(s) on", cameras.len()));
+                            ask_cameras(&cameras, &slots, &mut asked, &ask_at);
+                        }
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
@@ -447,8 +503,54 @@ fn roster_lobby(body: &Value, lobby: &mut std::collections::BTreeMap<String, Str
     *lobby != before
 }
 
+/// Who sends a camera, from a roster update (a full one or a delta), us
+/// left out: true when it changed. Screen sharing is not a camera.
+fn roster_cameras(body: &Value, me: &str, cameras: &mut std::collections::BTreeMap<String, u32>) -> bool {
+    let Some(people) = body["participants"].as_object() else { return false };
+    let before = cameras.clone();
+    if body["type"] == "MultiPartyEndpoint" {
+        cameras.clear();
+    }
+    for (mri, p) in people {
+        if mri == me {
+            continue;
+        }
+        let source = p["endpoints"].as_object().into_iter().flat_map(|e| e.values()).flat_map(|e| e["call"]["mediaStreams"].as_array().into_iter().flatten()).find_map(|m| {
+            let camera = m["type"] == "video" && m["label"] != "applicationsharing-video";
+            let sending = matches!(m["direction"].as_str(), Some("sendonly" | "sendrecv"));
+            let id = m["sourceId"].as_u64().or_else(|| m["sourceId"].as_str()?.parse().ok())?;
+            (camera && sending).then_some(u32::try_from(id).ok()?)
+        });
+        match source {
+            Some(id) => {
+                cameras.insert(mri.clone(), id);
+            }
+            None => {
+                cameras.remove(mri);
+            }
+        }
+    }
+    *cameras != before
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cameras_from_the_roster() {
+        let mut cameras = Default::default();
+        let on = serde_json::json!({ "participants": {
+            "8:me": { "endpoints": { "e": { "call": { "mediaStreams": [{ "type": "video", "direction": "sendrecv", "sourceId": 1 }] } } } },
+            "8:teamsvisitor:ana": { "endpoints": { "e": { "call": { "mediaStreams": [
+                { "type": "audio", "direction": "sendrecv", "sourceId": 40 },
+                { "type": "video", "label": "applicationsharing-video", "direction": "sendonly", "sourceId": 41 },
+                { "type": "video", "direction": "sendrecv", "sourceId": "42" }] } } } } } });
+        assert!(super::roster_cameras(&on, "8:me", &mut cameras));
+        assert_eq!(cameras.into_iter().collect::<Vec<_>>(), vec![("8:teamsvisitor:ana".to_string(), 42)]);
+        let mut cameras = Default::default();
+        let off = serde_json::json!({ "participants": { "8:teamsvisitor:ana": { "endpoints": { "e": { "call": { "mediaStreams": [{ "type": "video", "direction": "inactive", "sourceId": 42 }] } } } } } });
+        assert!(!super::roster_cameras(&off, "8:me", &mut cameras));
+    }
+
     #[test]
     fn the_lobby_from_the_roster() {
         let mut lobby = Default::default();
