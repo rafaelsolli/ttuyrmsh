@@ -10,7 +10,7 @@ use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, Co
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
 use ttuyrmsh_core::session::Session;
-use ttuyrmsh_core::{calendar, html, reactions, search, share};
+use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share};
 
 /// The protocol version answered when the client asks for none we know.
 const PROTOCOL: &str = "2025-06-18";
@@ -75,7 +75,7 @@ impl Server {
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "ttuyrmsh", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Microsoft Teams through the user's own login. Chats are named by id, by \"me\" (the user's own Notes chat) or by part of their title. Sending, replying and reacting are seen by the people in the chat.",
+                "instructions": "Microsoft Teams and Outlook through the user's own login. Chats are named by id, by \"me\" (the user's own Notes chat) or by part of their title. Sending, replying and reacting are seen by the people in the chat. Mail actions and change_setting change the user's own Outlook and Teams.",
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
@@ -159,9 +159,160 @@ impl Server {
                 self.download(&chat, id, s("name")).await
             }
             "agenda" => self.agenda(args["days"].as_i64().unwrap_or(1).clamp(1, 31)).await,
+            "list_mail" => self.list_mail(s("folder"), args["unread_only"].as_bool().unwrap_or(false), n("limit", 20, 100) as usize).await,
+            "read_mail" => self.read_mail(s("conversation").ok_or_else(|| anyhow!("conversation is required"))?).await,
+            "search_mail" => {
+                let t = self.outlook().await?;
+                let found = mail::search(&self.http, &t, s("query").ok_or_else(|| anyhow!("query is required"))?, n("limit", 20, 50) as usize).await?;
+                Ok(json!({ "mails": found.iter().map(mail_line).collect::<Vec<_>>() }))
+            }
+            "mail_action" => {
+                let id = s("message_id").ok_or_else(|| anyhow!("message_id is required"))?.to_string();
+                let action = s("action").ok_or_else(|| anyhow!("action is required"))?;
+                let t = self.outlook().await?;
+                let ids = [id.clone()];
+                match action {
+                    "read" | "unread" => mail::act(&self.http, &t, &ids, &mail::Act::Read(action == "read")).await?,
+                    "flag" | "unflag" => mail::act(&self.http, &t, &ids, &mail::Act::Flag(action == "flag")).await?,
+                    "archive" => mail::act(&self.http, &t, &ids, &mail::Act::Move("archive".into())).await?,
+                    "delete" => mail::act(&self.http, &t, &ids, &mail::Act::Delete).await?,
+                    "junk" | "not_junk" => mail::mark_junk(&self.http, &t, &id, action == "junk").await?,
+                    "move" => {
+                        let to = s("folder").ok_or_else(|| anyhow!("move needs folder"))?;
+                        let f = self.folder(&t, to).await?;
+                        mail::act(&self.http, &t, &ids, &mail::Act::Move(f.id)).await?
+                    }
+                    other => bail!("unknown action {other:?}"),
+                }
+                Ok(json!({ "message_id": id, "done": action }))
+            }
+            "settings" => self.settings().await,
+            "change_setting" => {
+                let platform = s("platform").ok_or_else(|| anyhow!("platform is required"))?;
+                let key = s("key").ok_or_else(|| anyhow!("key is required"))?;
+                let value = args.get("value").cloned().ok_or_else(|| anyhow!("value is required"))?;
+                self.change_setting(platform, key, value).await
+            }
             "whoami" => Ok(json!({ "name": self.session.display_name, "mri": self.session.me })),
             _ => bail!("no tool {name}"),
         }
+    }
+
+    /// An Outlook token, for mail and Outlook's settings.
+    async fn outlook(&mut self) -> Result<String> {
+        self.session.ensure_fresh(&self.http).await?;
+        self.session.token_for(&self.http, mail::OUTLOOK_RESOURCE).await
+    }
+
+    /// A mail folder by Outlook's name for it ("inbox", "archive"…) or by
+    /// its name, emoji and case aside (one match).
+    async fn folder(&mut self, token: &str, name: &str) -> Result<mail::Folder> {
+        let all = mail::folders(&self.http, token).await?;
+        let want = fold(name.trim_start_matches(|c: char| !c.is_alphanumeric()));
+        let plain = |f: &mail::Folder| fold(f.name.trim_start_matches(|c: char| !c.is_alphanumeric()).trim());
+        if let Some(f) = all.iter().find(|f| f.well_known.as_deref() == Some(name)) {
+            return Ok(f.clone());
+        }
+        // two of one name (Outlook's Archive and one of yours both "Arquivo
+        // Morto"): the one with the mail
+        if let Some(f) = all.iter().filter(|f| plain(f) == want).max_by_key(|f| f.total) {
+            return Ok(f.clone());
+        }
+        let some: Vec<&mail::Folder> = all.iter().filter(|f| plain(f).contains(&want)).collect();
+        match some.as_slice() {
+            [f] => Ok((*f).clone()),
+            [] => bail!("no mail folder called \"{name}\"; yours: {}", all.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")),
+            many => bail!("\"{name}\" matches {} folders: {}", many.len(), many.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    /// A folder's newest conversations (the inbox when none is said).
+    async fn list_mail(&mut self, folder: Option<&str>, unread_only: bool, limit: usize) -> Result<Value> {
+        let t = self.outlook().await?;
+        let f = self.folder(&t, folder.unwrap_or("inbox")).await?;
+        let me = mail::address(&t).unwrap_or_default();
+        let mails = mail::messages(&self.http, &t, &f.id, (limit * 3).min(150), 0).await?;
+        let threads: Vec<Value> = mail::threads(&mails, &me)
+            .iter()
+            .filter(|th| !unread_only || th.unread > 0)
+            .take(limit)
+            .map(|th| {
+                json!({
+                    "conversation": th.conversation, "subject": th.subject, "count": th.count, "unread": th.unread,
+                    "people": th.people.iter().map(|p| if p.name.is_empty() { p.email.clone() } else { format!("{} <{}>", p.name, p.email) }).collect::<Vec<_>>(),
+                    "last": mail_line(&th.last),
+                })
+            })
+            .collect();
+        Ok(json!({ "folder": f.name, "unread": f.unread, "total": f.total, "conversations": threads }))
+    }
+
+    /// A conversation's messages, oldest first, as Markdown: only what each
+    /// added (the history it quotes left out). Reading does not mark it read.
+    async fn read_mail(&mut self, conversation: &str) -> Result<Value> {
+        let t = self.outlook().await?;
+        let held = mail::thread(&self.http, &t, conversation).await?;
+        let messages: Vec<Value> = held
+            .iter()
+            .map(|m| {
+                let mut j = mail_line(m);
+                j["to"] = json!(m.to.iter().map(|a| a.email.clone()).collect::<Vec<_>>());
+                j["cc"] = json!(m.cc.iter().map(|a| a.email.clone()).collect::<Vec<_>>());
+                j["text"] = json!(ttuyrmsh_core::tomd::to_markdown(&mail::without_tip(&m.html)).text.trim());
+                j["files"] = json!(m.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+                j.as_object_mut().map(|o| o.remove("preview"));
+                j
+            })
+            .collect();
+        Ok(json!({ "conversation": conversation, "messages": messages }))
+    }
+
+    /// Teams' and Outlook's settings, as they are now.
+    async fn settings(&mut self) -> Result<Value> {
+        let teams = match self.client().await?.teams_settings().await {
+            Ok(t) => serde_json::to_value(t)?,
+            Err(e) => json!({ "error": format!("{e:#}") }),
+        };
+        let t = self.outlook().await?;
+        let o = outlook_settings::read(&self.http, &t).await;
+        Ok(json!({
+            "teams": teams,
+            "outlook": {
+                "mail": o.mail, "calendar": o.calendar,
+                "junk": o.junk.as_ref().map(|j| json!({ "enabled": j.enabled, "trusted_only": j.trusted_only, "contacts_trusted": j.contacts_trusted, "safe_senders": j.safe_senders.len(), "blocked_senders": j.blocked_senders.len() })),
+                "auto_reply": o.auto_reply.as_ref().map(|a| json!({ "state": a.state, "outside": a.outside })),
+                "rules": o.rules.as_ref().map(|r| r.iter().map(|x| json!({ "name": x.name, "on": x.enabled })).collect::<Vec<_>>()),
+                "categories": o.categories.as_ref().map(|c| c.iter().map(|x| x.name.clone()).collect::<Vec<_>>()),
+                "errors": o.errors,
+            },
+            "note": "change_setting changes one: Teams' by its key here (true/false, or for mentions and reactions banner, feed or off); Outlook's as part.field (mail.*, calendar.*, junk.enabled…)",
+        }))
+    }
+
+    /// One setting, in Teams or Outlook itself.
+    async fn change_setting(&mut self, platform: &str, key: &str, value: Value) -> Result<Value> {
+        match platform {
+            "teams" => {
+                let c = self.client().await?;
+                match &value {
+                    Value::Bool(on) => c.set_teams_setting(key, *on).await?,
+                    Value::String(choice) => c.set_teams_choice(key, choice).await?,
+                    _ => bail!("a Teams setting is true/false, or a choice (banner, feed, off)"),
+                }
+            }
+            "outlook" => {
+                let (part, field) = key.split_once('.').ok_or_else(|| anyhow!("an Outlook key is part.field, as settings shows it (calendar.week_start)"))?;
+                if part == "auto_reply" || field.ends_with("_senders") {
+                    bail!("automatic replies and the sender lists are changed in the app, where their whole text and lists show");
+                }
+                let mut changes = serde_json::Map::new();
+                changes.insert(field.to_string(), value.clone());
+                let t = self.outlook().await?;
+                outlook_settings::set(&self.http, &t, part, &changes).await?;
+            }
+            other => bail!("platform is teams or outlook, not {other:?}"),
+        }
+        Ok(json!({ "platform": platform, "key": key, "value": value, "changed": true }))
     }
 
     /// A chat by id, "me" / "notes", or part of its title (one match).
@@ -375,6 +526,16 @@ fn wrap(v: Value) -> Value {
     if v.is_object() { v } else { json!({ "result": v }) }
 }
 
+/// A message, short: for lists.
+fn mail_line(m: &mail::Mail) -> Value {
+    json!({
+        "message_id": m.id, "conversation": m.conversation, "subject": m.subject,
+        "from": if m.from.name.is_empty() { m.from.email.clone() } else { format!("{} <{}>", m.from.name, m.from.email) },
+        "time": m.received.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string(),
+        "read": m.read, "flagged": m.flagged, "attachments": m.attachments, "preview": m.preview,
+    })
+}
+
 fn tools() -> Value {
     let chat = json!({ "type": "string", "description": "a chat id, \"me\" for your own Notes chat, or part of the chat's title" });
     json!([
@@ -396,6 +557,18 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "chat": chat, "message_id": { "type": "string" }, "name": { "type": "string", "description": "which file, when the message has several" } }, "required": ["chat", "message_id"] } },
         { "name": "agenda", "description": "Your calendar from now on: meetings with their join links and chat ids.",
           "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "default": 1 } } } },
+        { "name": "list_mail", "description": "Your Outlook mail: a folder's newest conversations (the inbox when none is said), with who wrote, how many unread and the last message.",
+          "inputSchema": { "type": "object", "properties": { "folder": { "type": "string", "description": "a folder's name, or inbox, archive, sentitems, junkemail, deleteditems" }, "unread_only": { "type": "boolean", "default": false }, "limit": { "type": "integer", "default": 20 } } } },
+        { "name": "read_mail", "description": "A mail conversation's messages, oldest first, as Markdown (only what each added; the quoted history left out). Does not mark them read.",
+          "inputSchema": { "type": "object", "properties": { "conversation": { "type": "string", "description": "the conversation id list_mail or search_mail gives" } }, "required": ["conversation"] } },
+        { "name": "search_mail", "description": "Find e-mails by their words, with Outlook's own search.",
+          "inputSchema": { "type": "object", "properties": { "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 } }, "required": ["query"] } },
+        { "name": "mail_action", "description": "Do something to one e-mail, in Outlook: read, unread, flag, unflag, archive, delete (to Deleted Items), junk (to Junk Email), not_junk (back to the Inbox), or move (to folder).",
+          "inputSchema": { "type": "object", "properties": { "message_id": { "type": "string" }, "action": { "type": "string", "enum": ["read", "unread", "flag", "unflag", "archive", "delete", "junk", "not_junk", "move"] }, "folder": { "type": "string", "description": "for move: the folder's name" } }, "required": ["message_id", "action"] } },
+        { "name": "settings", "description": "The user's Teams and Outlook settings as they are now: notifications, read receipts, where chats open; mail reading, calendar, invitations, junk, automatic replies, rules, categories.",
+          "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
+          "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "enum": ["teams", "outlook"] }, "key": { "type": "string", "description": "Teams: read_receipts, mute_all, last_read, mentions…; Outlook: calendar.week_start, mail.focused_inbox, junk.enabled…" }, "value": { "description": "true/false, a number, or a choice" } }, "required": ["platform", "key", "value"] } },
         { "name": "whoami", "description": "Who is logged in.", "inputSchema": { "type": "object", "properties": {} } },
     ])
 }
@@ -408,7 +581,10 @@ mod tests {
     fn tools_have_schemas_and_names_fold() {
         let t = tools();
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "whoami"]);
+        assert_eq!(
+            names,
+            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "settings", "change_setting", "whoami"]
+        );
         assert!(t.as_array().unwrap().iter().all(|x| x["inputSchema"]["type"] == "object"));
         assert_eq!(fold("Reunião Ação"), "reuniao acao");
         assert_eq!(wrap(json!([1])), json!({ "result": [1] }));
