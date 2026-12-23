@@ -217,6 +217,9 @@ enum Msg {
     /// a task list's items, an item in full (work.rs)
     WorkItems(String, Result<Vec<ttuyrmsh_core::work::Item>>),
     WorkDetail(String, String, Result<ttuyrmsh_core::work::Detail>),
+    /// done to an item (what to say), the moves it can make
+    WorkActed(String, String, Result<String>),
+    WorkMoves(String, String, Result<Vec<ttuyrmsh_core::work::Move>>),
     /// read those days again (after an answer or a new meeting)
     AgendaReload(chrono::NaiveDate, chrono::NaiveDate),
     /// (words, chat, first result asked) and what Teams' search found
@@ -1471,6 +1474,8 @@ impl App {
             Msg::CallTick => {}
             Msg::WorkItems(id, res) => self.on_work_items(id, res),
             Msg::WorkDetail(list, key, res) => self.on_work_detail(list, key, res),
+            Msg::WorkActed(list, key, res) => self.on_work_acted(list, key, res),
+            Msg::WorkMoves(list, key, res) => self.on_work_moves(list, key, res),
             Msg::ReloadReminders => self.load_reminders(),
             Msg::Saved(res) => {
                 self.saved_loading = false;
@@ -2163,7 +2168,7 @@ impl App {
                 Focus::Agenda if self.meeting.is_some() => "CALL · m microphone · c camera · s share your screen · a let in who waits · ←→ or a click: who's big · f full screen · h leave · Esc or Tab chats · F3 hide",
                 Focus::Agenda => "↑↓ pick · the buttons under it, or m (or right-click) its menu · Enter the meeting's chat · j join · a/t/d accept, tentative, decline (A/T/D with a message) · n new meeting · x delete yours · r reload · Esc or Tab chats · F3 hide",
                 Focus::Messages if self.open.as_deref() == Some(calls::CALLS_ID) => App::HINT,
-                Focus::Messages if self.open.as_deref().is_some_and(|o| o.starts_with(work::WORK_PREFIX)) => App::WORK_HINT,
+                Focus::Messages if self.open.as_deref().is_some_and(|o| o.starts_with(work::WORK_PREFIX)) => self.work_hint(),
                 Focus::Messages if self.open.as_deref() == Some(SAVED_ID) => {
                     if self.own.due_edit.is_some() {
                         "due date: today · tomorrow · fri · +3d · 20/12 · 2027-01-10 · empty: none · Enter · Esc"

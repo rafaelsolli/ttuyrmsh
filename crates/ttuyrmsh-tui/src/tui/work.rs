@@ -7,7 +7,7 @@
 use super::*;
 use chrono::{Local, Utc};
 use std::time::Instant;
-use ttuyrmsh_core::work::{Detail, Item};
+use ttuyrmsh_core::work::{Act, Detail, Item, Move};
 use ttuyrmsh_core::worklists::{self, WorkList};
 
 pub(super) const WORK_PREFIX: &str = "work:";
@@ -26,6 +26,16 @@ pub(super) struct WorkState {
     open: Option<(String, String)>,
     detail: Option<std::result::Result<Detail, String>>,
     scroll: u16,
+    /// writing at the panel's foot: a comment, or what a review asks
+    typing: Option<(Typing, String)>,
+    /// the moves offered (m), picked by their number
+    moves: Option<Vec<ttuyrmsh_core::work::Move>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Typing {
+    Comment,
+    RequestChanges,
 }
 
 /// "work:<list>|<key>"
@@ -164,6 +174,8 @@ impl App {
         if self.open.as_deref() != Some(id.as_str()) {
             self.swap_draft(&id);
             self.work.scroll = 0;
+            self.work.typing = None;
+            self.work.moves = None;
         }
         self.open = Some(id);
         self.focus = Focus::Messages;
@@ -274,20 +286,154 @@ impl App {
         // rows once wrapped, about (for the end of the scroll)
         let w = inner.width.max(1) as usize;
         let total = lines.iter().map(|l| l.width().div_ceil(w).max(1)).sum::<usize>() as u16;
+        // the foot: what is being written, or the moves to pick from
+        let foot = self.work_foot(inner.width as usize);
+        let [text_area, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot.len() as u16)]).areas(inner);
         let p = Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: false });
-        self.work.scroll = self.work.scroll.min(total.saturating_sub(inner.height));
-        f.render_widget(p.scroll((self.work.scroll, 0)), inner);
+        self.work.scroll = self.work.scroll.min(total.saturating_sub(text_area.height));
+        f.render_widget(p.scroll((self.work.scroll, 0)), text_area);
+        if !foot.is_empty() {
+            f.render_widget(Paragraph::new(foot).style(Style::new().bg(Color::Rgb(30, 32, 40))), foot_area);
+        }
+    }
+
+    fn work_foot(&self, width: usize) -> Vec<Line<'static>> {
+        let dim = Style::new().fg(Color::Rgb(130, 130, 140));
+        if let Some((kind, text)) = &self.work.typing {
+            let what = match kind {
+                Typing::Comment => "comment",
+                Typing::RequestChanges => "what to change",
+            };
+            let mut out = vec![Line::styled(format!(" ✎ {what} · Enter sends · Alt+Enter new line · Esc cancels"), dim)];
+            let lines: Vec<&str> = text.split('\n').collect();
+            let n = lines.len();
+            for (i, l) in lines.into_iter().enumerate() {
+                let cursor = if i + 1 == n { "▏" } else { "" };
+                out.push(Line::raw(fit(&format!(" {l}{cursor}"), width)));
+            }
+            return out;
+        }
+        if let Some(moves) = &self.work.moves {
+            let mut out = vec![Line::styled(" move to · its number · Esc cancels", dim)];
+            for (i, m) in moves.iter().enumerate().take(9) {
+                let to = if m.to.is_empty() || m.to == m.name { String::new() } else { format!(" → {}", m.to) };
+                out.push(Line::from(vec![Span::styled(format!(" {} ", i + 1), Style::new().fg(Color::Black).bg(Color::Rgb(200, 170, 110))), Span::raw(fit(&format!(" {}{to}", m.name), width.saturating_sub(4)))]));
+            }
+            return out;
+        }
+        Vec::new()
+    }
+
+    fn work_act(&mut self, act: Act, done: String) {
+        let (Some(cache), Some((list, key))) = (self.backend.cache.clone(), self.work.open.clone()) else { return };
+        self.status = "sending…".into();
+        let (http, tx) = (self.backend.http.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let res = worklists::act(&http, &cache, &list, &key, &act).await;
+            let _ = tx.send(Msg::WorkActed(list, key, res.map(|_| done)));
+        });
+    }
+
+    pub(super) fn on_work_acted(&mut self, list: String, key: String, res: Result<String>) {
+        match res {
+            Ok(done) => {
+                self.status = done;
+                if self.work.open.as_ref() == Some(&(list.clone(), key.clone())) {
+                    self.load_work_detail(list.clone(), key);
+                }
+                self.load_work_items(&list);
+            }
+            Err(e) => self.status = format!("couldn't do it: {e:#}"),
+        }
+    }
+
+    fn ask_moves(&mut self) {
+        let (Some(cache), Some((list, key))) = (self.backend.cache.clone(), self.work.open.clone()) else { return };
+        self.status = "reading where it can go…".into();
+        let (http, tx) = (self.backend.http.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let res = worklists::moves(&http, &cache, &list, &key).await;
+            let _ = tx.send(Msg::WorkMoves(list, key, res));
+        });
+    }
+
+    pub(super) fn on_work_moves(&mut self, list: String, key: String, res: Result<Vec<Move>>) {
+        if self.work.open.as_ref() != Some(&(list, key)) {
+            return;
+        }
+        match res {
+            Ok(m) if m.is_empty() => self.status = "no moves from here".into(),
+            Ok(m) => {
+                self.status.clear();
+                self.work.moves = Some(m);
+            }
+            Err(e) => self.status = format!("couldn't read the moves: {e:#}"),
+        }
+    }
+
+    fn is_open_pr(&self) -> bool {
+        matches!(&self.work.detail, Some(Ok(d)) if d.kind == "pr" && d.state != "merged" && d.state != "closed")
     }
 
     pub(super) fn scroll_work(&mut self, up: bool) {
         self.work.scroll = if up { self.work.scroll.saturating_sub(3) } else { self.work.scroll + 3 };
     }
 
-    pub(super) const WORK_HINT: &'static str = "↑↓ PgUp/PgDn scroll · o or Enter open on the web · r read again · Esc the tasks";
+    pub(super) fn work_hint(&self) -> &'static str {
+        if self.work.typing.is_some() || self.work.moves.is_some() {
+            return "the panel's foot says how";
+        }
+        if self.is_open_pr() {
+            "c comment · m move (close) · a approve · x request changes · ↑↓ PgUp/PgDn scroll · o open on the web · r read again · Esc the tasks"
+        } else {
+            "c comment · m move · ↑↓ PgUp/PgDn scroll · o or Enter open on the web · r read again · Esc the tasks"
+        }
+    }
 
     pub(super) fn key_work(&mut self, k: KeyEvent) {
+        if let Some((kind, mut text)) = self.work.typing.take() {
+            match k.code {
+                KeyCode::Esc => {}
+                KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) || k.modifiers.contains(KeyModifiers::SHIFT) => {
+                    text.push('\n');
+                    self.work.typing = Some((kind, text));
+                }
+                KeyCode::Enter if text.trim().is_empty() => self.work.typing = Some((kind, text)),
+                KeyCode::Enter => match kind {
+                    Typing::Comment => self.work_act(Act::Comment(text), "commented".into()),
+                    Typing::RequestChanges => self.work_act(Act::Review("REQUEST_CHANGES".into(), text), "changes requested".into()),
+                },
+                KeyCode::Backspace => {
+                    text.pop();
+                    self.work.typing = Some((kind, text));
+                }
+                KeyCode::Char(c) => {
+                    text.push(c);
+                    self.work.typing = Some((kind, text));
+                }
+                _ => self.work.typing = Some((kind, text)),
+            }
+            return;
+        }
+        if let Some(moves) = self.work.moves.take() {
+            if let KeyCode::Char(c @ '1'..='9') = k.code {
+                if let Some(m) = moves.get(c as usize - '1' as usize) {
+                    let to = if m.to.is_empty() { m.name.clone() } else { m.to.clone() };
+                    self.work_act(Act::Move(m.id.clone()), format!("moved to {to}"));
+                    return;
+                }
+            }
+            if k.code != KeyCode::Esc {
+                self.work.moves = Some(moves);
+            }
+            return;
+        }
         let page = self.chat_area.height.saturating_sub(2).max(1);
         match k.code {
+            KeyCode::Char('c') if matches!(self.work.detail, Some(Ok(_))) => self.work.typing = Some((Typing::Comment, String::new())),
+            KeyCode::Char('m') if matches!(self.work.detail, Some(Ok(_))) => self.ask_moves(),
+            KeyCode::Char('a') if self.is_open_pr() => self.work_act(Act::Review("APPROVE".into(), String::new()), "approved".into()),
+            KeyCode::Char('x') if self.is_open_pr() => self.work.typing = Some((Typing::RequestChanges, String::new())),
             KeyCode::Up | KeyCode::Char('k') => self.work.scroll = self.work.scroll.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.work.scroll += 1,
             KeyCode::PageUp => self.work.scroll = self.work.scroll.saturating_sub(page),
