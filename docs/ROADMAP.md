@@ -96,6 +96,11 @@ screen lives in memory.
 
 ## Open questions
 
+- **Making an e-mail signature (the user, 2026-12-23), later.** Make it
+  easy on our side: build one (name, role, phone, logo) and set it as
+  Outlook's own, for new mail and replies. Probe how Outlook web saves a
+  signature now (roaming signatures, not SetMailboxMessageConfiguration's
+  SignatureHtml, which they override). After the tasks' views and calls.
 - **Settings synced with the platforms (the user, 2026-12-22).** A setting
   Teams or Outlook has is theirs: read from them, written back to them,
   through their own calls. Not all of it: the filtered list and the order
