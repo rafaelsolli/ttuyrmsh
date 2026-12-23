@@ -17,6 +17,7 @@ use ttuyrmsh_core::sync::{ChatSync, Event};
 use ttuyrmsh_core::{auth, browser, html};
 
 mod inventory;
+mod tasks;
 
 use ttuyrmsh_tui::util::{self, desktop_notify, fit, kind_tag, short_time};
 
@@ -204,6 +205,34 @@ enum Cmd {
         #[arg(long)]
         signature: bool,
     },
+    /// Your task lists (Jira, GitHub issues and pull requests; made in the
+    /// GUI's Settings): each list's items, or one item in full and what to
+    /// do to it
+    Tasks {
+        /// One list, by its name (all when left out)
+        list: Option<String>,
+        /// An item of that list (ABC-12, owner/repo#34): printed in full
+        key: Option<String>,
+        /// Comment on it (Jira's wiki markup, GitHub's Markdown)
+        #[arg(long, requires = "key")]
+        comment: Option<String>,
+        /// Move it: a move's name, id or where it goes (printed with the item)
+        #[arg(long = "move", requires = "key")]
+        to: Option<String>,
+        /// Approve the pull request (with --say's text, if given)
+        #[arg(long, requires = "key")]
+        approve: bool,
+        /// Ask the pull request for changes: what to change
+        #[arg(long, requires = "key")]
+        request_changes: Option<String>,
+        /// With --approve: the review's text
+        #[arg(long)]
+        say: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
     /// Your calendar from now on: what is next, with join links
     Agenda {
         /// How many days ahead
@@ -342,6 +371,17 @@ async fn main() -> Result<()> {
         Cmd::Backfill => backfill(&http).await,
         Cmd::Presence => presence(&http).await,
         Cmd::Agenda { days, json } => agenda(&http, days, json).await,
+        Cmd::Tasks { list, key, comment, to, approve, request_changes, say, limit, json } => {
+            let act = match (comment, to, approve, request_changes) {
+                (Some(c), None, false, None) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Comment(c))),
+                (None, Some(t), false, None) => Some(tasks::Do::Move(t)),
+                (None, None, true, None) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Review("APPROVE".into(), say.unwrap_or_default()))),
+                (None, None, false, Some(r)) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Review("REQUEST_CHANGES".into(), r))),
+                (None, None, false, None) => None,
+                _ => anyhow::bail!("one thing at a time: --comment, --move, --approve or --request-changes"),
+            };
+            tasks::run(&http, list.as_deref(), key.as_deref(), act, limit, json).await
+        }
         Cmd::Mail { folder, top, watch, open, act, reply, forward, search, new, subject, text, signature } => {
             if let Some(to) = new {
                 return mail_new(&http, &to, &subject.unwrap_or_default(), &text.unwrap_or_default()).await;

@@ -10,7 +10,7 @@ use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, Co
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
 use ttuyrmsh_core::session::Session;
-use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share};
+use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, work, worklists};
 
 /// The protocol version answered when the client asks for none we know.
 const PROTOCOL: &str = "2025-06-18";
@@ -186,6 +186,18 @@ impl Server {
                 }
                 Ok(json!({ "message_id": id, "done": action }))
             }
+            "list_tasks" => self.list_tasks(s("list"), n("limit", 30, 50) as usize).await,
+            "read_task" => {
+                let list = self.task_list(s("list").ok_or_else(|| anyhow!("list is required"))?)?;
+                let key = s("key").ok_or_else(|| anyhow!("key is required"))?;
+                self.read_task(&list, key).await
+            }
+            "task_action" => {
+                let list = self.task_list(s("list").ok_or_else(|| anyhow!("list is required"))?)?;
+                let key = s("key").ok_or_else(|| anyhow!("key is required"))?;
+                let action = s("action").ok_or_else(|| anyhow!("action is required"))?;
+                self.task_action(&list, key, action, s("text").unwrap_or(""), s("to")).await
+            }
             "settings" => self.settings().await,
             "change_setting" => {
                 let platform = s("platform").ok_or_else(|| anyhow!("platform is required"))?;
@@ -196,6 +208,86 @@ impl Server {
             "whoami" => Ok(json!({ "name": self.session.display_name, "mri": self.session.me })),
             _ => bail!("no tool {name}"),
         }
+    }
+
+    fn task_cache(&self) -> Result<std::sync::Arc<ttuyrmsh_core::cache::Cache>> {
+        self.cache.clone().ok_or_else(|| anyhow!("task lists need the cache (~/.local/share/ttuyrmsh)"))
+    }
+
+    /// A task list by its name or id.
+    fn task_list(&self, which: &str) -> Result<worklists::WorkList> {
+        let cache = self.task_cache()?;
+        worklists::find(&cache, which).ok_or_else(|| {
+            let names: Vec<String> = worklists::lists(&cache).into_iter().map(|l| l.name).collect();
+            anyhow!("no task list called \"{which}\"; yours: {}", if names.is_empty() { "none (they are made in the GUI's Settings)".into() } else { names.join(", ") })
+        })
+    }
+
+    /// Your task lists with their items, or one list's.
+    async fn list_tasks(&mut self, list: Option<&str>, limit: usize) -> Result<Value> {
+        let cache = self.task_cache()?;
+        let lists = match list {
+            Some(l) => vec![self.task_list(l)?],
+            None => worklists::lists(&cache),
+        };
+        let mut out = Vec::new();
+        for l in lists {
+            let items = match worklists::items(&self.http, &cache, &l.id, limit).await {
+                Ok((items, _)) => json!(items
+                    .iter()
+                    .map(|i| json!({ "key": i.key, "title": i.title, "status": i.status, "state": i.state, "who": i.who, "kind": i.kind, "updated": i.updated.to_rfc3339(), "url": i.url }))
+                    .collect::<Vec<_>>()),
+                Err(e) => json!({ "error": format!("{e:#}") }),
+            };
+            out.push(json!({ "list": l.name, "source": l.source, "items": items }));
+        }
+        Ok(json!({ "lists": out }))
+    }
+
+    /// One issue or pull request in full, its text as Markdown, and the
+    /// moves it can make.
+    async fn read_task(&mut self, list: &worklists::WorkList, key: &str) -> Result<Value> {
+        let cache = self.task_cache()?;
+        let (d, _) = worklists::item(&self.http, &cache, &list.id, key).await?;
+        let md = |h: &str| ttuyrmsh_core::tomd::to_markdown(h).text.trim().to_string();
+        let moves = worklists::moves(&self.http, &cache, &list.id, key).await.unwrap_or_default();
+        Ok(json!({
+            "key": d.key, "title": d.title, "url": d.url, "status": d.status, "state": d.state, "kind": d.kind,
+            "facts": d.facts.iter().map(|(k, v)| json!({ k: v })).collect::<Vec<_>>(),
+            "text": md(&d.body_html),
+            "links": d.links.iter().map(|l| json!({ "how": l.how, "key": l.key, "title": l.title, "state": l.state })).collect::<Vec<_>>(),
+            "checks": d.checks.iter().map(|c| json!({ "name": c.name, "state": c.state })).collect::<Vec<_>>(),
+            "reviews": d.reviews.iter().map(|r| json!({ "who": r.who, "state": r.state, "text": md(&r.html) })).collect::<Vec<_>>(),
+            "files": d.files.iter().map(|f| json!({ "name": f.name, "status": f.status, "added": f.added, "removed": f.removed })).collect::<Vec<_>>(),
+            "comments": d.comments.iter().map(|c| json!({ "who": c.who, "when": chrono::DateTime::<chrono::Utc>::from_timestamp_millis(c.ms).map(|t| t.to_rfc3339()), "text": md(&c.html) })).collect::<Vec<_>>(),
+            "moves": moves.iter().map(|m| json!({ "id": m.id, "name": m.name, "to": m.to })).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// comment, move (to: a move's id, name or where it goes), approve,
+    /// request_changes, review (a review's comment).
+    async fn task_action(&mut self, list: &worklists::WorkList, key: &str, action: &str, text: &str, to: Option<&str>) -> Result<Value> {
+        let cache = self.task_cache()?;
+        let act = match action {
+            "comment" => work::Act::Comment(text.to_string()),
+            "approve" => work::Act::Review("APPROVE".into(), text.to_string()),
+            "request_changes" => work::Act::Review("REQUEST_CHANGES".into(), text.to_string()),
+            "review" => work::Act::Review("COMMENT".into(), text.to_string()),
+            "move" => {
+                let to = to.ok_or_else(|| anyhow!("move needs to: where (read_task lists the moves)"))?;
+                let moves = worklists::moves(&self.http, &cache, &list.id, key).await?;
+                let want = fold(to);
+                let m = moves
+                    .iter()
+                    .find(|m| m.id == to)
+                    .or_else(|| moves.iter().find(|m| fold(&m.name) == want || fold(&m.to) == want))
+                    .ok_or_else(|| anyhow!("no move \"{to}\" from here; these: {}", moves.iter().map(|m| format!("{} (→ {})", m.name, m.to)).collect::<Vec<_>>().join(", ")))?;
+                work::Act::Move(m.id.clone())
+            }
+            other => bail!("unknown action {other:?}"),
+        };
+        worklists::act(&self.http, &cache, &list.id, key, &act).await?;
+        Ok(json!({ "list": list.name, "key": key, "done": action }))
     }
 
     /// An Outlook token, for mail and Outlook's settings.
@@ -565,6 +657,12 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string" }, "limit": { "type": "integer", "default": 20 } }, "required": ["query"] } },
         { "name": "mail_action", "description": "Do something to one e-mail, in Outlook: read, unread, flag, unflag, archive, delete (to Deleted Items), junk (to Junk Email), not_junk (back to the Inbox), or move (to folder).",
           "inputSchema": { "type": "object", "properties": { "message_id": { "type": "string" }, "action": { "type": "string", "enum": ["read", "unread", "flag", "unflag", "archive", "delete", "junk", "not_junk", "move"] }, "folder": { "type": "string", "description": "for move: the folder's name" } }, "required": ["message_id", "action"] } },
+        { "name": "list_tasks", "description": "Your task lists (Jira issues, GitHub issues and pull requests, each list a filter made in ttuyrmsh's GUI) and their items: key, title, status, who, when.",
+          "inputSchema": { "type": "object", "properties": { "list": { "type": "string", "description": "one list, by its name; all when left out" }, "limit": { "type": "integer", "default": 30 } } } },
+        { "name": "read_task", "description": "One issue or pull request in full: facts, text and comments as Markdown, links, checks, reviews, files, and the moves it can make now.",
+          "inputSchema": { "type": "object", "properties": { "list": { "type": "string", "description": "the list it is in, by name" }, "key": { "type": "string", "description": "ABC-12 or owner/repo#34" } }, "required": ["list", "key"] } },
+        { "name": "task_action", "description": "Act on an issue or pull request, in Jira or GitHub (the people on it see it): comment, move (Jira's transition, GitHub's close or reopen), approve, request_changes or review (a pull request's review with a comment).",
+          "inputSchema": { "type": "object", "properties": { "list": { "type": "string" }, "key": { "type": "string" }, "action": { "type": "string", "enum": ["comment", "move", "approve", "request_changes", "review"] }, "text": { "type": "string", "description": "the comment (Jira's wiki markup, GitHub's Markdown); needed by comment, request_changes and review" }, "to": { "type": "string", "description": "for move: the move's name, id, or where it goes (read_task lists them)" } }, "required": ["list", "key", "action"] } },
         { "name": "settings", "description": "The user's Teams and Outlook settings as they are now: notifications, read receipts, where chats open; mail reading, calendar, invitations, junk, automatic replies, rules, categories.",
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
@@ -583,7 +681,7 @@ mod tests {
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "settings", "change_setting", "whoami"]
+            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "settings", "change_setting", "whoami"]
         );
         assert!(t.as_array().unwrap().iter().all(|x| x["inputSchema"]["type"] == "object"));
         assert_eq!(fold("Reunião Ação"), "reuniao acao");
