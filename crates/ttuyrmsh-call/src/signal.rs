@@ -158,7 +158,13 @@ pub enum Target<'a> {
 }
 
 /// The body that starts a call (`POST epconv`).
-pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Target, offer_sdp: &str, media_leg_id: &str) -> Value {
+/// What a call carries, as Teams names it: our camera adds Video; without
+/// a share of our own we view others' (as the web client).
+pub fn modalities(video: bool) -> Vec<&'static str> {
+    if video { vec!["Audio", "Video", "ScreenViewer"] } else { vec!["Audio"] }
+}
+
+pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Target, offer_sdp: &str, media_leg_id: &str, video: bool) -> Value {
     let to: Vec<Value> = match target {
         Target::People { callees, .. } => callees.iter().map(|(id, name)| json!({ "id": id, "displayName": name })).collect(),
         Target::Echo | Target::Meeting(_) => Vec::new(),
@@ -205,7 +211,7 @@ pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Targe
             "endpointProperties": { "additionalEndpointProperties": { "infoShownInReportMode": "FullInformation" } },
         },
         "callInvitation": {
-            "callModalities": ["Audio"],
+            "callModalities": modalities(video),
             "replaces": null,
             "transferor": null,
             "clientTransferContext": null,
@@ -265,10 +271,10 @@ pub fn muted_body(from: &Participant, muted: bool, sequence: u32) -> Value {
 }
 
 /// Our answer to an offer Teams made during the call.
-pub fn media_answer_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str) -> Value {
+pub fn media_answer_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str, video: bool) -> Value {
     json!({
         "mediaAnswer": {
-            "callModalities": ["Audio"],
+            "callModalities": modalities(video),
             "sender": from.wire(),
             "links": { "mediaAcknowledgement": callbacks.call("mediaAcknowledgement") },
             "clientContentForMediaController": {
@@ -347,6 +353,23 @@ pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequen
 }
 
 /// Adds Teams' test bot to the conversation (after the mixer answered).
+/// Our camera on: the mixer takes a line as sending only when told so
+/// (its SDP alone leaves it receiving, and nobody sees the picture).
+pub fn camera_on_body(mid: &str, request_id: u32) -> Value {
+    json!({ "UpdateMediaDescriptions": { "mediaDescriptions": {
+        "descriptions": [{ "mid": mid, "direction": "sendrecv", "label": "main-video" }],
+        "requestId": request_id,
+    } } })
+}
+
+/// What our camera can send: its picture's longer side, 15 a second, one
+/// stream (no simulcast).
+pub fn send_capabilities_body(mid: &str, width: u32, height: u32, sequence: u64) -> Value {
+    let side = width.max(height);
+    let caps = json!({ "maxVideoSendCapabilities": { "max-width": side, "max-height": side, "max-fps": 15, "max-streams": 1, "max-layers": 1, "sequence-number": sequence } });
+    json!({ "applyChannelParameters": { "multiChannelParameter": { "mids": [mid], "mediaParameter": caps.to_string() } } })
+}
+
 pub fn echo_bot_body(from: &Participant, thread: Option<&str>, callbacks: &CallbackLinks) -> Value {
     json!({
         "disableUnmute": false,
@@ -517,7 +540,7 @@ mod tests {
     #[test]
     fn a_test_call_starts_with_nobody_dialled() {
         let cb = CallbackLinks::new("https://trouter.example/v4/f/abc/", "call1");
-        let b = epconv_body(&me(), &cb, &Target::Echo, "v=0", "leg");
+        let b = epconv_body(&me(), &cb, &Target::Echo, "v=0", "leg", false);
         assert_eq!(b["conversationRequest"]["scenario"], "UserInitiatedTestCall");
         assert_eq!(b["conversationRequest"]["suppressDialout"], true);
         assert_eq!(b["participants"]["to"].as_array().unwrap().len(), 0);
@@ -534,7 +557,7 @@ mod tests {
         assert_eq!(m, Meeting { thread: "19:meeting_x@thread.v2".into(), tenant: "t1".into(), organizer: "o1".into() });
         assert_eq!(Meeting::from_join_url("https://teams.microsoft.com/l/meetup-join/19%3ax%40thread.v2/0"), None);
         let cb = CallbackLinks::new("https://trouter.example/v4/f/abc/", "call1");
-        let b = epconv_body(&me(), &cb, &Target::Meeting(&m), "v=0", "leg");
+        let b = epconv_body(&me(), &cb, &Target::Meeting(&m), "v=0", "leg", false);
         assert_eq!(b["groupChat"], json!({ "threadId": "19:meeting_x@thread.v2", "messageId": "0" }));
         assert_eq!(b["meetingInfo"], json!({ "tenantId": "t1", "organizerId": "o1" }));
         assert!(b["participants"]["to"].as_array().unwrap().is_empty() && b["conversationRequest"].get("scenario").is_none());

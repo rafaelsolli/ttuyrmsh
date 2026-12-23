@@ -16,7 +16,10 @@ use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcCo
 use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
 use libwebrtc::stats::RtcStats;
+use libwebrtc::video_source::native::NativeVideoSource;
+use libwebrtc::video_source::VideoResolution;
 use libwebrtc::video_stream::native::NativeVideoStream;
+use libwebrtc::video_track::RtcVideoTrack;
 use libwebrtc::MediaType;
 
 use crate::sdp::{self, OfferPlan, SignaledOffer};
@@ -49,6 +52,15 @@ pub struct Media {
     offer: Option<Offer>,
     /// the others' cameras, when we take them
     video: Option<Arc<video::Received>>,
+    /// ours, when we send one: its track, and its producer's switch
+    camera: Option<(RtcVideoTrack, Arc<AtomicBool>)>,
+}
+
+/// What our camera line sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoOut {
+    /// a moving test pattern: for tests that must not open the camera
+    Pattern,
 }
 
 /// A moment's counts, from libwebrtc's stats.
@@ -90,7 +102,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -117,6 +129,29 @@ impl Media {
         self.video = Some(received);
     }
 
+    /// Whether our camera line carries a picture.
+    pub fn sends_video(&self) -> bool {
+        self.camera.is_some()
+    }
+
+    /// We send a camera too (and so take the others'): a track on our
+    /// camera line, fed by `out`.
+    pub fn send_video(&mut self, out: VideoOut) {
+        if self.video.is_none() {
+            self.receive_video(None);
+        }
+        let (w, h) = (640u32, 360u32);
+        let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
+        let track = self.factory.create_video_track("camera", source.clone());
+        let running = Arc::new(AtomicBool::new(true));
+        match out {
+            VideoOut::Pattern => {
+                tokio::spawn(video::pattern(source, w, h, running.clone()));
+            }
+        }
+        self.camera = Some((track, running));
+    }
+
     /// The offer for a new call: one audio line and, if we take video, a
     /// camera line (ours, quiet for now) and [`video::SLOTS`] lines for the
     /// others' cameras, as Teams web; in Teams' dialect.
@@ -136,7 +171,11 @@ impl Media {
                     (RtpTransceiverDirection::RecvOnly, Vec::new(), receiving.clone())
                 };
                 let init = RtpTransceiverInit { direction, stream_ids, send_encodings: Vec::new() };
-                let t = self.peer.add_transceiver_for_media(MediaType::Video, init).map_err(|e| anyhow!("call: video: {e}"))?;
+                let t = match (&self.camera, n) {
+                    (Some((track, _)), 0) => self.peer.add_transceiver(MediaStreamTrack::Video(track.clone()), init),
+                    _ => self.peer.add_transceiver_for_media(MediaType::Video, init),
+                }
+                .map_err(|e| anyhow!("call: video: {e}"))?;
                 t.set_codec_preferences(codecs).map_err(|e| anyhow!("call: video: {e}"))?;
             }
         }
@@ -172,6 +211,13 @@ impl Media {
             .skip(1)
             .filter_map(|l| Some((l.browser_mid, l.source_stream_id?)))
             .collect()
+    }
+
+    /// Our camera's line, as Teams and we name it (its first main video).
+    pub fn camera_mid(&self, teams_sdp: &str) -> Option<String> {
+        let offer = self.offer.as_ref()?;
+        let lines = sdp::stream_lines(teams_sdp, &offer.signaled.lines).ok()?;
+        lines.into_iter().find(|l| l.role == sdp::LineRole::MainVideo).map(|l| l.browser_mid)
     }
 
     /// Answers an offer Teams makes during the call: our SDP, in its
@@ -283,6 +329,9 @@ impl Drop for Media {
         if let Some(t) = &self.tone {
             t.store(false, Ordering::Relaxed);
         }
+        if let Some((_, running)) = &self.camera {
+            running.store(false, Ordering::Relaxed);
+        }
         self.peer.on_track(None);
         self.peer.close();
         if let Some(old) = &self.old {
@@ -368,6 +417,51 @@ pub mod video {
             // one file per line, beside the asked one: <name>-<mid>.ppm
             let file = path.with_file_name(format!("{}-{mid}.ppm", path.file_stem().and_then(|s| s.to_str()).unwrap_or("video")));
             let _ = std::fs::write(file, ppm);
+        }
+    }
+
+    /// A test picture that moves, at 15 a second: colour bars sliding
+    /// sideways, a white square crossing, so a still or a frozen picture shows.
+    pub async fn pattern(source: libwebrtc::video_source::native::NativeVideoSource, w: u32, h: u32, running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
+        let mut tick = tokio::time::interval(Duration::from_millis(66));
+        let started = Instant::now();
+        // BT.601 YUV of eight bars: white, yellow, cyan, green, magenta, red, blue, black
+        const BARS: [(u8, u8, u8); 8] = [(235, 128, 128), (210, 16, 146), (170, 166, 16), (145, 54, 34), (106, 202, 222), (81, 90, 240), (41, 240, 110), (16, 128, 128)];
+        let mut n: u64 = 0;
+        while running.load(Ordering::Relaxed) {
+            tick.tick().await;
+            let mut buf = I420Buffer::new(w, h);
+            let (sy, su, sv) = buf.strides();
+            let (y, u, v) = buf.data_mut();
+            let shift = (n * 4) as usize;
+            let (bw, wu) = (w as usize, w as usize / 2);
+            for r in 0..h as usize {
+                for x in 0..bw {
+                    let bar = BARS[((x + shift) * 8 / bw) % 8];
+                    y[r * sy as usize + x] = bar.0;
+                }
+            }
+            for r in 0..h as usize / 2 {
+                for x in 0..wu {
+                    let bar = BARS[((x * 2 + shift) * 8 / bw) % 8];
+                    u[r * su as usize + x] = bar.1;
+                    v[r * sv as usize + x] = bar.2;
+                }
+            }
+            // the square: white, crossing once every four seconds
+            let side = h as usize / 4;
+            let at = ((n as usize * bw) / 60) % (bw - side);
+            for r in (h as usize / 2 - side / 2)..(h as usize / 2 + side / 2) {
+                for x in at..at + side {
+                    y[r * sy as usize + x] = 235;
+                    u[(r / 2) * su as usize + x / 2] = 128;
+                    v[(r / 2) * sv as usize + x / 2] = 128;
+                }
+            }
+            let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: started.elapsed().as_micros() as i64, frame_metadata: None, buffer: buf };
+            source.capture_frame(&frame);
+            n += 1;
         }
     }
 

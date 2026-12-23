@@ -14,7 +14,7 @@ use serde_json::Value;
 use ttuyrmsh_teams::trouter::{self, Connection};
 
 pub use log::Log;
-pub use media::{Counts, Source};
+pub use media::{Counts, Source, VideoOut};
 pub use signal::Meeting;
 use signal::{CallbackLinks, Conversation, Participant, Relay, Renegotiation, Signaling, Target};
 
@@ -47,6 +47,8 @@ pub enum Update {
 #[derive(Debug, Clone, Default)]
 pub struct VideoIn {
     pub shot: Option<std::path::PathBuf>,
+    /// and ours sent, from this
+    pub send: Option<VideoOut>,
 }
 
 /// What whoever shows the call asks of it.
@@ -147,8 +149,12 @@ async fn place(
     media.mute(muted);
     if let Some(v) = video {
         media.receive_video(v.shot);
+        if let Some(out) = v.send {
+            media.send_video(out);
+        }
     }
     let offer_sdp = media.offer().await?.signaled.sdp.clone();
+    let sends_video = media.sends_video();
 
     let from = Participant { mri: me.mri.clone(), display_name: me.display_name.clone(), endpoint_id: epid.clone(), participant_id: uuid() };
     let callbacks = CallbackLinks::new(&push.surl, &uuid());
@@ -156,7 +162,7 @@ async fn place(
     let media_leg_id = uuid();
     log.sdp("our offer", &offer_sdp);
     let target = meeting.map_or(Target::Echo, Target::Meeting);
-    let body = signal::epconv_body(&from, &callbacks, &target, &offer_sdp, &media_leg_id);
+    let body = signal::epconv_body(&from, &callbacks, &target, &offer_sdp, &media_leg_id, sends_video);
     let conversation = match meeting {
         None => {
             tell(Update::Step("calling the test bot".into()));
@@ -391,6 +397,18 @@ async fn run(
                             log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
+                        if media.sends_video() {
+                            match (media.camera_mid(sdp), accepted["links"]["updateMediaDescriptions"].as_str()) {
+                                (Some(mid), Some(url)) => {
+                                    log.line(&format!("video: our camera on line {mid}"));
+                                    let _ = signaling.post("our camera on", url, Some(&signal::camera_on_body(&mid, 1))).await;
+                                    if let Some(at) = &ask_at {
+                                        let _ = signaling.post("what our camera sends", at, Some(&signal::send_capabilities_body(&mid, 640, 360, 1))).await;
+                                    }
+                                }
+                                _ => log.line("video: nowhere to say our camera is on"),
+                            }
+                        }
                         if accepted["controllerName"] == "lobby" {
                             tell(Update::Step("in the lobby: someone must let you in".into()));
                         }
@@ -424,7 +442,7 @@ async fn run(
                         let (what, link, body) = match media.answer(&offer.sdp, offer.new_peer).await {
                             Ok(sdp) => {
                                 log.sdp("our answer", &sdp);
-                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id))
+                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, media.sends_video()))
                             }
                             Err(e) => {
                                 log.line("could not answer Teams' offer");

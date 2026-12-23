@@ -110,6 +110,9 @@ enum Cmd {
         /// With --video: write the last picture of each camera beside this file (<name>-<line>.ppm), every two seconds
         #[arg(long, requires = "video")]
         video_shot: Option<std::path::PathBuf>,
+        /// With --video: send a moving test picture as our camera (a test: the camera stays shut)
+        #[arg(long, requires = "video")]
+        test_picture: bool,
         /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, admit, hangup; its end hangs up)
         #[arg(long)]
         events: bool,
@@ -295,8 +298,8 @@ async fn main() -> Result<()> {
         Cmd::Chats { all, limit } => chats(&http, all, limit).await,
         Cmd::Read { chat, limit } => read(&http, &chat, limit).await,
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, seconds, log, events } => {
-            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot });
+        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, seconds, log, events } => {
+            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send: test_picture.then_some(ttuyrmsh_call::VideoOut::Pattern) });
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
             call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
