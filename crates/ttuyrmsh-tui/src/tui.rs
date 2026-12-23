@@ -1949,7 +1949,10 @@ impl App {
         // a meeting: in the agenda's place, wider; over the chat when narrow
         // and picked (F3), else a line above it
         let mut meeting_over = None;
-        let right = if self.meeting.is_some() {
+        let right = if self.meeting.as_ref().is_some_and(|m| m.full) {
+            meeting_over = Some(main);
+            right
+        } else if self.meeting.is_some() {
             if self.agenda.hidden {
                 right
             } else if f.area().width >= agenda::WIDE {
@@ -2089,7 +2092,7 @@ impl App {
                 Focus::Messages if self.open.as_deref() == Some(REMINDERS_ID) => {
                     "↑↓ pick · Enter go to the message · x done · d remove · m or ⋯ menu · 1-5 move · f filter · Esc chats"
                 }
-                Focus::Agenda if self.meeting.is_some() => "CALL · m microphone · c camera · s share your screen · a let in who waits · ←→ or a click: who's big · h leave · Esc or Tab chats · F3 hide",
+                Focus::Agenda if self.meeting.is_some() => "CALL · m microphone · c camera · s share your screen · a let in who waits · ←→ or a click: who's big · f full screen · h leave · Esc or Tab chats · F3 hide",
                 Focus::Agenda => "↑↓ pick · the buttons under it, or m (or right-click) its menu · Enter the meeting's chat · j join · a/t/d accept, tentative, decline (A/T/D with a message) · n new meeting · x delete yours · r reload · Esc or Tab chats · F3 hide",
                 Focus::Messages if self.open.as_deref() == Some(calls::CALLS_ID) => App::HINT,
                 Focus::Messages if self.open.as_deref() == Some(SAVED_ID) => {

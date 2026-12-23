@@ -38,6 +38,10 @@ pub(super) struct Meeting {
     picker: Picker,
     /// the call's tick and reader stop with it
     running: Arc<AtomicBool>,
+    /// your name, for your tile's initials
+    me: String,
+    /// over the whole terminal (f): more cells, a sharper picture
+    pub(super) full: bool,
     pub(super) area: Rect,
     buttons: Vec<(Rect, Ask)>,
     tiles: Vec<(Rect, String)>,
@@ -135,10 +139,15 @@ fn clock(d: Duration) -> String {
     }
 }
 
-/// Rows for `cols` columns of a 16:9 picture (a cell is about twice as
-/// tall as wide).
-fn rows_for(cols: u16) -> u16 {
-    (cols * 9 / 32).max(2)
+/// Rows for `cols` columns of a 16:9 picture, cells `font` pixels big.
+fn rows_for(cols: u16, font: (u16, u16)) -> u16 {
+    ((cols as u32 * 9 * font.0 as u32) / (16 * font.1.max(1) as u32)).max(2) as u16
+}
+
+/// `size` in the middle of `rect`.
+fn centered(rect: Rect, size: ratatui::layout::Size) -> Rect {
+    let (w, h) = (size.width.min(rect.width), size.height.min(rect.height));
+    Rect::new(rect.x + (rect.width - w) / 2, rect.y + (rect.height - h) / 2, w, h)
 }
 
 impl Meeting {
@@ -251,6 +260,8 @@ impl App {
             people: Vec::new(),
             focus: None,
             pictures: HashMap::new(),
+            me: self.names.get(&self.me).map(|n| n.to_string()).unwrap_or_default(),
+            full: false,
             picker: self.previews.picker_or_blocks(),
             running,
             area: Rect::default(),
@@ -337,7 +348,8 @@ impl App {
         tokio::task::spawn_blocking(move || {
             let res = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
                 .map_err(anyhow::Error::from)
-                .and_then(|img| Ok(picker.new_protocol(img, ratatui::layout::Size::new(cols, rows), Resize::Fit(None))?));
+                // scaled up or down to fill the tile (Fit only shrinks)
+                .and_then(|img| Ok(picker.new_protocol(img, ratatui::layout::Size::new(cols, rows), Resize::Scale(Some(image::imageops::FilterType::Triangle)))?));
             let _ = tx.send(Msg::CallDecoded(line, cols, rows, res));
         });
     }
@@ -358,6 +370,10 @@ impl App {
             KeyCode::Char('s') => Some(Ask::Screen),
             KeyCode::Char('a') if !m.lobby.is_empty() => Some(Ask::Admit),
             KeyCode::Char('h') => Some(Ask::Leave),
+            KeyCode::Char('f') => {
+                m.full = !m.full;
+                None
+            }
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k') => {
                 let tiles = m.tiles();
                 let at = m.big(&tiles) as isize;
@@ -366,7 +382,12 @@ impl App {
                 m.focus = Some(tiles[next].key.clone());
                 None
             }
+            KeyCode::Esc if m.full => {
+                m.full = false;
+                None
+            }
             KeyCode::Esc | KeyCode::Tab => {
+                m.full = false;
                 self.focus = Focus::List;
                 None
             }
@@ -453,20 +474,25 @@ impl App {
         let tiles = m.tiles();
         let big = m.big(&tiles);
         let room = bottom.saturating_sub(y + 1);
-        let big_rows = rows_for(inner.width).min(room.saturating_sub(4).max(room / 2)).max(3);
+        let font = { let f = m.picker.font_size(); (f.width, f.height) };
+        let rest: Vec<usize> = (0..tiles.len()).filter(|&i| i != big).collect();
+        // the others in rows of tiles about 34 columns wide (2 in the pane,
+        // more full screen); the big one leaves room for one row of them
+        let across = (inner.width / 34).clamp(2, 6);
+        let small_w = inner.width.saturating_sub(across - 1) / across;
+        let small_rows = rows_for(small_w, font).clamp(3, 12);
+        let keep = if rest.is_empty() { 0 } else { small_rows + 2 };
+        let big_rows = rows_for(inner.width, font).min(room.saturating_sub(keep).max(room / 2)).max(3);
         let mut places: Vec<(Rect, usize)> = vec![(Rect::new(inner.x, y, inner.width, big_rows), big)];
         y += big_rows + 1;
-        let half = inner.width.saturating_sub(1) / 2;
-        let small_rows = rows_for(half).clamp(3, 8);
-        let rest: Vec<usize> = (0..tiles.len()).filter(|&i| i != big).collect();
         let mut left_over = 0;
-        for (n, pair) in rest.chunks(2).enumerate() {
+        for (n, row) in rest.chunks(across as usize).enumerate() {
             if y + small_rows > bottom.saturating_sub(1) {
-                left_over = rest.len() - n * 2;
+                left_over = rest.len() - n * across as usize;
                 break;
             }
-            for (k, &i) in pair.iter().enumerate() {
-                places.push((Rect::new(inner.x + k as u16 * (half + 1), y, half, small_rows), i));
+            for (k, &i) in row.iter().enumerate() {
+                places.push((Rect::new(inner.x + k as u16 * (small_w + 1), y, small_w, small_rows), i));
             }
             y += small_rows + 1;
         }
@@ -485,9 +511,8 @@ impl App {
             match pic {
                 Some((l, p)) => {
                     match &p.shown {
-                        Some((c, r, proto)) if (*c, *r) == (rect.width, rect.height) => f.render_widget(Image::new(proto), rect),
-                        // the old size's picture till the new one is made
-                        Some((c, r, proto)) if *c <= rect.width && *r <= rect.height => f.render_widget(Image::new(proto), Rect::new(rect.x, rect.y, *c, *r)),
+                        // in the middle; the old size's till the new one is made
+                        Some((_, _, proto)) if proto.size().width <= rect.width && proto.size().height <= rect.height => f.render_widget(Image::new(proto), centered(rect, proto.size())),
                         _ => {}
                     }
                     if p.shown.as_ref().is_none_or(|(c, r, _)| (*c, *r) != (rect.width, rect.height)) {
@@ -496,7 +521,8 @@ impl App {
                 }
                 None => {
                     // no picture: their initials in the middle
-                    let initials: String = t.name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
+                    let name = if t.key == "me" && !m.me.is_empty() { &m.me } else { &t.name };
+                    let initials: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
                     let mid = Rect::new(rect.x, rect.y + rect.height.saturating_sub(1) / 2, rect.width, 1);
                     f.render_widget(Paragraph::new(Line::styled(initials, Style::new().fg(Color::Rgb(180, 180, 200)).add_modifier(Modifier::BOLD))).alignment(Alignment::Center).style(Style::new().bg(bg)), mid);
                 }
@@ -514,7 +540,7 @@ impl App {
             (if m.camera { " 📷 c ".into() } else { " 📷 off c ".into() }, if m.camera { Style::new().fg(Color::Black).bg(Color::Rgb(160, 160, 240)) } else { Style::new().fg(Color::White).bg(Color::Rgb(60, 60, 70)) }, Ask::Camera),
             (if m.sharing { " 🖥 sharing s ".into() } else { " 🖥 s ".into() }, if m.sharing { Style::new().fg(Color::Black).bg(Color::Rgb(160, 160, 240)) } else { Style::new().fg(Color::White).bg(Color::Rgb(60, 60, 70)) }, Ask::Screen),
             (if m.muted { " 🎤 off m ".into() } else { " 🎤 m ".into() }, if m.muted { Style::new().fg(Color::White).bg(Color::Rgb(60, 60, 70)) } else { Style::new().fg(Color::Black).bg(Color::LightGreen) }, Ask::Mute),
-            (" ☎ leave h ".into(), Style::new().fg(Color::White).bg(Color::Rgb(196, 49, 75)), Ask::Leave),
+            (" 📞 leave h ".into(), Style::new().fg(Color::White).bg(Color::Rgb(196, 49, 75)), Ask::Leave),
         ];
         let total: u16 = buttons.iter().map(|(l, _, _)| unicode_width::UnicodeWidthStr::width(l.as_str()) as u16 + 1).sum();
         let mut x = inner.x + inner.width.saturating_sub(total) / 2;
