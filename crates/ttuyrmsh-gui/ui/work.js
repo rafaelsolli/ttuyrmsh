@@ -345,6 +345,7 @@ function drawWorkItem(d, source) {
     facts.append(el("dt", null, t(WORK_FACT[what] || what)), el("dd", null, what === "created" || what === "updated" ? workWhen(v) : v));
   }
   body.appendChild(facts);
+  body.appendChild(workActions(d, source));
   // a pull request's checks, reviews and files
   if (d.checks.length) {
     const bad = d.checks.filter((c) => c.state === "failure" || c.state === "cancelled").length;
@@ -408,6 +409,7 @@ function drawWorkItem(d, source) {
     cs.appendChild(box);
   }
   if (!d.comments.length) cs.appendChild(el("p", "hint", t("No comments.")));
+  cs.appendChild(workCommentBox(d));
   body.appendChild(workBlock(t("Comments"), d.comments.length ? String(d.comments.length) : null, cs, true));
   // links in the HTML open outside
   body.addEventListener("click", (e) => {
@@ -417,6 +419,91 @@ function drawWorkItem(d, source) {
     invoke("open_url", { url: a.href }).catch(() => {});
   });
   $("panel").replaceChildren(workHead({ ...workOpen.row, title: d.title, state: d.state, kind: d.kind }, source), body);
+}
+
+// ---- acting on it: a move (Jira's transitions, GitHub's close or reopen),
+// a pull request's review, a comment. Seen by the people on it.
+
+async function workDo(what, arg, text, done) {
+  const at = workOpen;
+  if (!at) return false;
+  try {
+    await invoke("work_act", { id: at.listId, key: at.row.key, what, arg: arg || null, text: text || null });
+    toast(done);
+    readWorkItem();
+    if (typeof readWork === "function") readWork(at.listId);
+    return true;
+  } catch (e) {
+    toast(t("Couldn't do it: {0}", { 0: String(e) }));
+    return false;
+  }
+}
+
+function workActions(d, source) {
+  const bar = el("div", "wk-acts");
+  const move = el("button", "btn small");
+  move.append(icon("arrow-right"), el("span", null, t("Move…")));
+  move.addEventListener("click", async () => {
+    const at = workOpen;
+    move.disabled = true;
+    try {
+      const moves = await invoke("work_moves", { id: at.listId, key: at.row.key });
+      if (workOpen !== at) return;
+      if (!moves.length) return toast(t("No moves from here"));
+      showMenu(moves.map((m) => ({ label: m.to && m.to !== m.name ? `${source === "github" ? t(m.name) : m.name} → ${source === "github" ? t(m.to) : m.to}` : (source === "github" ? t(m.name) : m.name), act: () => workDo("move", m.id, null, t("Moved to {0}", { 0: source === "github" ? t(m.to) : m.to || m.name })) })), move);
+    } catch (e) {
+      toast(t("Couldn't do it: {0}", { 0: String(e) }));
+    } finally {
+      move.disabled = false;
+    }
+  });
+  bar.appendChild(move);
+  if (d.kind === "pr" && d.state !== "merged" && d.state !== "closed") {
+    const ok = el("button", "btn small");
+    ok.append(icon("check-circle"), el("span", null, t("Approve")));
+    ok.addEventListener("click", () => workDo("review", "APPROVE", $("wk-say") ? $("wk-say").value.trim() : "", t("Approved")));
+    const no = el("button", "btn small");
+    no.append(icon("warning-circle"), el("span", null, t("Request changes")));
+    no.addEventListener("click", () => {
+      const say = $("wk-say");
+      const text = say ? say.value.trim() : "";
+      if (!text) {
+        toast(t("Write what to change in the comment box first"));
+        if (say) say.focus();
+        return;
+      }
+      workDo("review", "REQUEST_CHANGES", text, t("Changes requested")).then((done) => done && say && (say.value = ""));
+    });
+    bar.append(ok, no);
+  }
+  return bar;
+}
+
+function workCommentBox(d) {
+  const box = el("div", "wk-say-box");
+  const say = el("textarea", "field");
+  say.id = "wk-say";
+  say.rows = 3;
+  say.placeholder = d.kind === "pr" || d.kind === "issue" ? t("Write a comment (Markdown)…") : t("Write a comment…");
+  const send = el("button", "btn primary small", t("Comment"));
+  const go = async () => {
+    const text = say.value.trim();
+    if (!text) return say.focus();
+    send.disabled = true;
+    if (await workDo("comment", null, text, t("Commented"))) say.value = "";
+    send.disabled = false;
+  };
+  send.addEventListener("click", go);
+  say.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      go();
+    }
+  });
+  const row = el("div", "wk-say-row");
+  row.append(el("span", "hint", t("Ctrl+Enter sends")), send);
+  box.append(say, row);
+  return box;
 }
 
 // a part of the page: a title, a word beside it, folding

@@ -154,6 +154,27 @@ pub async fn work_item(h: AppHandle, id: String, key: String) -> Result<work::De
     Ok(d)
 }
 
+/// The moves list `id`'s item `key` can make now (Jira's transitions,
+/// GitHub's close or reopen).
+#[tauri::command]
+pub async fn work_moves(h: AppHandle, id: String, key: String) -> Result<Vec<work::Move>, String> {
+    worklists::moves(http(), &h.state::<App>().cache, &id, &key).await.map_err(err)
+}
+
+/// Does to list `id`'s item `key`: "comment" (text), "move" (arg: the
+/// move's id) or "review" (arg: APPROVE, REQUEST_CHANGES or COMMENT; text).
+#[tauri::command]
+pub async fn work_act(h: AppHandle, id: String, key: String, what: String, arg: Option<String>, text: Option<String>) -> Result<(), String> {
+    let (arg, text) = (arg.unwrap_or_default(), text.unwrap_or_default());
+    let act = match what.as_str() {
+        "comment" => work::Act::Comment(text),
+        "move" => work::Act::Move(arg),
+        "review" => work::Act::Review(arg, text),
+        _ => return Err("comment, move or review".into()),
+    };
+    worklists::act(http(), &h.state::<App>().cache, &id, &key, &act).await.map_err(err)
+}
+
 /// A service's HTML, safe to show: no images (the page allows only its
 /// own), links made whole and opening outside.
 fn clean_html(html: &str, base: &str) -> String {

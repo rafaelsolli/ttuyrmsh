@@ -1992,6 +1992,13 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 .wk-comment:last-child { border-bottom: 0; }
 .wk-who { display: flex; gap: 8px; align-items: baseline; font-size: 13px; margin-bottom: 2px; }
 .wk-list .hint { margin: 0; display: inline; line-height: inherit; }
+.wk-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.wk-acts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.wk-acts .ico { width: 14px; height: 14px; }
+.wk-say-box { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.wk-say-box textarea { resize: vertical; min-height: 64px; background: var(--card); color: inherit; }
+.wk-say-row { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.wk-say-row .hint { margin: 0; }
 
 
 
