@@ -329,16 +329,26 @@ async fn token_of(h: &AppHandle, resource: &str) -> Result<(std::sync::Arc<crate
 pub async fn agenda(h: AppHandle, from_ms: i64, to_ms: i64) -> Result<Vec<EventRow>, String> {
     let app = h.state::<App>();
     let ts = |ms| DateTime::<Utc>::from_timestamp_millis(ms).ok_or("a bad time");
-    let found = match token_of(&h, calendar::RESOURCE).await {
+    // a wait that never ends (a token, the network) must not leave the
+    // calendar as it was without a word
+    let token = tokio::time::timeout(std::time::Duration::from_secs(20), token_of(&h, calendar::RESOURCE)).await.unwrap_or_else(|_| Err("no token in 20 s".into()));
+    let found = match token {
         Ok((b, token)) => {
-            let found = calendar::events(&b.http, &token, ts(from_ms)?, ts(to_ms)?).await.map_err(err)?;
+            let found = tokio::time::timeout(std::time::Duration::from_secs(30), calendar::events(&b.http, &token, ts(from_ms)?, ts(to_ms)?))
+                .await
+                .map_err(|_| "Outlook didn't answer in 30 s".to_string())?
+                .map_err(err)?;
             let rows: Vec<_> =
                 found.iter().map(|(e, raw)| (e.id.clone(), e.start.timestamp_millis(), e.end.timestamp_millis(), raw.clone())).collect();
             let _ = app.cache.put_events(from_ms, to_ms, &rows);
             found.into_iter().map(|(e, _)| e).collect()
         }
-        // offline: what the cache has
-        Err(_) => app.cache.events(from_ms, to_ms).map_err(err)?.iter().filter_map(calendar::Event::from_graph).collect::<Vec<_>>(),
+        // offline: what the cache has (said in the journal: a token that
+        // won't come looked the same as no network, and the calendar went stale)
+        Err(e) => {
+            eprintln!("ttuyrmsh-gui: calendar from the cache: {e}");
+            app.cache.events(from_ms, to_ms).map_err(err)?.iter().filter_map(calendar::Event::from_graph).collect::<Vec<_>>()
+        }
     };
     Ok(found.into_iter().map(event_row).collect())
 }
