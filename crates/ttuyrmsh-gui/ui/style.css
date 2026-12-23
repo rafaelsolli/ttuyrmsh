@@ -1809,6 +1809,8 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 .sb-other { background: #8a8886; }
 .sb-free { background: repeating-linear-gradient(45deg, #8a8886 0 2px, transparent 2px 5px); }
 .set-group .set-field { display: block; margin: 8px 0 4px; font-size: 12px; color: var(--fg2); }
+.tasks.no-lists #tasks-new { opacity: 1; }
+.set-group > .btn + .btn { margin-left: 8px; }
 .set-group .acct-list { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 /* Settings › Storage: a kind's room over time, and where a limit cuts */
 .store-pick { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; }

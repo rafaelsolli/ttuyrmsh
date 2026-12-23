@@ -5,6 +5,10 @@
 // A row opens on the web.
 
 let workLists = [];
+// the services you have an account of, read while no list shows: the block
+// shows for them too, its + making the first list
+let workHas = { jira: false, github: false };
+const workShown = () => workLists.some((l) => featureOn(l.source));
 // list id → { rows, page, error, busy, at }; the last rows kept for the next start
 const workRows = new Map(Object.entries(JSON.parse(localStorage.getItem("workRows") || "{}")).map(([k, v]) => [k, { ...v, at: 0 }]));
 // read again after this long, as a section is drawn
@@ -16,6 +20,14 @@ async function loadWork() {
     workLists = await invoke("work_lists");
   } catch (e) {
     console.warn("work lists", e);
+  }
+  if (!workShown()) {
+    try {
+      const acc = await invoke("work_accounts");
+      workHas = { jira: acc.jira.length > 0, github: acc.github.length > 0 };
+    } catch (e) {
+      console.warn("work accounts", e);
+    }
   }
   drawTasks();
 }
@@ -92,10 +104,12 @@ function workSections() {
 // the lists under the calendar, each folding as a chat section does
 function drawTasks() {
   const lists = workSections();
-  $("tasks").hidden = !workLists.some((l) => featureOn(l.source));
-  for (const b of $("tasks-chips").children) b.classList.toggle("on", workView.only[b.dataset.f]);
-  if (!lists.length) return $("work-list").replaceChildren(el("li", "nothing", t("Nothing here")));
+  const any = workShown();
+  $("tasks").hidden = !any && !["jira", "github"].some((s) => workHas[s] && featureOn(s));
+  $("tasks").classList.toggle("no-lists", !any); // its + stays in sight
   $("tasks").querySelector("h2").textContent = t("Tasks");
+  for (const b of $("tasks-chips").children) b.classList.toggle("on", workView.only[b.dataset.f]);
+  if (!lists.length) return $("work-list").replaceChildren(el("li", "nothing", any ? t("Nothing here") : t("No list yet: + makes one.")));
   const ul = $("work-list");
   const kept = ul.scrollTop;
   const frag = document.createDocumentFragment();
@@ -278,6 +292,7 @@ function addJiraAccount(then) {
     workDialogButtons(card, close, async () => {
       await invoke("work_add_jira", { site: site.value, email: email.value, token: token.value });
       toast(t("Jira account added"));
+      loadWork();
       if (then) then();
     });
     setTimeout(() => site.focus(), 0);
@@ -301,6 +316,7 @@ function addGithubAccount(then) {
     workDialogButtons(card, close, async () => {
       const login = await invoke("work_add_github", { token: token.value });
       toast(t("GitHub account {0} added", { 0: login }));
+      loadWork();
       if (then) then();
     });
     setTimeout(() => token.focus(), 0);

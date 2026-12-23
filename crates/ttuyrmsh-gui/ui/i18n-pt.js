@@ -734,6 +734,7 @@ DICT.pt = {
   "celebrate": "Comemorar",
   "New Jira list": "Nova lista do Jira",
   "New GitHub list": "Nova lista do GitHub",
+  "No list yet: + makes one.": "Nenhuma lista ainda: crie uma no +.",
   "Edit list": "Editar lista",
   "Remove list": "Remover lista",
   "Remove the list {0}?": "Remover a lista {0}?",
