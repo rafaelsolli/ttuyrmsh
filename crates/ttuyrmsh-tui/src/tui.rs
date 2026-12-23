@@ -37,6 +37,7 @@ mod search;
 mod saved;
 mod own;
 mod mail;
+mod settings;
 use msgbox::{Popup, Tool};
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
@@ -160,6 +161,9 @@ enum Msg {
     /// something done to a message of this thread (moved, flagged…): read
     /// the folders and the thread again
     MailChanged(String),
+    /// F5's settings, as Teams and Outlook have them; read them again
+    Settings(Result<ttuyrmsh_core::teams_settings::TeamsSettings>, Box<ttuyrmsh_core::outlook_settings::OutlookSettings>),
+    SettingsReload,
     /// every `CLOCK`: reminders, scheduled messages, the agenda
     Clock,
     /// someone is calling us
@@ -604,6 +608,8 @@ struct App {
     chat_filter: Option<chatfilter::ChatFilter>,
     /// a chat's menu (right-click in the list, m, the header's ⋯)
     chat_menu: Option<chatmenu::ChatMenu>,
+    /// F5: Teams' and Outlook's settings
+    settings: Option<settings::Settings>,
     /// the header's ⋯
     more_button: Option<Rect>,
     /// a person's card (a click on an author's name, a on a message)
@@ -945,6 +951,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         list_area: Rect::default(),
         chat_filter: None,
         chat_menu: None,
+        settings: None,
         more_button: None,
         card: None,
         cards: HashMap::new(),
@@ -1456,6 +1463,8 @@ impl App {
                 self.on_events(events);
             }
             Msg::Ring(call) => self.on_ring(call),
+            Msg::Settings(teams, outlook) => self.on_settings(teams, *outlook),
+            Msg::SettingsReload => self.reload_settings(),
             Msg::Clock => {
                 self.mail_tick();
                 self.agenda_tick();
@@ -1634,6 +1643,9 @@ impl App {
             self.quit = true;
             return;
         }
+        if self.settings.is_some() {
+            return self.key_settings(k);
+        }
         if self.chat_menu.is_some() {
             return self.key_chat_menu(k);
         }
@@ -1664,6 +1676,10 @@ impl App {
                 self.focus_agenda();
             }
             return;
+        }
+        // F5: Teams' and Outlook's settings
+        if k.code == KeyCode::F(5) {
+            return self.open_settings();
         }
         // F4: the private lines (talkback, summaries, drafts) shown or not
         if k.code == KeyCode::F(4) {
@@ -1751,6 +1767,8 @@ impl App {
                     self.scroll = if up { self.scroll + 3 } else { self.scroll.saturating_sub(3) };
                 }
             }
+            // the settings take keys only: a click does nothing under them
+            _ if self.settings.is_some() => {}
             MouseEventKind::Down(MouseButton::Left | MouseButton::Right) if self.chat_menu.is_some() => {
                 self.click_chat_menu(x, y);
             }
@@ -1924,6 +1942,7 @@ impl App {
         self.draw_text_selection(f.buffer_mut());
         self.draw_chat_menu(f);
         self.draw_card(f);
+        self.draw_settings(f);
         paint_emoji_trailing_cells(f.buffer_mut());
     }
 
@@ -2008,7 +2027,7 @@ impl App {
                 _ if self.forwarding.is_some() && self.focus != Focus::Input => {
                     "FORWARD · ↑↓ pick the chat · / filter · Enter send there · Esc cancel"
                 }
-                Focus::List => "↑↓/jk move · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J join a call that started · n new chat · o meeting/web · r reload · z compact · q quit",
+                Focus::List => "↑↓/jk move · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J join a call that started · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
                 Focus::Filter => "type to filter chats, groups and people (a nickname or the real name) · #tag your tags · Enter open (or start a chat with a person) · Esc clear",
                 Focus::Members => "↑↓ pick · Enter rename / add / chat with them / leave · Delete or x remove someone (twice) · n nickname · # tags (only here) · Esc close",
                 Focus::Search => "type words · ↑↓ pick · Enter open the chat at that message · Ctrl+F (later) back to these results · Esc close",

@@ -11,6 +11,12 @@ Columns: **Keep?** yes / later / no. **Where** is our section. **API** is
 what we know of the call; "probe" means it still has to be found in the
 web app's own traffic (as the mail calls were), never guessed.
 
+In the terminal, F5 shows the switches and short choices of these (Teams'
+chats and notifications, Outlook's mail, calendar and junk filter), read
+from the platforms and written back there. Automatic replies, rules,
+categories and the sender lists stay in the app. The MCP server has them
+too: `settings` and `change_setting`.
+
 ## Teams
 
 | Setting | Keep? | Where | API |
