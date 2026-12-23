@@ -145,8 +145,22 @@ mod clipboard {
                 Some(t) => {
                     let _ = tx.send(Found::Text(t.to_string()));
                 }
-                None => image(c, &["image/png", "image/jpeg", "image/webp", "image/gif"], tx),
+                None => plain(c, tx),
             });
+        });
+    }
+
+    /// A text offered only as `text/plain`, with no charset (`xclip -t
+    /// text/plain`): on Wayland neither GTK's own text request nor WebKit
+    /// reads it (the page sees the type and an empty text). Else an image.
+    fn plain(c: &gtk::Clipboard, tx: Sender<Found>) {
+        c.request_contents(&gdk::Atom::intern("text/plain"), move |c, got| {
+            let text = String::from_utf8_lossy(&got.data()).into_owned();
+            if text.trim().is_empty() {
+                image(c, &["image/png", "image/jpeg", "image/webp", "image/gif"], tx);
+            } else {
+                let _ = tx.send(Found::Text(text));
+            }
         });
     }
 
