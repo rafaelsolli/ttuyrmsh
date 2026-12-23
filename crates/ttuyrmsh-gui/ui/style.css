@@ -1947,7 +1947,6 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 #tasks-refresh.by-hand .ring { display: none; }
 #tasks-refresh.busy .ico { animation: work-turn 1s linear infinite; }
 @keyframes work-turn { to { transform: rotate(360deg); } }
-.tasks .pane-head #tasks-refresh { opacity: 1; }
 
 /* ---- an issue or pull request, in the conversation's place ---- */
 .wk-head .wk-mark { flex: none; }

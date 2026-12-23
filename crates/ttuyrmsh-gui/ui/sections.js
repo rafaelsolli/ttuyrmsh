@@ -102,7 +102,7 @@ async function sectionDialog(what) {
     let sort = yours ? (fresh ? "custom" : what.sec.sort) : null;
     if (yours) field(t("Sort"), choice([["custom", t("Custom")], ["recent", t("Most recent")]], sort, (v) => (sort = v)));
     // a list's query: whose account, which repository, the filter
-    let account = null, repo = null, filter = null;
+    let account = null, repo = null, filter = null, every = null;
     if (what.kind === "work") {
       account = el("select", "field");
       for (const [v, label] of accounts) account.appendChild(Object.assign(el("option", null, label), { value: v }));
@@ -125,6 +125,10 @@ async function sectionDialog(what) {
       filter.placeholder = what.source === "jira" ? "JQL" : "is:pr is:open review-requested:@me";
       filter.value = l ? l.filter : "";
       field(t("Query"), filter, el("p", "hint", t(WORK_HINT[what.source])));
+      every = el("select", "field");
+      for (const m of WORK_EVERIES) every.appendChild(Object.assign(el("option", null, workEveryLabel(m)), { value: String(m) }));
+      every.value = String(l && l.every != null ? l.every : 5);
+      field(t("Refresh"), every);
     }
     const err = el("p", "hint fail");
     err.hidden = true;
@@ -149,7 +153,7 @@ async function sectionDialog(what) {
       let k = key;
       try {
         if (what.kind === "work") {
-          const id = await invoke("work_save_list", { id: l ? l.id : null, name: name.value || filter.value.slice(0, 40), source: what.source, filter: filter.value, repo: repo ? repo.value : null, account: account.value });
+          const id = await invoke("work_save_list", { id: l ? l.id : null, name: name.value || filter.value.slice(0, 40), source: what.source, filter: filter.value, repo: repo ? repo.value : null, account: account.value, every: Number(every.value) });
           k = "work:" + id;
           if (!l || l.filter !== filter.value || (l.repo || "") !== (repo ? repo.value : "") || l.account !== account.value) workRows.delete(id);
         } else if (what.kind === "mail" && name && name.value.trim() && name.value.trim() !== what.folder.name) {

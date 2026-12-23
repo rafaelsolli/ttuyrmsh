@@ -37,6 +37,13 @@ pub struct WorkList {
     /// GitHub's: whose account reads it (a login); empty: the first
     #[serde(default)]
     account: String,
+    /// read again every this many minutes; 0: only by hand
+    #[serde(default = "five")]
+    every: u32,
+}
+
+fn five() -> u32 {
+    5
 }
 
 impl WorkList {
@@ -193,7 +200,7 @@ pub fn work_lists(h: AppHandle) -> Vec<WorkList> {
 
 /// A list made or changed (no id: a new one); its id.
 #[tauri::command]
-pub fn work_save_list(h: AppHandle, id: Option<String>, name: String, source: String, filter: String, repo: Option<String>, account: Option<String>) -> Result<String, String> {
+pub fn work_save_list(h: AppHandle, id: Option<String>, name: String, source: String, filter: String, repo: Option<String>, account: Option<String>, every: Option<u32>) -> Result<String, String> {
     let src = Source::parse(&source).ok_or("a list is of Jira or GitHub")?;
     let repo = repo.map(|r| repo_name(&r)).unwrap_or_default();
     if !repo.is_empty() && !repo.contains('/') {
@@ -204,7 +211,7 @@ pub fn work_save_list(h: AppHandle, id: Option<String>, name: String, source: St
         return Err("name the list".into());
     }
     let id = id.unwrap_or_else(|| format!("{source}-{}", chrono::Utc::now().timestamp_millis()));
-    let list = WorkList { id: id.clone(), name: name.to_string(), source, filter: filter.trim().to_string(), repo, account: account.unwrap_or_default() };
+    let list = WorkList { id: id.clone(), name: name.to_string(), source, filter: filter.trim().to_string(), repo, account: account.unwrap_or_default(), every: every.unwrap_or(5).min(24 * 60) };
     // read now: a filter that can't be read is said at once
     work::query(src, &list.text()).map_err(err)?;
     put(&h.state::<App>(), LIST, &id, Some(&list))?;

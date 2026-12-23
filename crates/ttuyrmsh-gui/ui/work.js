@@ -11,16 +11,12 @@ let workHas = { jira: false, github: false };
 const workShown = () => workLists.some((l) => featureOn(l.source));
 // list id → { rows, page, error, busy, at }; the last rows kept for the next start
 const workRows = new Map(Object.entries(JSON.parse(localStorage.getItem("workRows") || "{}")).map(([k, v]) => [k, { ...v, at: 0 }]));
-// read again every this many minutes (Settings ▸ Tasks, or the head's …);
-// 0: only by hand. The head's refresh button counts down to it on its ring.
+// each list read again every so many minutes (its dialog); 0: only by
+// hand. The head's refresh button reads them all, its ring counting down
+// to the next list due.
 const WORK_EVERIES = [1, 2, 5, 10, 15, 30, 60, 0];
-const workEvery = () => Number(PREF.get("workEvery", "5")) * 60e3;
-let workNext = 0;
-function setWorkEvery(min) {
-  PREF.set("workEvery", String(min));
-  workNext = min ? Date.now() + min * 60e3 : 0;
-  drawWorkRing();
-}
+const workEveryOf = (l) => (l.every != null ? l.every : 5) * 60e3;
+const workShownLists = () => workLists.filter((l) => featureOn(l.source) && isOpenSec("work:" + l.id, true));
 const workEveryLabel = (m) => (m ? t("Every {0} min", { 0: m }) : t("Only by hand"));
 
 async function loadWork() {
@@ -143,26 +139,39 @@ function drawTasks() {
 
 // the head's buttons: …, search, new list, filter
 $("tasks-more").addEventListener("click", (e) => showMenu([
-  { icon: "clock", label: t("Refresh"), hint: workEveryLabel(Number(PREF.get("workEvery", "5"))), sub: () => WORK_EVERIES.map((m) => ({ icon: String(m) === PREF.get("workEvery", "5") ? "check" : el("span", "ico"), label: workEveryLabel(m), act: () => setWorkEvery(m) })) },
+  { icon: "arrows-clockwise", label: t("Refresh all"), act: () => refreshWork() },
+  { icon: "gear-six", label: t("Tasks settings"), act: () => openSettings("tasks") },
 ], e.currentTarget));
 $("tasks-refresh").addEventListener("click", () => refreshWork());
 
 // every list on screen read again, and the ring starts over
 function refreshWork() {
-  for (const l of workLists) if (featureOn(l.source) && isOpenSec("work:" + l.id, true)) readWork(l.id);
-  workNext = workEvery() ? Date.now() + workEvery() : 0;
+  for (const l of workShownLists()) readWork(l.id);
   drawWorkRing();
 }
 
-// the ring: full just after a read, empty when the next one is due; turning while one runs
+// the list due soonest: when, and its period
+function workSoonest() {
+  let best = null;
+  for (const l of workShownLists()) {
+    const every = workEveryOf(l);
+    const at = (workRows.get(l.id) || {}).at;
+    if (!every || !at) continue;
+    const next = at + every;
+    if (!best || next < best.next) best = { next, every };
+  }
+  return best;
+}
+
+// the ring: full just after a read, empty when the next list is due; turning while one runs
 function drawWorkRing() {
   const b = $("tasks-refresh");
-  const every = workEvery();
-  const left = every && workNext ? Math.max(0, workNext - Date.now()) / every : 0;
+  const soon = workSoonest();
+  const left = soon ? Math.max(0, soon.next - Date.now()) / soon.every : 0;
   b.style.setProperty("--left", left.toFixed(4));
   b.classList.toggle("busy", [...workRows.values()].some((v) => v.busy));
-  b.classList.toggle("by-hand", !every);
-  b.title = every && workNext ? t("Refresh now (next in {0})", { 0: Math.ceil((workNext - Date.now()) / 60e3) + " min" }) : t("Refresh now");
+  b.classList.toggle("by-hand", !soon);
+  b.title = soon ? t("Refresh now (next in {0})", { 0: Math.max(1, Math.ceil((soon.next - Date.now()) / 60e3)) + " min" }) : t("Refresh now");
 }
 $("tasks-find").addEventListener("click", () => {
   const box = $("tasks-filters");
@@ -587,12 +596,16 @@ function workDialogButtons(card, close, save) {
   });
 }
 
-// what is on screen, read again on the ring's time
-if (workEvery()) workNext = Date.now() + workEvery();
+// each list on screen read again on its own time
 setInterval(() => {
   if (!LIVE) return;
-  if (workNext && Date.now() >= workNext && !document.hidden) refreshWork();
-  else drawWorkRing();
+  if (!document.hidden)
+    for (const l of workShownLists()) {
+      const got = workRows.get(l.id) || {};
+      const every = workEveryOf(l);
+      if (every && got.at && !got.busy && Date.now() >= got.at + every) readWork(l.id);
+    }
+  drawWorkRing();
 }, 1000);
 
 loadWork();
