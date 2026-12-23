@@ -113,8 +113,8 @@ impl Media {
 
     /// We take the others' cameras too: lines for them in the offer, and
     /// their pictures counted (and the last one kept in `shot`, if given).
-    pub fn receive_video(&mut self, shot: Option<std::path::PathBuf>) {
-        let received = Arc::new(video::Received::new(shot));
+    pub fn receive_video(&mut self, shot: Option<std::path::PathBuf>, pictures: Option<video::Sink>) {
+        let received = Arc::new(video::Received::new(shot, pictures.map(|s| Arc::new(video::Pictures::new(s)))));
         let pumps = received.clone();
         // libwebrtc calls back on its own thread, outside the runtime
         let runtime = tokio::runtime::Handle::current();
@@ -149,8 +149,9 @@ impl Media {
     /// camera line, fed by `out`.
     pub fn send_video(&mut self, out: VideoOut) -> Result<()> {
         if self.video.is_none() {
-            self.receive_video(None);
+            self.receive_video(None, None);
         }
+        let pictures = self.video.as_ref().and_then(|v| v.pictures.clone());
         if self.camera.is_some() {
             return Ok(());
         }
@@ -159,14 +160,14 @@ impl Media {
             VideoOut::Pattern => {
                 let (w, h) = (640u32, 360u32);
                 let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
-                tokio::spawn(video::pattern(source.clone(), w, h, running.clone()));
+                tokio::spawn(video::pattern(source.clone(), w, h, running.clone(), pictures));
                 self.camera_size = (w, h);
                 source
             }
             VideoOut::Camera(device) => {
                 let (w, h) = crate::camera::WANT;
                 let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
-                self.camera_size = crate::camera::start(device, source.clone(), running.clone())?;
+                self.camera_size = crate::camera::start(device, source.clone(), running.clone(), pictures)?;
                 source
             }
         };
@@ -420,6 +421,70 @@ pub mod video {
 
     /// Lines for the others' cameras in our offer.
     pub const SLOTS: usize = 4;
+    /// Pictures handed on (to a screen): this many a second at most, a line,
+    /// and no wider than this.
+    const PICTURES_EVERY: Duration = Duration::from_millis(120);
+    const PICTURE_WIDTH: u32 = 480;
+
+    /// Where pictures go, as small JPEGs: (line, or "me" for ours; the JPEG).
+    pub type Sink = std::sync::Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
+
+    /// A sink, held back to its rate per line.
+    pub struct Pictures {
+        sink: Sink,
+        last: Mutex<std::collections::HashMap<String, Instant>>,
+    }
+
+    impl Pictures {
+        pub fn new(sink: Sink) -> Self {
+            Pictures { sink, last: Mutex::new(Default::default()) }
+        }
+
+        pub fn offer(&self, line: &str, buf: &libwebrtc::video_frame::I420Buffer) {
+            {
+                let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+                if last.get(line).is_some_and(|t| t.elapsed() < PICTURES_EVERY) {
+                    return;
+                }
+                last.insert(line.to_string(), Instant::now());
+            }
+            if let Some(jpeg) = jpeg(buf, PICTURE_WIDTH) {
+                (self.sink)(line, &jpeg);
+            }
+        }
+    }
+
+    /// A picture as JPEG, scaled down to `width` at most.
+    pub fn jpeg(buf: &libwebrtc::video_frame::I420Buffer, width: u32) -> Option<Vec<u8>> {
+        let (w0, h0) = (buf.width(), buf.height());
+        if w0 < 2 || h0 < 2 {
+            return None;
+        }
+        let small;
+        let buf = if w0 > width {
+            small = buf.scale(width as i32, ((h0 * width / w0) & !1).max(2) as i32);
+            &small
+        } else {
+            buf
+        };
+        let (w, h) = (buf.width() as usize, buf.height() as usize);
+        let (sy, su, sv) = buf.strides();
+        let (y, u, v) = buf.data();
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for r in 0..h {
+            for x in 0..w {
+                let yy = y[r * sy as usize + x] as f32;
+                let uu = u[(r / 2) * su as usize + x / 2] as f32 - 128.0;
+                let vv = v[(r / 2) * sv as usize + x / 2] as f32 - 128.0;
+                for c in [yy + 1.402 * vv, yy - 0.344 * uu - 0.714 * vv, yy + 1.772 * uu] {
+                    rgb.push(c.clamp(0.0, 255.0) as u8);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).ok()?;
+        Some(out)
+    }
     /// How often the kept picture is written again.
     const SHOT_EVERY: Duration = Duration::from_secs(2);
 
@@ -428,11 +493,12 @@ pub mod video {
         pub tracks: AtomicU64,
         shot: Option<PathBuf>,
         last_shot: Mutex<Option<Instant>>,
+        pub pictures: Option<std::sync::Arc<Pictures>>,
     }
 
     impl Received {
-        pub fn new(shot: Option<PathBuf>) -> Self {
-            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None) }
+        pub fn new(shot: Option<PathBuf>, pictures: Option<std::sync::Arc<Pictures>>) -> Self {
+            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None), pictures }
         }
 
         pub fn count(&self) -> u64 {
@@ -441,6 +507,9 @@ pub mod video {
 
         pub fn frame(&self, mid: &str, frame: BoxVideoFrame) {
             self.frames.fetch_add(1, Ordering::Relaxed);
+            if let Some(p) = &self.pictures {
+                p.offer(mid, &frame.buffer.to_i420());
+            }
             let Some(path) = &self.shot else { return };
             {
                 let mut last = self.last_shot.lock().unwrap_or_else(|e| e.into_inner());
@@ -467,7 +536,7 @@ pub mod video {
 
     /// A test picture that moves, at 15 a second: colour bars sliding
     /// sideways, a white square crossing, so a still or a frozen picture shows.
-    pub async fn pattern(source: libwebrtc::video_source::native::NativeVideoSource, w: u32, h: u32, running: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    pub async fn pattern(source: libwebrtc::video_source::native::NativeVideoSource, w: u32, h: u32, running: std::sync::Arc<std::sync::atomic::AtomicBool>, pictures: Option<std::sync::Arc<Pictures>>) {
         use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
         let mut tick = tokio::time::interval(Duration::from_millis(66));
         let started = Instant::now();
@@ -503,6 +572,9 @@ pub mod video {
                     u[(r / 2) * su as usize + x / 2] = 128;
                     v[(r / 2) * sv as usize + x / 2] = 128;
                 }
+            }
+            if let Some(p) = &pictures {
+                p.offer("me", &buf);
             }
             let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: started.elapsed().as_micros() as i64, frame_metadata: None, buffer: buf };
             source.capture_frame(&frame);

@@ -14,8 +14,9 @@ const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
 async function joinCall(what, title, orElse) {
   if (!callInApp()) return orElse();
   if (callOn) return toast(t("You are in a call already"));
-  callOn = { title, since: 0, muted: true, camera: false, lobby: [], step: t("Connecting…") };
+  callOn = { title, since: 0, muted: true, camera: false, lobby: [], people: [], step: t("Connecting…") };
   drawCallbar();
+  openCallPanel();
   try {
     await invoke("call_join", { url: what, mic: false });
   } catch (e) {
@@ -41,11 +42,18 @@ listen("call", ({ payload: e }) => {
     else if (e.text.startsWith("could not let them in")) toast(t("Couldn't let them in"));
     else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
   } else if (e.type === "muted") callOn.muted = e.muted;
-  else if (e.type === "camera") callOn.camera = e.on;
+  else if (e.type === "camera") {
+    callOn.camera = e.on;
+    drawCallGrid();
+  } else if (e.type === "people") {
+    callOn.people = e.people;
+    drawCallGrid();
+  } else if (e.type === "picture") return showPicture(e.line, e.jpeg);
   else if (e.type === "lobby") callOn.lobby = e.names;
   else if (e.type === "ended" || e.type === "exit") {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
+    if (panel === "call") closePanel();
     toast(why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
   drawCallbar();
@@ -57,6 +65,7 @@ function drawCallbar() {
   document.body.classList.toggle("call-on", !!callOn);
   if (!callOn) return;
   $("callbar-title").textContent = callOn.title || t("Meeting");
+  $("callbar-title").title = t("Show the call");
   $("callbar-state").textContent = callOn.since ? callTime(Date.now() - callOn.since) : callOn.step;
   const mic = $("callbar-mic");
   mic.classList.toggle("off", callOn.muted);
@@ -77,6 +86,66 @@ const callTime = (ms) => {
 };
 setInterval(() => callOn && callOn.since && drawCallbar(), 1000);
 
+// ---- the call's panel: everyone's picture, in the conversation's place --------
+
+function openCallPanel() {
+  if (!callOn) return;
+  if (typeof closeMail === "function") closeMail();
+  closeResults();
+  closeSide();
+  if (!panel) {
+    $("conv").hidden = true;
+    $("empty").hidden = true;
+  }
+  panel = "call";
+  tellViewing();
+  const head = el("div", "res-head");
+  head.appendChild(el("h2", null, callOn.title || t("Meeting")));
+  const x = el("button", "icon-btn");
+  x.appendChild(icon("x"));
+  x.title = t("Back to the chat (the call goes on in the bar)");
+  x.addEventListener("click", closePanel);
+  head.appendChild(x);
+  const grid = el("div", "call-grid");
+  grid.id = "call-grid";
+  $("panel").hidden = false;
+  $("panel").replaceChildren(head, grid);
+  drawCallGrid();
+}
+
+// a tile: the picture over the person's initials (or photo), the name below
+function callTile(name, who, line, video) {
+  const tile = el("div", "call-tile");
+  tile.dataset.line = line;
+  const a = avatar(name || "?", "one", null, who, true);
+  a.classList.add("call-avatar");
+  const img = el("img", "call-picture");
+  img.alt = "";
+  img.hidden = true;
+  tile.append(a, img, el("span", "call-name", name));
+  tile.classList.toggle("video", video);
+  return tile;
+}
+
+function drawCallGrid() {
+  const grid = panel === "call" && $("call-grid");
+  if (!grid || !callOn) return;
+  const tiles = [callTile(t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera)];
+  for (const p of callOn.people) tiles.push(callTile(p.name || t("A guest"), p.mri, p.line || "", !!p.line));
+  grid.replaceChildren(...tiles);
+  grid.dataset.n = Math.min(tiles.length, 9);
+}
+
+function showPicture(line, jpeg) {
+  if (panel !== "call") return;
+  const tile = document.querySelector(`#call-grid .call-tile.video[data-line="${CSS.escape(line)}"]`);
+  if (!tile) return;
+  const img = tile.querySelector(".call-picture");
+  img.src = "data:image/jpeg;base64," + jpeg;
+  img.hidden = false;
+}
+
+$("callbar-title").addEventListener("click", openCallPanel);
 $("callbar-mic").addEventListener("click", () => invoke("call_send", { what: "mute" }).catch((e) => toast(String(e))));
 $("callbar-cam").addEventListener("click", () => invoke("call_send", { what: "camera" }).catch((e) => toast(String(e))));
 $("callbar-admit").textContent = t("Let in");

@@ -310,7 +310,17 @@ async fn main() -> Result<()> {
                 (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
                 _ => None,
             };
-            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send, camera_on: !camera_off });
+            let pictures = events.then(|| -> ttuyrmsh_call::PictureSink {
+                std::sync::Arc::new(|line: &str, jpeg: &[u8]| {
+                    use base64::Engine;
+                    let v = serde_json::json!({ "type": "picture", "line": line, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg) });
+                    use std::io::Write;
+                    let mut out = std::io::stdout().lock();
+                    let _ = writeln!(out, "{v}");
+                    let _ = out.flush();
+                })
+            });
+            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send, camera_on: !camera_off, pictures });
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
             call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
@@ -1101,6 +1111,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Muted(m) => serde_json::json!({ "type": "muted", "muted": m }),
             Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
             Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
+            Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "line": p.line })).collect::<Vec<_>>() }),
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
         use std::io::Write;
@@ -1124,6 +1135,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Lobby(names) if names.is_empty() => eprintln!("· nobody in the lobby now"),
         Update::Lobby(names) => eprintln!("· in the lobby: {} (a and Enter lets them in)", names.iter().map(|n| if n.is_empty() { "a guest" } else { n.as_str() }).collect::<Vec<_>>().join(", ")),
         Update::Camera(on) => eprintln!("· camera {}", if on { "ON" } else { "off" }),
+        Update::People(people) => eprintln!("· in the call: {}", people.iter().map(|p| format!("{}{}", if p.name.is_empty() { "a guest" } else { &p.name }, if p.line.is_some() { " (camera)" } else { "" })).collect::<Vec<_>>().join(", ")),
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }

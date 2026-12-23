@@ -16,4 +16,5 @@ tokio.workspace = true
 ttuyrmsh-teams = { path = "../ttuyrmsh-teams" }
 libwebrtc = "=0.3.51"
 # the webcam, only while a call sends it (v4l2 on Linux, Media Foundation on Windows, AVFoundation on macOS)
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 nokhwa = { version = "0.10", default-features = false, features = ["input-native"] }

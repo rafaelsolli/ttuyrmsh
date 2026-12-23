@@ -842,6 +842,8 @@ DICT.pt = {
   "Turn the camera on": "Ligar a câmera",
   "Turn the camera off": "Desligar a câmera",
   "Couldn't turn the camera on: {0}": "Não deu para ligar a câmera: {0}",
+  "Back to the chat (the call goes on in the bar)": "Voltar ao chat (a chamada continua na barra)",
+  "Show the call": "Mostrar a chamada",
   "Turn the microphone on": "Ligar o microfone",
   "Turn the microphone off": "Desligar o microfone",
   "{0} is waiting in the lobby": "{0} está esperando no lobby",

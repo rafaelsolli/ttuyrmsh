@@ -15,6 +15,7 @@ use serde_json::Value;
 use ttuyrmsh_teams::trouter::{self, Connection};
 
 pub use log::Log;
+pub use media::video::Sink as PictureSink;
 pub use media::{Counts, Source, VideoOut};
 pub use signal::Meeting;
 use signal::{CallbackLinks, Conversation, Participant, Relay, Renegotiation, Signaling, Target};
@@ -41,19 +42,32 @@ pub enum Update {
     Lobby(Vec<String>),
     /// our camera, as it is now
     Camera(bool),
+    /// who is in the call, when it or their cameras' lines change
+    People(Vec<Person>),
     Ended(String),
 }
 
 /// The others' cameras, in a meeting: we take them; their pictures are
 /// counted, and the last one of each line written beside `shot`
 /// (`<stem>-<line>.ppm`) every two seconds, when given.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct VideoIn {
     pub shot: Option<std::path::PathBuf>,
     /// and ours sent, from this
     pub send: Option<VideoOut>,
     /// from the start (else when asked: ToggleCamera)
     pub camera_on: bool,
+    /// the pictures, small JPEGs, theirs by line and ours as "me" (a screen
+    /// shows them; who is on which line comes in Update::People)
+    pub pictures: Option<PictureSink>,
+}
+
+/// Someone in the call (not us), and the line their camera comes on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub mri: String,
+    pub name: String,
+    pub line: Option<String>,
 }
 
 /// What whoever shows the call asks of it.
@@ -155,7 +169,7 @@ async fn place(
     // before the offer: not a word goes out of a muted microphone
     media.mute(muted);
     if let Some(v) = &video {
-        media.receive_video(v.shot.clone());
+        media.receive_video(v.shot.clone(), v.pictures.clone());
         if let (Some(out), true) = (&v.send, v.camera_on) {
             media.send_video(out.clone())?;
         }
@@ -315,6 +329,22 @@ async fn run(
     if roster_lobby(&conversation.roster, &mut lobby) {
         tell(Update::Lobby(lobby.values().cloned().collect()));
     }
+    let mut people: std::collections::BTreeMap<String, String> = Default::default();
+    let mut told: Vec<Person> = Vec::new();
+    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<u32>], told: &mut Vec<Person>| {
+        let now: Vec<Person> = people
+            .iter()
+            .map(|(mri, name)| {
+                let line = cameras.get(mri).and_then(|src| slots.iter().zip(asked).find(|(_, a)| **a == Some(*src)).map(|((mid, _), _)| mid.clone()));
+                Person { mri: mri.clone(), name: name.clone(), line }
+            })
+            .collect();
+        if now != *told {
+            *told = now.clone();
+            tell(Update::People(now));
+        }
+    };
+    roster_people(&conversation.roster, &from.mri, &mut people);
     if roster_cameras(&conversation.roster, &from.mri, &mut cameras) {
         log.line(&format!("video: {} camera(s) on as we came in", cameras.len()));
     }
@@ -443,6 +473,7 @@ async fn run(
                             log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
+                        tell_people(&people, &cameras, &slots, &asked, &mut told);
                         camera_at = media.camera_mid(sdp).zip(accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string));
                         if media.sends_video() {
                             say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
@@ -514,10 +545,12 @@ async fn run(
                             log.line(&format!("lobby: {} waiting", lobby.len()));
                             tell(Update::Lobby(lobby.values().cloned().collect()));
                         }
+                        roster_people(&body, &from.mri, &mut people);
                         if roster_cameras(&body, &from.mri, &mut cameras) {
                             log.line(&format!("video: {} camera(s) on", cameras.len()));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
+                        tell_people(&people, &cameras, &slots, &asked, &mut told);
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
@@ -557,6 +590,27 @@ fn roster_lobby(body: &Value, lobby: &mut std::collections::BTreeMap<String, Str
         }
     }
     *lobby != before
+}
+
+/// Who is in the call (in it, not waiting in the lobby), us left out:
+/// mri → name, from a roster update (a full one or a delta).
+fn roster_people(body: &Value, me: &str, people: &mut std::collections::BTreeMap<String, String>) {
+    let Some(all) = body["participants"].as_object() else { return };
+    if body["type"] == "MultiPartyEndpoint" {
+        people.clear();
+    }
+    for (mri, p) in all {
+        if mri == me {
+            continue;
+        }
+        let in_call = p["endpoints"].as_object().is_some_and(|e| e.values().any(|e| e.get("call").is_some()));
+        if in_call {
+            let name = p["details"]["displayName"].as_str().unwrap_or("").to_string();
+            people.insert(mri.clone(), name);
+        } else {
+            people.remove(mri);
+        }
+    }
 }
 
 /// Who sends a camera, from a roster update (a full one or a delta), us

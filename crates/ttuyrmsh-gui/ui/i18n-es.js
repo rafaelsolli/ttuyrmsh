@@ -842,6 +842,8 @@ DICT.es = {
   "Turn the camera on": "Activar la cámara",
   "Turn the camera off": "Desactivar la cámara",
   "Couldn't turn the camera on: {0}": "No se pudo activar la cámara: {0}",
+  "Back to the chat (the call goes on in the bar)": "Volver al chat (la llamada sigue en la barra)",
+  "Show the call": "Mostrar la llamada",
   "Turn the microphone on": "Activar el micrófono",
   "Turn the microphone off": "Silenciar el micrófono",
   "{0} is waiting in the lobby": "{0} espera en la sala de espera",

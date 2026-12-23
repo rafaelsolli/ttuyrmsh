@@ -21,6 +21,7 @@ calls = ["dep:ttuyrmsh-call"]
 ttuyrmsh-core = { path = "../ttuyrmsh-core" }
 ttuyrmsh-tui = { path = "../ttuyrmsh-tui" }
 ttuyrmsh-mcp = { path = "../ttuyrmsh-mcp" }
+base64.workspace = true
 # calls: WebRTC, which needs clang to build on Linux (vendor/README.md)
 ttuyrmsh-call = { path = "../ttuyrmsh-call", optional = true }
 anyhow.workspace = true

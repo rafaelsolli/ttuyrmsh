@@ -6379,6 +6379,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "image",
  "libwebrtc",
  "nokhwa",
  "rand 0.8.8",
@@ -6394,6 +6395,7 @@ name = "ttuyrmsh-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "serde",

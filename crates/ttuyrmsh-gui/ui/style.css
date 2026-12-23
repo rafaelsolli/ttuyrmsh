@@ -2009,3 +2009,15 @@ body.call-on .meetbar { display: none; }
 .callbar .callbar-leave { display: inline-flex; align-items: center; gap: 6px; background: #c4314b; border-color: #c4314b; color: #fff; }
 .callbar .callbar-leave:hover { background: #a72840; }
 .callbar-leave .ico { width: 16px; height: 16px; }
+
+.callbar-title { color: inherit; padding: 0; text-align: left; }
+.callbar-title:hover { text-decoration: underline; }
+/* the call's panel: a grid of pictures, 16:9, as many columns as fit */
+.call-grid { flex: 1; min-height: 0; display: grid; gap: 8px; padding: 12px; align-content: center; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); overflow: auto; }
+.call-grid[data-n="1"] { grid-template-columns: minmax(0, 960px); justify-content: center; }
+.call-grid[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.call-tile { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #1b1a24; display: flex; align-items: center; justify-content: center; }
+.call-tile .call-avatar { width: 96px; height: 96px; font-size: 34px; }
+.call-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-tile[data-line="me"] .call-picture { transform: scaleX(-1); }
+.call-name { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 4px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; max-width: calc(100% - 16px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
