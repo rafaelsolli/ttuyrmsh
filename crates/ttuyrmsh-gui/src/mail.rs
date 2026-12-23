@@ -841,6 +841,8 @@ fn signature_html(src: &str) -> String {
         .link_rel(Some("noopener noreferrer"))
         .clean(src)
         .to_string()
+        // a style with nothing kept is no style
+        .replace(" style=\"\"", "")
 }
 
 /// Whether the sender laid the e-mail out (a newsletter): its tables
