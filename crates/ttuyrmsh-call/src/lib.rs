@@ -36,6 +36,8 @@ pub enum Update {
     Counts(Counts),
     /// the microphone, as it is now
     Muted(bool),
+    /// who waits in the meeting's lobby (names), when it changes
+    Lobby(Vec<String>),
     Ended(String),
 }
 
@@ -44,6 +46,8 @@ pub enum Update {
 pub enum Command {
     ToggleMute,
     HangUp,
+    /// let in everyone waiting in the lobby (as the organizer)
+    AdmitLobby,
 }
 
 /// The asks of a call while it runs.
@@ -213,6 +217,7 @@ async fn run(
     let (failed_tx, mut failed) = tokio::sync::mpsc::channel::<String>(1);
     let answer_by = Duration::from_secs(40);
     let mut muted = matches!(on_answer, OnAnswer::SayMuted(true));
+    let in_meeting = matches!(on_answer, OnAnswer::SayMuted(_));
     // endpoint state messages are numbered; the first two went with the join
     let mut said = 2;
     let say_muted = |muted: bool, said: &mut u32| {
@@ -226,7 +231,10 @@ async fn run(
         }
     };
     let mut keep_alive: Option<(String, Duration, Instant)> = None;
+    // the lobby: mri → name, as the roster says
+    let mut lobby: std::collections::BTreeMap<String, String> = Default::default();
     let mut broken: Option<Instant> = None;
+    let mut mic_opened = false;
     let mut ticks: u64 = 0;
     loop {
         if connected_at.is_some_and(|t| t.elapsed() > length) {
@@ -238,6 +246,23 @@ async fn run(
         tokio::select! {
             Some(command) = commands.recv() => match command {
                 Command::HangUp => return Ok("hung up".into()),
+                Command::AdmitLobby => {
+                    if lobby.is_empty() {
+                        tell(Update::Step("nobody waits in the lobby".into()));
+                    }
+                    // one by one, as Teams web: its admitAll leaves anonymous guests waiting
+                    for (mri, name) in lobby.clone() {
+                        let Ok(url) = conversation.link("admit").map(str::to_string) else {
+                            tell(Update::Step("this call cannot let anyone in".into()));
+                            break;
+                        };
+                        let body = signal::admit_body(from, &mri, &name, callbacks);
+                        match signaling.post("letting someone in", &url, Some(&body)).await {
+                            Ok(_) => tell(Update::Step(format!("letting {} in", if name.is_empty() { "a guest" } else { name.as_str() }))),
+                            Err(e) => tell(Update::Step(format!("could not let them in: {e:#}"))),
+                        }
+                    }
+                }
                 Command::ToggleMute => {
                     muted = !muted;
                     media.mute(muted);
@@ -260,6 +285,12 @@ async fn run(
                         ));
                     }
                     ticks += 1;
+                    if !mic_opened && media.connected() == "Connected" {
+                        mic_opened = true;
+                        let said = media.open_microphone();
+                        log.line(&said);
+                        tell(Update::Step(said));
+                    }
                     media.settle();
                     broken = if media.failed() { broken.or(Some(Instant::now())) } else { None };
                     if broken.is_some_and(|t| t.elapsed() > BROKEN_FOR) {
@@ -356,10 +387,25 @@ async fn run(
                             });
                         }
                     }
+                    // in a meeting, the conversation we subscribed with can end
+                    // (409 "failure to resolve ownership" when the meeting's own
+                    // already runs, a guest waiting in its lobby): our call goes on,
+                    // and ends with its own call/end (as rusty-teams does)
+                    ("conversation", "conversationEnd") if in_meeting => {
+                        push.reply(&req, 200, "").await?;
+                        log.line("a conversation of the meeting ended; the call goes on");
+                    }
                     ("conversation", "conversationEnd") | ("call", "end") => {
                         push.reply(&req, 200, "").await?;
                         let why = body.pointer("/callEnd/phrase").or(body.pointer("/conversationEnd/reason")).and_then(Value::as_str).unwrap_or("ended by Teams");
                         return Ok(why.to_string());
+                    }
+                    ("conversation", "rosterUpdate") => {
+                        push.reply(&req, 200, "").await?;
+                        if roster_lobby(&body, &mut lobby) {
+                            log.line(&format!("lobby: {} waiting", lobby.len()));
+                            tell(Update::Lobby(lobby.values().cloned().collect()));
+                        }
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
@@ -375,8 +421,45 @@ async fn run(
     }
 }
 
+/// Who waits in the lobby, from a roster update (a full one or a delta):
+/// true when it changed. Waiting: an endpoint in the lobby, none in the call.
+fn roster_lobby(body: &Value, lobby: &mut std::collections::BTreeMap<String, String>) -> bool {
+    let Some(people) = body["participants"].as_object() else { return false };
+    let before = lobby.clone();
+    if body["type"] == "MultiPartyEndpoint" {
+        lobby.clear();
+    }
+    for (mri, p) in people {
+        let Some(endpoints) = p["endpoints"].as_object() else {
+            // a delta without endpoints: gone when it says so
+            if p["state"] == "deleted" || p["deleted"] == true {
+                lobby.remove(mri);
+            }
+            continue;
+        };
+        let waits = endpoints.values().any(|e| e.get("lobby").is_some()) && !endpoints.values().any(|e| e.get("call").is_some());
+        if waits {
+            lobby.insert(mri.clone(), p["details"]["displayName"].as_str().unwrap_or("").to_string());
+        } else {
+            lobby.remove(mri);
+        }
+    }
+    *lobby != before
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_lobby_from_the_roster() {
+        let mut lobby = Default::default();
+        let waiting = serde_json::json!({ "participants": { "8:teamsvisitor:x": { "details": { "displayName": "Ana" }, "endpoints": { "e1": { "lobby": {} } } } } });
+        assert!(super::roster_lobby(&waiting, &mut lobby));
+        assert_eq!(lobby.values().collect::<Vec<_>>(), ["Ana"]);
+        let admitted = serde_json::json!({ "participants": { "8:teamsvisitor:x": { "endpoints": { "e1": { "call": {} } } } } });
+        assert!(super::roster_lobby(&admitted, &mut lobby));
+        assert!(lobby.is_empty());
+    }
+
     #[test]
     fn a_callback_splits() {
         assert_eq!(super::callback_event("callAgent/c1/ab12cd34/call/acceptance/"), Some(("call", "acceptance")));

@@ -314,6 +314,19 @@ impl Renegotiation {
 }
 
 /// Adds Teams' test bot to the conversation (after the mixer answered).
+/// Letting one person in from the lobby (Teams web's admit, as
+/// rusty-teams found it, MIT).
+pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &CallbackLinks) -> Value {
+    json!({
+        "participants": { "from": from.wire(), "to": [{ "id": mri, "displayName": name }] },
+        "links": {
+            "admitFailure": callbacks.conversation("admitParticipantFailure"),
+            "admitSuccess": callbacks.conversation("admitParticipantSuccess"),
+        },
+        "debugContent": { "causeId": crate::uuid() },
+    })
+}
+
 pub fn echo_bot_body(from: &Participant, thread: Option<&str>, callbacks: &CallbackLinks) -> Value {
     json!({
         "disableUnmute": false,

@@ -997,7 +997,7 @@ async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, seconds
     let ic3_token = s.token_for(http, ttuyrmsh_core::trouter::IC3_RESOURCE).await?;
     let me = ttuyrmsh_call::Me { mri: s.me.clone(), display_name: s.display_name.clone(), skype_token: s.skype_token.clone(), ic3_token, echo_thread: None };
     let source = if tone { Source::Tone } else { Source::Device };
-    eprintln!("meeting, microphone {} (Enter: on/off · Ctrl+C leaves)", if mic { "ON" } else { "off" });
+    eprintln!("meeting, microphone {} (Enter: on/off · a and Enter: let in who waits in the lobby · Ctrl+C leaves)", if mic { "ON" } else { "off" });
     ttuyrmsh_call::join_meeting(http.clone(), me, &meeting, source, !mic, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
@@ -1015,7 +1015,10 @@ fn call_keys() -> ttuyrmsh_call::Commands {
     // a thread of its own: a read waiting for Enter must not hold the exit
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
-            if line.is_err() || keys.send(Command::ToggleMute).is_err() {
+            let Ok(line) = line else { break };
+            // "a" and Enter: let in who waits in the lobby; Enter alone: the microphone
+            let command = if line.trim().eq_ignore_ascii_case("a") { Command::AdmitLobby } else { Command::ToggleMute };
+            if keys.send(command).is_err() {
                 break;
             }
         }
@@ -1041,6 +1044,8 @@ fn call_news(u: ttuyrmsh_call::Update) {
             c.energy_in
         ),
         Update::Muted(m) => eprintln!("· microphone {}", if m { "off" } else { "ON" }),
+        Update::Lobby(names) if names.is_empty() => eprintln!("· nobody in the lobby now"),
+        Update::Lobby(names) => eprintln!("· in the lobby: {} (a and Enter lets them in)", names.iter().map(|n| if n.is_empty() { "a guest" } else { n.as_str() }).collect::<Vec<_>>().join(", ")),
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }

@@ -164,6 +164,25 @@ impl Media {
         self.peer.connection_state() == PeerConnectionState::Failed
     }
 
+    /// The microphone opened, once the call is up (opening it before
+    /// blocks libwebrtc's worker, and with it the offer: rusty-teams does
+    /// the same). What happened, in words for the log.
+    pub fn open_microphone(&self) -> String {
+        if self.source != Source::Device {
+            return "no microphone (a tone)".into();
+        }
+        let devices = self.factory.recording_devices();
+        if devices <= 0 {
+            return "no microphone found".into();
+        }
+        self.factory.set_adm_recording_enabled(true);
+        self.factory.stop_recording();
+        let picked = self.factory.set_recording_device(0);
+        let init = self.factory.init_recording();
+        let started = self.factory.start_recording();
+        format!("microphone: {devices} device(s), picked {picked}, init {init}, started {started}")
+    }
+
     /// The microphone off: what goes out is silence.
     pub fn mute(&self, muted: bool) {
         self.track.set_enabled(!muted);
