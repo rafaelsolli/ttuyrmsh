@@ -1357,6 +1357,18 @@ pub async fn ignore(http: &Client, token: &str, conversation: &str, on: bool) ->
     Ok(())
 }
 
+/// Outlook's "Empty folder": every message in one of your folders (and
+/// in its subfolders, when `deep`) goes to Deleted Items; the folder stays.
+pub async fn empty_folder(http: &Client, token: &str, id: &str, deep: bool) -> Result<()> {
+    if WELL_KNOWN.contains(&id) {
+        bail!("Outlook's own folders are emptied in Outlook");
+    }
+    let req = json!({ "__type": "EmptyFolderRequest:#Exchange", "FolderIds": [owa::folder_ref(id)], "DeleteType": "MoveToDeletedItems", "DeleteSubFolders": deep, "AllowSearchFolder": false });
+    let body = owa::call(http, token, "EmptyFolder", req).await.context("emptying the folder")?;
+    owa::answers(&body, "emptying the folder")?;
+    Ok(())
+}
+
 /// Outlook's "Report junk" (`junk`) and "Not junk": the message goes to
 /// Junk Email, or back to the Inbox, and Outlook's filter learns from it.
 pub async fn mark_junk(http: &Client, token: &str, id: &str, junk: bool) -> Result<()> {

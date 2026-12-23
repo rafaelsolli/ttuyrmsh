@@ -193,9 +193,24 @@ function mailSectionMenu(key, anchor) {
   showMenu([
     { icon: "checks", label: t("Mark all as read"), off: !f || !f.unread, act: () => allRead(f) },
     { icon: "pencil-line", label: t("Rename folder…"), off: !f || !!f.well_known, act: () => renameFolder(f) },
+    { icon: "trash", label: t("Empty folder…"), off: !f || !!f.well_known || !f.total, act: () => emptyFolder(f) },
     "-",
     { icon: "pencil-simple", label: t("Edit section…"), off: !f, act: () => sectionDialog({ kind: "mail", folder: f, name: mailSections().find((m) => m.key === key)?.name || plainName(f.name) }) },
   ], anchor);
+}
+
+// Outlook's "Empty folder": its messages to Deleted Items (its subfolders stay)
+function emptyFolder(f) {
+  confirmDialog(t("Move the {0} e-mails in {1} to Deleted Items? Its subfolders stay as they are.", { 0: (f.total || 0).toLocaleString(LANG), 1: plainName(f.name) }), t("Empty"), async () => {
+    try {
+      await invoke("mail_empty_folder", { id: f.id });
+    } catch (e) {
+      return toast(t("Couldn't: {0}", { 0: e }));
+    }
+    toast(t("{0} emptied", { 0: plainName(f.name) }));
+    if (mailbox.open && mailbox.open.folder === f.id) closeMail();
+    syncMail(f.id);
+  });
 }
 
 // the folder's own name, in Outlook (a section's name here is apart)

@@ -62,7 +62,7 @@ web app's own traffic (as the mail calls were), never guessed.
 | Quick actions on hover (which ones) | yes | E-mail | probe (or local) |
 | Missing attachment warning | yes | E-mail | local check, Outlook's flag if there is one |
 | Templates, quick parts | later | E-mail | probe |
-| Storage per folder, empty a folder | yes, next to our own room | E-mail | read: FindFolder with PR_MESSAGE_SIZE_EXTENDED (0x0E08, Long) per folder; the mailbox's used and quota in GetOwaUserConfiguration's SessionSettings (QuotaUsed, QuotaSend, QuotaWarning). Emptying a folder: not yet |
+| Storage per folder, empty a folder | yes, next to our own room | E-mail | read: FindFolder with PR_MESSAGE_SIZE_EXTENDED (0x0E08, Long) per folder; the mailbox's used and quota in GetOwaUserConfiguration's SessionSettings (QuotaUsed, QuotaSend, QuotaWarning). Emptying one of your folders: EmptyFolder with MoveToDeletedItems, subfolders kept (tried live on a temporary folder) |
 | Forwarding to another address | no (outward, risky) | | |
 | Retention policies (read only) | later, as a hint | E-mail | probe |
 | Calendar: first day of week, time scale, week numbers | yes | Agenda | read: GetMailboxCalendarConfiguration (WeekStartDay, TimeIncrement, ShowWeekNumbers) |

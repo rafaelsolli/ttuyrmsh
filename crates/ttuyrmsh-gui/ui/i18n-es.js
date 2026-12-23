@@ -1080,4 +1080,8 @@ DICT.es = {
   "Forward as attachment": "Reenviar como adjunto",
   "Send again": "Enviar de nuevo",
   "Its files are not attached again: add them if they should go": "Sus archivos no se adjuntan de nuevo: añádelos si deben ir",
+  "Empty folder…": "Vaciar carpeta…",
+  "Move the {0} e-mails in {1} to Deleted Items? Its subfolders stay as they are.": "¿Mover los {0} correos de {1} a Elementos eliminados? Sus subcarpetas quedan como están.",
+  "Empty": "Vaciar",
+  "{0} emptied": "{0} vaciada",
 };

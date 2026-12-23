@@ -544,6 +544,13 @@ pub async fn mail_ignore(h: AppHandle, conversation: String, on: bool) -> Result
     mail::ignore(&b.http, &t, &conversation, on).await.map_err(err)
 }
 
+/// Empties one of your folders: its messages to Deleted Items.
+#[tauri::command]
+pub async fn mail_empty_folder(h: AppHandle, id: String) -> Result<(), String> {
+    let (b, t) = token(&h).await?;
+    mail::empty_folder(&b.http, &t, &id, false).await.map_err(err)
+}
+
 /// Report junk (`junk`) or Not junk: to Junk Email or back to the Inbox.
 #[tauri::command]
 pub async fn mail_junk(h: AppHandle, id: String, junk: bool) -> Result<(), String> {
