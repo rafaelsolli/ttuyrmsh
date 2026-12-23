@@ -249,6 +249,49 @@ pub async fn work_items(h: AppHandle, id: String) -> Result<(Vec<ItemRow>, Optio
     Ok((rows, page))
 }
 
+/// One issue or pull request of list `id` in full, its HTML cleaned:
+/// opened in the app instead of the web.
+#[tauri::command]
+pub async fn work_item(h: AppHandle, id: String, key: String) -> Result<work::Detail, String> {
+    let app = h.state::<App>();
+    let list = get::<WorkList>(&app, LIST, &id).ok_or("that list is gone")?;
+    let src = Source::parse(&list.source).ok_or("a list is of Jira or GitHub")?;
+    let q = work::query(src, &list.text()).map_err(err)?;
+    let (mut d, base) = if src == Source::Jira {
+        let j = jira(&app, &list.account, q.site.as_deref()).ok_or("set your Jira account first")?;
+        let auth = work::JiraAuth { site: &j.site, email: &j.email, token: &j.token };
+        let site = q.site.clone().unwrap_or_else(|| j.site.clone());
+        (work::jira_detail(http(), auth, Some(&site), &key).await.map_err(err)?, site)
+    } else {
+        let token = github(&app, &list.account).ok_or("set your GitHub token first")?;
+        (work::github_detail(http(), &token, &key).await.map_err(err)?, "https://github.com".to_string())
+    };
+    d.body_html = clean_html(&d.body_html, &base);
+    for c in &mut d.comments {
+        c.html = clean_html(&c.html, &base);
+    }
+    for r in &mut d.reviews {
+        r.html = clean_html(&r.html, &base);
+    }
+    Ok(d)
+}
+
+/// A service's HTML, safe to show: no images (the page allows only its
+/// own), links made whole and opening outside.
+fn clean_html(html: &str, base: &str) -> String {
+    let tags: std::collections::HashSet<&str> = [
+        "a", "b", "strong", "i", "em", "u", "s", "del", "p", "br", "div", "span", "ul", "ol", "li", "blockquote", "pre", "code", "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "td", "th", "hr", "details", "summary", "kbd", "sup", "sub",
+    ]
+    .into_iter()
+    .collect();
+    let mut b = ammonia::Builder::default();
+    b.tags(tags).url_schemes(["http", "https", "mailto"].into_iter().collect()).link_rel(Some("noopener noreferrer"));
+    if let Ok(url) = ammonia::Url::parse(&format!("{}/", base.trim_end_matches('/'))) {
+        b.url_relative(ammonia::UrlRelative::RewriteWithBase(url));
+    }
+    b.clean(html).to_string()
+}
+
 /// Your GitHub repositories ("owner/repo"), the latest pushed first: to
 /// pick a list's.
 #[tauri::command]

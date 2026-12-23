@@ -250,6 +250,302 @@ fn github_item(i: &Value) -> Option<Item> {
     })
 }
 
+/// One issue or pull request in full, as its page shows it: the facts
+/// (who, when, priority…), the description and comments as the service's
+/// own HTML (to be cleaned before showing), its children and, for a pull
+/// request, its checks, reviews and files.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Detail {
+    pub key: String,
+    pub title: String,
+    pub url: String,
+    pub status: String,
+    pub state: String,
+    pub kind: String,
+    /// (what, value): what is a word the app translates ("assignee",
+    /// "reporter", "priority", "created", "updated", "labels", "branch"…)
+    pub facts: Vec<(String, String)>,
+    pub body_html: String,
+    pub comments: Vec<Comment>,
+    /// subtasks, linked issues, the parent: (how, key, title, state, url)
+    pub links: Vec<Link>,
+    pub checks: Vec<Check>,
+    pub reviews: Vec<Review>,
+    pub files: Vec<File>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Comment {
+    pub who: String,
+    pub ms: i64,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Link {
+    /// "parent", "subtask", or Jira's link phrase ("blocks", "is blocked by")
+    pub how: String,
+    pub key: String,
+    pub title: String,
+    pub state: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Check {
+    pub name: String,
+    /// "success", "failure", "pending", "skipped", "neutral", "cancelled"
+    pub state: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Review {
+    pub who: String,
+    /// "approved", "changes_requested", "commented", "pending" (asked, not yet)
+    pub state: String,
+    pub ms: i64,
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct File {
+    pub name: String,
+    /// "added", "modified", "removed", "renamed"
+    pub status: String,
+    pub added: u64,
+    pub removed: u64,
+}
+
+fn jira_time(t: &Value) -> i64 {
+    t.as_str().and_then(|t| DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.3f%z").ok()).map_or(0, |t| t.timestamp_millis())
+}
+
+fn gh_time(t: &Value) -> i64 {
+    t.as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map_or(0, |t| t.timestamp_millis())
+}
+
+fn jira_state(status: &Value) -> String {
+    match status["statusCategory"]["key"].as_str() {
+        Some("done") => "done",
+        Some("indeterminate") => "doing",
+        _ => "todo",
+    }
+    .into()
+}
+
+/// A Jira issue in full: `GET /rest/api/3/issue/{key}` with its fields
+/// rendered as HTML.
+pub async fn jira_detail(http: &Client, auth: JiraAuth<'_>, site: Option<&str>, key: &str) -> Result<Detail> {
+    let site = site.unwrap_or(auth.site).trim_end_matches('/');
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", auth.email, auth.token));
+    let r = http
+        .get(format!("{site}/rest/api/3/issue/{key}"))
+        .query(&[("expand", "renderedFields"), ("fields", "summary,status,issuetype,priority,assignee,reporter,created,updated,duedate,labels,description,comment,subtasks,issuelinks,parent")])
+        .header("Authorization", format!("Basic {basic}"))
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .context("asking Jira")?;
+    let status = r.status();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        bail!("Jira: HTTP {}: {}", status.as_u16(), jira_error(&body));
+    }
+    Ok(jira_detail_of(&body, site))
+}
+
+fn jira_detail_of(i: &Value, site: &str) -> Detail {
+    let (f, rf) = (&i["fields"], &i["renderedFields"]);
+    let key = i["key"].as_str().unwrap_or("").to_string();
+    let name = |v: &Value| v["displayName"].as_str().or(v["name"].as_str()).unwrap_or("").to_string();
+    let mut facts = vec![
+        ("type".to_string(), name(&f["issuetype"])),
+        ("priority".into(), name(&f["priority"])),
+        ("assignee".into(), name(&f["assignee"])),
+        ("reporter".into(), name(&f["reporter"])),
+        ("created".into(), jira_time(&f["created"]).to_string()),
+        ("updated".into(), jira_time(&f["updated"]).to_string()),
+        ("due".into(), f["duedate"].as_str().unwrap_or("").to_string()),
+        ("labels".into(), f["labels"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+    ];
+    facts.retain(|(_, v)| !v.is_empty() && v != "0");
+    let link = |how: &str, x: &Value| Link {
+        how: how.to_string(),
+        key: x["key"].as_str().unwrap_or("").to_string(),
+        title: x["fields"]["summary"].as_str().unwrap_or("").to_string(),
+        state: jira_state(&x["fields"]["status"]),
+        url: format!("{site}/browse/{}", x["key"].as_str().unwrap_or("")),
+    };
+    let mut links = Vec::new();
+    if f["parent"].is_object() {
+        links.push(link("parent", &f["parent"]));
+    }
+    links.extend(f["subtasks"].as_array().into_iter().flatten().map(|x| link("subtask", x)));
+    for l in f["issuelinks"].as_array().into_iter().flatten() {
+        if l["outwardIssue"].is_object() {
+            links.push(link(l["type"]["outward"].as_str().unwrap_or("relates to"), &l["outwardIssue"]));
+        } else if l["inwardIssue"].is_object() {
+            links.push(link(l["type"]["inward"].as_str().unwrap_or("relates to"), &l["inwardIssue"]));
+        }
+    }
+    let raw = f["comment"]["comments"].as_array().cloned().unwrap_or_default();
+    let rendered = rf["comment"]["comments"].as_array().cloned().unwrap_or_default();
+    let comments = raw
+        .iter()
+        .enumerate()
+        .map(|(n, c)| Comment { who: name(&c["author"]), ms: jira_time(&c["created"]), html: rendered.get(n).and_then(|r| r["body"].as_str()).unwrap_or("").to_string() })
+        .collect();
+    Detail {
+        url: format!("{site}/browse/{key}"),
+        title: f["summary"].as_str().unwrap_or("").to_string(),
+        status: f["status"]["name"].as_str().unwrap_or("").to_string(),
+        state: jira_state(&f["status"]),
+        kind: name(&f["issuetype"]),
+        facts,
+        body_html: rf["description"].as_str().unwrap_or("").to_string(),
+        comments,
+        links,
+        key,
+        ..Detail::default()
+    }
+}
+
+async fn gh_get(http: &Client, token: &str, path: String) -> Result<Value> {
+    let r = http
+        .get(format!("https://api.github.com{path}"))
+        .bearer_auth(token)
+        // the bodies rendered too (body_html), as GitHub shows them
+        .header("Accept", "application/vnd.github.full+json")
+        .header("User-Agent", "ttuyrmsh")
+        .send()
+        .await
+        .context("asking GitHub")?;
+    let status = r.status();
+    let body: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        bail!("GitHub: HTTP {}: {}", status.as_u16(), body["message"].as_str().unwrap_or(""));
+    }
+    Ok(body)
+}
+
+/// A GitHub issue or pull request in full ("owner/repo#12"): its page's
+/// parts, read together.
+pub async fn github_detail(http: &Client, token: &str, key: &str) -> Result<Detail> {
+    let (repo, n) = key.rsplit_once('#').context("not owner/repo#number")?;
+    let issue = gh_get(http, token, format!("/repos/{repo}/issues/{n}")).await?;
+    let pr = issue["pull_request"].is_object();
+    let comments = gh_get(http, token, format!("/repos/{repo}/issues/{n}/comments?per_page=100"));
+    if !pr {
+        let comments = comments.await?;
+        return Ok(github_detail_of(key, &issue, None, &comments, &Value::Null, &Value::Null, &Value::Null));
+    }
+    let pull = gh_get(http, token, format!("/repos/{repo}/pulls/{n}")).await?;
+    let sha = pull["head"]["sha"].as_str().unwrap_or("").to_string();
+    let (comments, reviews, files, checks) = tokio::join!(
+        comments,
+        gh_get(http, token, format!("/repos/{repo}/pulls/{n}/reviews?per_page=100")),
+        gh_get(http, token, format!("/repos/{repo}/pulls/{n}/files?per_page=100")),
+        gh_get(http, token, format!("/repos/{repo}/commits/{sha}/check-runs?per_page=100")),
+    );
+    // checks and files may be out of a token's reach: the rest still shows
+    Ok(github_detail_of(key, &issue, Some(&pull), &comments?, &reviews.unwrap_or(Value::Null), &files.unwrap_or(Value::Null), &checks.unwrap_or(Value::Null)))
+}
+
+fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &Value, reviews: &Value, files: &Value, checks: &Value) -> Detail {
+    let item = github_item(&{
+        let mut i = issue.clone();
+        if i["repository_url"].is_null() {
+            i["repository_url"] = Value::String(format!("https://api.github.com/repos/{}", key.rsplit_once('#').map_or("", |(r, _)| r)));
+        }
+        if let Some(p) = pull {
+            i["pull_request"]["merged_at"] = p["merged_at"].clone();
+            i["draft"] = p["draft"].clone();
+        }
+        i
+    })
+    .unwrap_or(Item { key: key.into(), title: String::new(), url: String::new(), status: String::new(), state: String::new(), who: String::new(), updated: Utc::now(), kind: String::new() });
+    let login = |v: &Value| v["login"].as_str().unwrap_or("").to_string();
+    let mut facts = vec![
+        ("author".to_string(), login(&issue["user"])),
+        ("assignee".into(), issue["assignees"].as_array().into_iter().flatten().map(login).collect::<Vec<_>>().join(", ")),
+        ("created".into(), gh_time(&issue["created_at"]).to_string()),
+        ("updated".into(), gh_time(&issue["updated_at"]).to_string()),
+        ("labels".into(), issue["labels"].as_array().into_iter().flatten().filter_map(|l| l["name"].as_str()).collect::<Vec<_>>().join(", ")),
+    ];
+    let mut reviews_out: Vec<Review> = Vec::new();
+    if let Some(p) = pull {
+        facts.push(("branch".into(), format!("{} → {}", p["head"]["ref"].as_str().unwrap_or(""), p["base"]["ref"].as_str().unwrap_or(""))));
+        facts.push(("changes".into(), format!("+{} −{}", p["additions"].as_u64().unwrap_or(0), p["deletions"].as_u64().unwrap_or(0))));
+        facts.push(("files".into(), p["changed_files"].as_u64().unwrap_or(0).to_string()));
+        // asked and not answered yet
+        for r in p["requested_reviewers"].as_array().into_iter().flatten() {
+            reviews_out.push(Review { who: login(r), state: "pending".into(), ..Review::default() });
+        }
+    }
+    facts.retain(|(_, v)| !v.is_empty() && v != "0");
+    // a review per person: the latest that says something (COMMENTED ones only add words)
+    for r in reviews.as_array().into_iter().flatten() {
+        let state = r["state"].as_str().unwrap_or("").to_ascii_lowercase();
+        if state == "pending" || state == "dismissed" {
+            continue;
+        }
+        let who = login(&r["user"]);
+        let html = r["body_html"].as_str().unwrap_or("").to_string();
+        if let Some(had) = reviews_out.iter_mut().find(|x| x.who == who) {
+            if state != "commented" || had.state == "pending" {
+                had.state = state.clone();
+                had.ms = gh_time(&r["submitted_at"]);
+            }
+            if !html.is_empty() {
+                had.html = html;
+            }
+        } else {
+            reviews_out.push(Review { who, state, ms: gh_time(&r["submitted_at"]), html });
+        }
+    }
+    let checks_out = checks["check_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Check {
+            name: c["name"].as_str().unwrap_or("").to_string(),
+            state: match (c["status"].as_str(), c["conclusion"].as_str()) {
+                (Some("completed"), Some(done)) => done.replace("timed_out", "failure").replace("action_required", "failure"),
+                _ => "pending".into(),
+            },
+            url: c["html_url"].as_str().unwrap_or("").to_string(),
+        })
+        .collect();
+    let files_out = files
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| File { name: f["filename"].as_str().unwrap_or("").to_string(), status: f["status"].as_str().unwrap_or("").to_string(), added: f["additions"].as_u64().unwrap_or(0), removed: f["deletions"].as_u64().unwrap_or(0) })
+        .collect();
+    let comments_out = comments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Comment { who: login(&c["user"]), ms: gh_time(&c["created_at"]), html: c["body_html"].as_str().unwrap_or("").to_string() })
+        .collect();
+    Detail {
+        key: item.key,
+        title: item.title,
+        url: item.url,
+        status: item.status,
+        state: item.state,
+        kind: item.kind,
+        facts,
+        body_html: issue["body_html"].as_str().unwrap_or("").to_string(),
+        comments: comments_out,
+        checks: checks_out,
+        reviews: reviews_out,
+        files: files_out,
+        ..Detail::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +584,38 @@ mod tests {
         let g = json!({ "number": 34, "title": "Nova tela", "html_url": "https://github.com/acme/app/pull/34", "state": "closed", "pull_request": { "merged_at": "2026-01-02T10:00:00Z" }, "user": { "login": "bia" }, "updated_at": "2026-01-02T10:00:00Z", "repository_url": "https://api.github.com/repos/acme/app" });
         let i = github_item(&g).unwrap();
         assert_eq!((i.key.as_str(), i.state.as_str(), i.kind.as_str()), ("acme/app#34", "merged", "pr"));
+    }
+
+    #[test]
+    fn a_jira_issue_in_full() {
+        let j = json!({ "key": "ABC-7", "fields": {
+            "summary": "Corrigir login", "status": { "name": "Em andamento", "statusCategory": { "key": "indeterminate" } },
+            "issuetype": { "name": "Bug" }, "priority": { "name": "Alta" }, "assignee": { "displayName": "Ana Souza" }, "reporter": { "displayName": "Bia Rocha" },
+            "created": "2026-01-02T10:00:00.000-0300", "labels": ["login"],
+            "parent": { "key": "ABC-1", "fields": { "summary": "Épico", "status": { "statusCategory": { "key": "new" } } } },
+            "subtasks": [{ "key": "ABC-8", "fields": { "summary": "Teste", "status": { "statusCategory": { "key": "done" } } } }],
+            "issuelinks": [{ "type": { "outward": "blocks", "inward": "is blocked by" }, "inwardIssue": { "key": "ABC-9", "fields": { "summary": "API", "status": { "statusCategory": { "key": "new" } } } } }],
+            "comment": { "comments": [{ "author": { "displayName": "Caio Lima" }, "created": "2026-01-03T10:00:00.000-0300" }] } },
+            "renderedFields": { "description": "<p>Some quando…</p>", "comment": { "comments": [{ "body": "<p>Vejo hoje.</p>" }] } } });
+        let d = jira_detail_of(&j, "https://acme.atlassian.net");
+        assert_eq!((d.state.as_str(), d.kind.as_str(), d.body_html.as_str()), ("doing", "Bug", "<p>Some quando…</p>"));
+        assert!(d.facts.contains(&("priority".into(), "Alta".into())) && d.facts.contains(&("reporter".into(), "Bia Rocha".into())));
+        assert_eq!(d.links.iter().map(|l| (l.how.as_str(), l.key.as_str(), l.state.as_str())).collect::<Vec<_>>(), [("parent", "ABC-1", "todo"), ("subtask", "ABC-8", "done"), ("is blocked by", "ABC-9", "todo")]);
+        assert_eq!((d.comments[0].who.as_str(), d.comments[0].html.as_str()), ("Caio Lima", "<p>Vejo hoje.</p>"));
+    }
+
+    #[test]
+    fn a_pull_request_in_full() {
+        let issue = json!({ "number": 34, "title": "Nova tela", "html_url": "https://github.com/acme/app/pull/34", "state": "open", "pull_request": {}, "user": { "login": "bia" }, "created_at": "2026-01-02T10:00:00Z", "updated_at": "2026-01-02T11:00:00Z", "body_html": "<p>Oi</p>", "labels": [{ "name": "ui" }] });
+        let pull = json!({ "draft": false, "merged_at": null, "head": { "ref": "tela", "sha": "abc" }, "base": { "ref": "main" }, "additions": 10, "deletions": 2, "changed_files": 3, "requested_reviewers": [{ "login": "caio" }] });
+        let reviews = json!([{ "user": { "login": "ana" }, "state": "CHANGES_REQUESTED", "submitted_at": "2026-01-02T12:00:00Z", "body_html": "" }, { "user": { "login": "ana" }, "state": "APPROVED", "submitted_at": "2026-01-02T13:00:00Z", "body_html": "<p>Boa</p>" }, { "user": { "login": "ana" }, "state": "COMMENTED", "submitted_at": "2026-01-02T14:00:00Z", "body_html": "" }]);
+        let checks = json!({ "check_runs": [{ "name": "test", "status": "completed", "conclusion": "success", "html_url": "u" }, { "name": "lint", "status": "in_progress", "conclusion": null }] });
+        let files = json!([{ "filename": "a.rs", "status": "modified", "additions": 10, "deletions": 2 }]);
+        let d = github_detail_of("acme/app#34", &issue, Some(&pull), &json!([]), &reviews, &files, &checks);
+        assert_eq!((d.key.as_str(), d.state.as_str(), d.kind.as_str()), ("acme/app#34", "open", "pr"));
+        assert!(d.facts.contains(&("branch".into(), "tela → main".into())));
+        assert_eq!(d.reviews.iter().map(|r| (r.who.as_str(), r.state.as_str())).collect::<Vec<_>>(), [("caio", "pending"), ("ana", "approved")]);
+        assert_eq!(d.checks.iter().map(|c| c.state.as_str()).collect::<Vec<_>>(), ["success", "pending"]);
+        assert_eq!(d.files[0].added, 10);
     }
 }

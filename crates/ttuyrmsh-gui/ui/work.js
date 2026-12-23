@@ -107,7 +107,7 @@ function workSections() {
         }
         const kept = got.rows.filter(workKeeps);
         if (!kept.length) ul.appendChild(el("li", "nothing", t("Nothing here")));
-        for (const r of kept) ul.appendChild(workRow(r, l.source));
+        for (const r of kept) ul.appendChild(workRow(r, l.source, l.id));
       },
     };
   });
@@ -193,7 +193,7 @@ for (const b of $("tasks-chips").children)
 
 $("work-list").addEventListener("click", (e) => {
   const li = e.target.closest(".chat");
-  if (li && li.work) return openWork(li.work);
+  if (li && li.work) return openWorkItem(li.listId, li.work);
   const sec = e.target.closest(".sec");
   if (!sec) return;
   const more = e.target.closest(".more");
@@ -230,8 +230,9 @@ $("work-list").addEventListener("contextmenu", (e) => {
 // Jira's or GitHub's state, as a mark and a word
 const WORK_ICON = { todo: "note", doing: "arrows-clockwise", done: "check-circle", open: "warning-circle", draft: "pencil-simple-line", merged: "check-circle", closed: "x" };
 
-function workRow(r, source) {
+function workRow(r, source, listId) {
   const li = el("li", "chat work st-" + r.state);
+  li.listId = listId;
   li.setAttribute("role", "option");
   li.work = r;
   li.title = [r.key, r.status, r.who].filter(Boolean).join(" · ");
@@ -247,6 +248,176 @@ function workRow(r, source) {
 
 function openWork(r) {
   invoke("open_url", { url: r.url }).catch((e) => toast(String(e)));
+}
+
+// ---- one issue or pull request, in the conversation's place ----------------
+// Its page's parts as the service has them: the facts, the checks, reviews
+// and files of a pull request, a Jira issue's parent, subtasks and links,
+// the description and the comments. Its own page stays a click away.
+
+let workOpen = null; // { listId, row, source }
+
+const WORK_FACT = {
+  type: "Type", priority: "Priority", assignee: "Assignee", reporter: "Reporter", author: "Author",
+  created: "Created", updated: "Updated", due: "Due", labels: "Labels", branch: "Branch", changes: "Changes", files: "Files",
+};
+const CHECK_ICON = { success: "check-circle", failure: "x", cancelled: "prohibit", pending: "clock", skipped: "minus", neutral: "minus" };
+const REVIEW_WORD = { approved: "Approved", changes_requested: "Changes requested", commented: "Commented", pending: "Review requested" };
+
+function openWorkItem(listId, row) {
+  const l = workLists.find((x) => x.id === listId);
+  if (!l) return openWork(row);
+  if (typeof closeMail === "function") closeMail();
+  closeResults();
+  closeSide();
+  if (!panel) {
+    $("conv").hidden = true;
+    $("empty").hidden = true;
+  }
+  panel = "work";
+  tellViewing();
+  workOpen = { listId, row, source: l.source };
+  for (const li of document.querySelectorAll("#work-list .chat")) li.classList.toggle("on", li.work && li.work.key === row.key);
+  $("panel").hidden = false;
+  $("panel").replaceChildren(workHead(row, l.source), el("p", "nothing", t("Loading…")));
+  readWorkItem();
+}
+
+async function readWorkItem() {
+  const at = workOpen;
+  if (!at) return;
+  try {
+    const d = await invoke("work_item", { id: at.listId, key: at.row.key });
+    if (workOpen !== at || panel !== "work") return;
+    drawWorkItem(d, at.source);
+  } catch (e) {
+    if (workOpen !== at || panel !== "work") return;
+    $("panel").replaceChildren(workHead(at.row, at.source), el("p", "nothing", t("Couldn't read it: {0}", { 0: String(e) })));
+  }
+}
+
+function workHead(r, source) {
+  const head = el("div", "res-head wk-head");
+  const mark = el("span", "wk-mark st-" + (r.state || ""));
+  mark.appendChild(icon(r.kind === "pr" ? "code" : r.kind === "Bug" ? "bug" : WORK_ICON[r.state] || "note"));
+  const name = el("div", "wk-title");
+  name.append(el("span", "wk-key", r.key), el("h2", null, r.title || r.key));
+  const web = el("button", "icon-btn");
+  web.title = source === "jira" ? t("Open in Jira") : t("Open in GitHub");
+  web.appendChild(icon("arrow-square-out"));
+  web.addEventListener("click", () => openWork(r));
+  const again = el("button", "icon-btn");
+  again.title = t("Refresh");
+  again.appendChild(icon("arrows-clockwise"));
+  again.addEventListener("click", () => readWorkItem());
+  const x = el("button", "icon-btn", "×");
+  x.title = t("Close");
+  x.addEventListener("click", () => {
+    workOpen = null;
+    for (const li of document.querySelectorAll("#work-list .chat.on")) li.classList.remove("on");
+    closePanel();
+  });
+  head.append(mark, name, web, again, x);
+  return head;
+}
+
+const workWhen = (ms) => new Date(Number(ms)).toLocaleString(LANG, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function drawWorkItem(d, source) {
+  const body = el("div", "wk-body");
+  // status and facts
+  const facts = el("dl", "wk-facts");
+  const st = el("span", "wk-status st-" + d.state, source === "github" ? t(d.status) : d.status);
+  const dd = el("dd");
+  dd.appendChild(st);
+  facts.append(el("dt", null, t("Status")), dd);
+  for (const [what, v] of d.facts) {
+    facts.append(el("dt", null, t(WORK_FACT[what] || what)), el("dd", null, what === "created" || what === "updated" ? workWhen(v) : v));
+  }
+  body.appendChild(facts);
+  // a pull request's checks, reviews and files
+  if (d.checks.length) {
+    const bad = d.checks.filter((c) => c.state === "failure" || c.state === "cancelled").length;
+    const wait = d.checks.filter((c) => c.state === "pending").length;
+    const sum = bad ? t("{0} failing", { 0: bad }) : wait ? t("{0} running", { 0: wait }) : t("All passed");
+    const list = el("ul", "wk-list");
+    for (const c of d.checks) {
+      const li = el("li", "wk-check st-" + c.state);
+      li.append(icon(CHECK_ICON[c.state] || "minus"), el("span", "wk-name", c.name));
+      if (c.url) li.addEventListener("click", () => invoke("open_url", { url: c.url }).catch(() => {}));
+      list.appendChild(li);
+    }
+    body.appendChild(workBlock(t("Checks"), sum, list, !!bad));
+  }
+  if (d.reviews.length) {
+    const list = el("ul", "wk-list");
+    for (const r of d.reviews) {
+      const li = el("li", "wk-review st-" + r.state);
+      li.append(icon(r.state === "approved" ? "check-circle" : r.state === "changes_requested" ? "warning-circle" : r.state === "pending" ? "clock" : "chat-circle-text"), el("span", "wk-name", r.who), el("span", "hint", t(REVIEW_WORD[r.state] || r.state)));
+      list.appendChild(li);
+      if (r.html) {
+        const say = el("div", "wk-html wk-say");
+        say.innerHTML = r.html; // sanitized in Rust (ammonia)
+        list.appendChild(say);
+      }
+    }
+    body.appendChild(workBlock(t("Reviews"), null, list, true));
+  }
+  if (d.files.length) {
+    const list = el("ul", "wk-list wk-files");
+    for (const f of d.files) {
+      const li = el("li", "wk-file st-" + f.status);
+      li.append(el("span", "wk-name", f.name), el("span", "wk-add", "+" + f.added), el("span", "wk-del", "−" + f.removed));
+      list.appendChild(li);
+    }
+    body.appendChild(workBlock(t("Files"), String(d.files.length), list, d.files.length <= 12));
+  }
+  // a Jira issue's parent, subtasks and links: they open here too
+  if (d.links.length) {
+    const list = el("ul", "wk-list");
+    for (const k of d.links) {
+      const li = el("li", "wk-link st-" + k.state);
+      li.append(el("span", "hint wk-how", t(k.how)), el("span", "wk-key", k.key), el("span", "wk-name", k.title));
+      li.addEventListener("click", () => openWorkItem(workOpen.listId, { key: k.key, title: k.title, url: k.url, state: k.state, kind: "" }));
+      list.appendChild(li);
+    }
+    body.appendChild(workBlock(t("Linked"), String(d.links.length), list, true));
+  }
+  const desc = el("div", "wk-html wk-desc");
+  if (d.body_html) desc.innerHTML = d.body_html; // sanitized in Rust (ammonia)
+  else desc.appendChild(el("p", "hint", t("No description.")));
+  body.appendChild(workBlock(t("Description"), null, desc, true));
+  const cs = el("div", "wk-comments");
+  for (const c of d.comments) {
+    const box = el("div", "wk-comment");
+    const who = el("div", "wk-who");
+    who.append(el("b", null, c.who), el("span", "hint", c.ms ? workWhen(c.ms) : ""));
+    const html = el("div", "wk-html");
+    html.innerHTML = c.html; // sanitized in Rust (ammonia)
+    box.append(who, html);
+    cs.appendChild(box);
+  }
+  if (!d.comments.length) cs.appendChild(el("p", "hint", t("No comments.")));
+  body.appendChild(workBlock(t("Comments"), d.comments.length ? String(d.comments.length) : null, cs, true));
+  // links in the HTML open outside
+  body.addEventListener("click", (e) => {
+    const a = e.target.closest(".wk-html a[href]");
+    if (!a) return;
+    e.preventDefault();
+    invoke("open_url", { url: a.href }).catch(() => {});
+  });
+  $("panel").replaceChildren(workHead({ ...workOpen.row, title: d.title, state: d.state, kind: d.kind }, source), body);
+}
+
+// a part of the page: a title, a word beside it, folding
+function workBlock(title, aside, content, open) {
+  const box = el("details", "wk-block");
+  box.open = open;
+  const sum = el("summary");
+  sum.append(el("span", "wk-bt", title));
+  if (aside) sum.appendChild(el("span", "hint", aside));
+  box.append(sum, content);
+  return box;
 }
 
 function workSectionMenu(key, anchor) {
