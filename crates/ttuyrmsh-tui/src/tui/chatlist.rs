@@ -132,6 +132,11 @@ impl App {
                     .map(ListRow::Conv),
             );
             rows.extend((0..self.filter_people().len()).map(ListRow::Person));
+            // no chat folders (yet): the e-mail and the task lists still follow
+            if self.filter.is_empty() && self.forwarding.is_none() && self.chat_filter.is_none() {
+                rows.extend(self.mail_rows());
+                rows.extend(self.work_rows());
+            }
             return rows;
         }
         for (n, sec) in self.sections().iter().enumerate() {
@@ -142,6 +147,8 @@ impl App {
         }
         // then your e-mail's folders (mail.rs)
         rows.extend(self.mail_rows());
+        // and your task lists (work.rs)
+        rows.extend(self.work_rows());
         rows
     }
 
@@ -186,8 +193,9 @@ impl App {
             ListRow::Saved => Some(SAVED_ID.to_string()),
             ListRow::Reminders => Some(REMINDERS_ID.to_string()),
             ListRow::Calls => Some(calls::CALLS_ID.to_string()),
-            ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::MailNothing | ListRow::Person(_) => None,
+            ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::WorkHeader(_) | ListRow::MailNothing | ListRow::Person(_) => None,
             ListRow::Mail(f, t) => self.mail_row_id(f, t),
+            ListRow::Work(l, t) => self.work_row_id(l, t),
         }
     }
 
@@ -217,8 +225,9 @@ impl App {
                 ListRow::Saved => id == SAVED_ID,
                 ListRow::Reminders => id == REMINDERS_ID,
                 ListRow::Calls => id == calls::CALLS_ID,
-                ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::MailNothing | ListRow::Person(_) => false,
+                ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::WorkHeader(_) | ListRow::MailNothing | ListRow::Person(_) => false,
                 ListRow::Mail(f, t) => self.mail_row_id(*f, *t).as_deref() == Some(id),
+                ListRow::Work(l, t) => self.work_row_id(*l, *t).as_deref() == Some(id),
             })
         });
         let fallback = self.list_state.selected().unwrap_or(0).min(rows.len().saturating_sub(1));
@@ -262,6 +271,8 @@ impl App {
             }
             Some(ListRow::MailHeader(f)) => self.toggle_mail_folder(f),
             Some(ListRow::Mail(f, t)) => self.open_mail(f, t),
+            Some(ListRow::WorkHeader(l)) => self.toggle_work_list(l),
+            Some(ListRow::Work(l, t)) => self.open_work(l, t),
             Some(ListRow::MailNothing) => {}
             Some(ListRow::Person(k)) => {
                 if let Some(p) = self.filter_people().get(k).cloned() {
@@ -283,8 +294,9 @@ impl App {
             ListRow::Saved => open.as_deref() == Some(SAVED_ID),
             ListRow::Reminders => open.as_deref() == Some(REMINDERS_ID),
             ListRow::Calls => open.as_deref() == Some(calls::CALLS_ID),
-            ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::MailNothing | ListRow::Person(_) => false,
+            ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::WorkHeader(_) | ListRow::MailNothing | ListRow::Person(_) => false,
             ListRow::Mail(f, t) => open.is_some() && self.mail_row_id(*f, *t) == open,
+            ListRow::Work(l, t) => open.is_some() && self.work_row_id(*l, *t) == open,
         };
         let start = rows.iter().position(at).map(|p| p as isize).or(self.list_state.selected().map(|s| s as isize - delta));
         let Some(mut i) = start else { return };
@@ -292,7 +304,7 @@ impl App {
             i += delta;
             match rows.get(usize::try_from(i).unwrap_or(usize::MAX)) {
                 None => return,
-                Some(ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::MailNothing | ListRow::Person(_)) => continue,
+                Some(ListRow::Header(_) | ListRow::MailHeader(_) | ListRow::WorkHeader(_) | ListRow::MailNothing | ListRow::Person(_)) => continue,
                 Some(_) => break,
             }
         }
@@ -476,6 +488,8 @@ impl App {
                         return ListItem::new(Line::from(spans));
                     }
                     ListRow::MailHeader(f) => return self.mail_header_item(f, inner),
+                    ListRow::WorkHeader(l) => return self.work_header_item(l, inner),
+                    ListRow::Work(l, t) => return self.work_item(l, t, inner),
                     ListRow::MailNothing => return ListItem::new(Line::styled("    Nothing here", dim)),
                     ListRow::Person(k) => {
                         let name = self.filter_people().get(k).map(|p| p.1.clone()).unwrap_or_default();

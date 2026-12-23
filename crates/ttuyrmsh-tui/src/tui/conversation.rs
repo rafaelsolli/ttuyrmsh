@@ -320,6 +320,9 @@ impl App {
         if self.open.as_deref() == Some(calls::CALLS_ID) {
             return self.key_calls(k);
         }
+        if self.open.as_deref().is_some_and(|o| o.starts_with(work::WORK_PREFIX)) {
+            return self.key_work(k);
+        }
         if self.picker.as_ref().is_some_and(|p| Some(&p.msg) == self.selected_msg.as_ref()) {
             return self.key_picker(k);
         }
@@ -764,6 +767,9 @@ impl App {
         }
         if id == calls::CALLS_ID {
             return self.draw_calls(f, area);
+        }
+        if id.starts_with(work::WORK_PREFIX) {
+            return self.draw_work(f, area);
         }
 
         let boxed = self.box_layout(area.width);

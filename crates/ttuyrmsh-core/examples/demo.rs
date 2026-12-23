@@ -176,6 +176,10 @@ fn main() -> anyhow::Result<()> {
     let day = 24 * 3600 * 1000;
     cache.put_events(now.timestamp_millis() - 2 * day, now.timestamp_millis() + 14 * day, &events)?;
 
+    // a task list (its items need GitHub: none offline, the section says so)
+    let list = json!({ "id": "w1", "name": "My PRs", "source": "github", "filter": "is:pr is:open author:@me", "repo": "acme/app", "account": "", "every": 5 });
+    cache.set_own("worklist", "w1", &[list.to_string()])?;
+
     let names: serde_json::Map<String, Value> =
         [ME, ANA, BIA, CAIO, DAN].iter().map(|m| (m.to_string(), json!(name(m)))).collect();
     std::fs::write(root.join("cache/ttuyrmsh/profiles.json"), serde_json::to_vec(&names)?)?;

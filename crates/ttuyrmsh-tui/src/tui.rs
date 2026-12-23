@@ -27,6 +27,7 @@ mod msgbox;
 mod reminders;
 mod calls;
 mod meeting;
+mod work;
 mod agenda;
 mod talkback;
 mod schedule;
@@ -102,7 +103,7 @@ struct HeaderButtons {
 /// Saved or Reminders: panels, not chats (nothing to send, no header).
 /// Not a Teams chat: a panel, or an e-mail thread ("mail:…", mail.rs).
 fn is_panel(id: &str) -> bool {
-    id == SAVED_ID || id == REMINDERS_ID || id == calls::CALLS_ID || id.starts_with(mail::MAIL_PREFIX)
+    id == SAVED_ID || id == REMINDERS_ID || id == calls::CALLS_ID || id.starts_with(mail::MAIL_PREFIX) || id.starts_with(work::WORK_PREFIX)
 }
 
 struct Backend {
@@ -212,6 +213,9 @@ enum Msg {
     CallPicture(String, Vec<u8>),
     CallDecoded(String, u16, u16, Result<ratatui_image::protocol::Protocol>),
     CallTick,
+    /// a task list's items, an item in full (work.rs)
+    WorkItems(String, Result<Vec<ttuyrmsh_core::work::Item>>),
+    WorkDetail(String, String, Result<ttuyrmsh_core::work::Detail>),
     /// read those days again (after an answer or a new meeting)
     AgendaReload(chrono::NaiveDate, chrono::NaiveDate),
     /// (words, chat, first result asked) and what Teams' search found
@@ -292,8 +296,12 @@ enum ListRow {
     MailHeader(usize),
     /// a mail thread: (folder, thread)
     Mail(usize, usize),
-    /// an open mail folder with nothing in it
+    /// an open mail folder (or task list) with nothing in it
     MailNothing,
+    /// a task list's header (index into `WorkState::lists`, work.rs)
+    WorkHeader(usize),
+    /// an issue or pull request: (list, item)
+    Work(usize, usize),
     /// a person the filter found in the organization, with no chat with
     /// them yet (index into `App::filter_people()`)
     Person(usize),
@@ -549,6 +557,8 @@ struct App {
     agenda: agenda::Agenda,
     /// the meeting we are in, shown in the agenda's place
     meeting: Option<meeting::Meeting>,
+    /// your task lists (work.rs)
+    work: work::WorkState,
     /// ✦ talking to Claude about the open chat, and what only you see
     talkback: talkback::Talkback,
     /// ⏱ Teams' scheduled send
@@ -996,6 +1006,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         ringing: None,
         agenda: Default::default(),
         meeting: None,
+        work: Default::default(),
         talkback: Default::default(),
         sched: Default::default(),
         previews,
@@ -1036,6 +1047,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     app.load_convs();
     app.load_saved();
     app.load_reminders();
+    app.load_work();
     app.start_agenda();
     if app.previews.unavailable() {
         app.status = "no image previews: this terminal draws no images (kitty, WezTerm, Ghostty, foot or Konsole do) · --previews=halfblocks draws them with blocks".into();
@@ -1449,6 +1461,8 @@ impl App {
             Msg::CallPicture(line, jpeg) => self.on_call_picture(line, jpeg),
             Msg::CallDecoded(line, c, r, res) => self.on_call_decoded(line, c, r, res),
             Msg::CallTick => {}
+            Msg::WorkItems(id, res) => self.on_work_items(id, res),
+            Msg::WorkDetail(list, key, res) => self.on_work_detail(list, key, res),
             Msg::ReloadReminders => self.load_reminders(),
             Msg::Saved(res) => {
                 self.saved_loading = false;
@@ -1481,6 +1495,7 @@ impl App {
             Msg::SettingsReload => self.reload_settings(),
             Msg::Clock => {
                 self.mail_tick();
+                self.work_tick();
                 self.agenda_tick();
                 self.talkback_tick();
                 self.scheduled_tick();
@@ -1778,6 +1793,8 @@ impl App {
                     self.scroll_reminders(up);
                 } else if inside(self.chat_area) && self.open.as_deref() == Some(calls::CALLS_ID) {
                     self.scroll_calls(up);
+                } else if inside(self.chat_area) && self.open.as_deref().is_some_and(|o| o.starts_with(work::WORK_PREFIX)) {
+                    self.scroll_work(up);
                 } else if inside(self.chat_area) && self.open.as_deref() == Some(SAVED_ID) {
                     let last = self.saved.len().saturating_sub(1);
                     self.saved_sel = if up { self.saved_sel.saturating_sub(1) } else { (self.saved_sel + 1).min(last) };
@@ -2095,6 +2112,7 @@ impl App {
                 Focus::Agenda if self.meeting.is_some() => "CALL · m microphone · c camera · s share your screen · a let in who waits · ←→ or a click: who's big · f full screen · h leave · Esc or Tab chats · F3 hide",
                 Focus::Agenda => "↑↓ pick · the buttons under it, or m (or right-click) its menu · Enter the meeting's chat · j join · a/t/d accept, tentative, decline (A/T/D with a message) · n new meeting · x delete yours · r reload · Esc or Tab chats · F3 hide",
                 Focus::Messages if self.open.as_deref() == Some(calls::CALLS_ID) => App::HINT,
+                Focus::Messages if self.open.as_deref().is_some_and(|o| o.starts_with(work::WORK_PREFIX)) => App::WORK_HINT,
                 Focus::Messages if self.open.as_deref() == Some(SAVED_ID) => {
                     if self.own.due_edit.is_some() {
                         "due date: today · tomorrow · fri · +3d · 20/12 · 2027-01-10 · empty: none · Enter · Esc"
