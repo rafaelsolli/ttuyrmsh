@@ -16,7 +16,8 @@ const workRows = new Map(Object.entries(JSON.parse(localStorage.getItem("workRow
 // to the next list due.
 const WORK_EVERIES = [1, 2, 5, 10, 15, 30, 60, 0];
 const workEveryOf = (l) => (l.every != null ? l.every : 5) * 60e3;
-const workShownLists = () => workLists.filter((l) => featureOn(l.source) && isOpenSec("work:" + l.id, true));
+// folded ones too: their heads show how many rows they have
+const workShownLists = () => workLists.filter((l) => featureOn(l.source));
 const workEveryLabel = (m) => (m ? t("Every {0} min", { 0: m }) : t("Only by hand"));
 
 async function loadWork() {
@@ -139,7 +140,6 @@ function drawTasks() {
 
 // the head's buttons: …, search, new list, filter
 $("tasks-more").addEventListener("click", (e) => showMenu([
-  { icon: "arrows-clockwise", label: t("Refresh all"), act: () => refreshWork() },
   { icon: "gear-six", label: t("Tasks settings"), act: () => openSettings("tasks") },
 ], e.currentTarget));
 $("tasks-refresh").addEventListener("click", () => refreshWork());
@@ -603,7 +603,8 @@ setInterval(() => {
     for (const l of workShownLists()) {
       const got = workRows.get(l.id) || {};
       const every = workEveryOf(l);
-      if (every && got.at && !got.busy && Date.now() >= got.at + every) readWork(l.id);
+      // never read since the start (a folded one), or due
+      if (!got.busy && (!got.at || (every && Date.now() >= got.at + every))) readWork(l.id);
     }
   drawWorkRing();
 }, 1000);

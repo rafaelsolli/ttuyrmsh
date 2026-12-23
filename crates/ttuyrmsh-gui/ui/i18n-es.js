@@ -828,7 +828,6 @@ DICT.es = {
   "is duplicated by": "está duplicada por",
   "clones": "clona",
   "is cloned by": "está clonada por",
-  "Refresh all": "Actualizar todas",
   "Tasks settings": "Configuración de Tareas",
   "No API key: Claude runs with the claude program's own login.": "Sin clave de API: Claude usa el inicio de sesión del propio programa claude.",
   "No API key, and the claude program isn't installed: Claude's features won't answer.": "Sin clave de API, y el programa claude no está instalado: las funciones de Claude no responderán.",
