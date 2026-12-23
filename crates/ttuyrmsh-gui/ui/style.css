@@ -1939,3 +1939,12 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 .out-room-meter { height: 6px; border-radius: 3px; background: rgba(127,127,127,.15); overflow: hidden; }
 .out-room-meter span { display: block; height: 100%; background: var(--brand); opacity: .7; }
 .out-room-size { color: var(--muted, #888); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Tasks' refresh: a ring that empties until the next read; turning while one runs */
+#tasks-refresh { position: relative; }
+#tasks-refresh .ring { position: absolute; inset: 2px; width: 28px; height: 28px; transform: rotate(-90deg); pointer-events: none; }
+#tasks-refresh .ring circle { fill: none; stroke: var(--brand, #7f85f5); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 87.97; stroke-dashoffset: calc(87.97 * (1 - var(--left, 0))); transition: stroke-dashoffset 1s linear; }
+#tasks-refresh.by-hand .ring { display: none; }
+#tasks-refresh.busy .ico { animation: work-turn 1s linear infinite; }
+@keyframes work-turn { to { transform: rotate(360deg); } }
+.tasks .pane-head #tasks-refresh { opacity: 1; }

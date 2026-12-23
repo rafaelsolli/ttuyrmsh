@@ -493,7 +493,9 @@ const SECTION_BODY = {
     };
     jira.appendChild(el("p", "hint", t("Loading…")));
     draw();
-    return [jira, github];
+    const every = group(t("Refresh"), t("How often the lists on screen are read again. The refresh button at the head of Tasks counts down to it; a click reads them now."),
+      choices("workEvery", WORK_EVERIES.map((m) => [String(m), workEveryLabel(m)]), PREF.get("workEvery", "5"), (v) => setWorkEvery(Number(v))));
+    return [jira, github, every];
   },
   // Claude: how it answers (an API key, or the claude program's login);
   // its features once it can
