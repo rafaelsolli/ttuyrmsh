@@ -256,7 +256,7 @@ pub async fn work_github_repos(h: AppHandle, account: Option<String>) -> Result<
     Ok(body.as_array().into_iter().flatten().filter_map(|r| r["full_name"].as_str().map(str::to_string)).collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn work_accounts(h: AppHandle) -> Accounts {
     let app = h.state::<App>();
     let jira = jiras(&app).into_iter().map(|(key, j)| JiraAccount { key, site: j.site, email: j.email }).collect();

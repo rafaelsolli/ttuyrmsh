@@ -264,7 +264,7 @@ function featureToggle(f, label, hint, after) {
     localStorage.setItem("feature:" + f, on ? "1" : "0");
     document.body.classList.toggle("no-claude", !featureOn("claude"));
     drawChats();
-    if (typeof drawTasks === "function") drawTasks();
+    if (typeof loadWork === "function") loadWork();
     if (after) after(on);
   });
 }
@@ -476,10 +476,12 @@ const SECTION_BODY = {
       const gl = el("div", "acct-list");
       gl.append(...acc.github.map((a) => acctLine("github-logo", a.login, a.from === "gh" ? t("no token: the gh program's login") : t("token"), a.from === "token" ? () => invoke("work_remove_github", { login: a.login }) : null, draw)));
       jira.replaceChildren(group(t("Jira"), t("Lists of issues from a JQL filter. One account per site and e-mail, each with an API token."),
-        ...(acc.jira.length ? [jl, featureToggle("jira", t("Show Jira lists"))] : [el("p", "hint", t("No Jira account yet."))]),
+        ...(acc.jira.length ? [jl, featureToggle("jira", t("Show Jira lists"), null, draw)] : [el("p", "hint", t("No Jira account yet."))]),
+        ...(acc.jira.length && featureOn("jira") ? [addButton(t("New Jira list"), () => workListDialog("jira"))] : []),
         addButton(t("Add a Jira account"), () => addJiraAccount(draw))));
       github.replaceChildren(group(t("GitHub"), t("Lists of issues and pull requests from a filter. One token per account (the company's, your own…); without one, the gh program's login, if there is one."),
-        ...(acc.github.length ? [gl, featureToggle("github", t("Show GitHub lists"))] : [el("p", "hint", t("No GitHub account yet."))]),
+        ...(acc.github.length ? [gl, featureToggle("github", t("Show GitHub lists"), null, draw)] : [el("p", "hint", t("No GitHub account yet."))]),
+        ...(acc.github.length && featureOn("github") ? [addButton(t("New GitHub list"), () => workListDialog("github"))] : []),
         addButton(t("Add a GitHub account"), () => addGithubAccount(draw))));
     };
     jira.appendChild(el("p", "hint", t("Loading…")));
