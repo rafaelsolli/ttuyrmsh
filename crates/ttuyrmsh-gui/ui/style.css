@@ -2005,13 +2005,13 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-head { display: flex; align-items: center; gap: 8px; flex: none; height: 48px; padding: 4px 12px 0 16px; }
 .call-head h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .call-state { color: var(--fg2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.call-stage { flex: 1 1 0; min-height: 80px; padding: 4px 12px; container-type: size; display: flex; align-items: center; justify-content: center; }
-/* as big as the stage lets it, in 16:9 */
-.call-stage .call-tile { width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; flex: none; }
-/* with a big one, the others a strip below it */
-.call-stage:not([hidden]) + .call-grid { flex: 0 1 auto; max-height: 40%; }
+.call-scroll { flex: 1; min-height: 0; overflow-y: auto; container-type: size; }
+/* the big one: as big as the pane shows, in 16:9; the others below it,
+   reached by scrolling (as many people as there are) */
+.call-stage { padding: 4px 12px; display: flex; justify-content: center; }
+.call-stage .call-tile { width: min(100cqw - 24px, (100cqh - 8px) * 16 / 9); aspect-ratio: 16 / 9; flex: none; }
 .call-stage[hidden] { display: none; }
-.call-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 6px; padding: 6px 12px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); }
+.call-grid { display: grid; gap: 6px; padding: 6px 12px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); }
 .call-grid:empty { display: none; }
 .call-tile { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; clip-path: inset(0 round 8px); background: #1b1a24; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-tile:hover { outline: 2px solid var(--brand); outline-offset: -2px; }
