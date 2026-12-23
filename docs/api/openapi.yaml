@@ -76,6 +76,7 @@ tags:
   - name: Media
   - name: Push
   - name: Search
+  - name: Settings
   - name: Graph (documented)
     description: Microsoft Graph, documented by Microsoft; listed for what Teams features use it.
 
@@ -176,6 +177,71 @@ paths:
             examples:
               read: { value: { consumptionhorizon: "1765900000000;1765900005000;1234567890" } }
               mute: { value: { alerts: "false" } }
+      responses:
+        "200": { description: Set. }
+
+  # -------------------------------------------------------------- settings
+
+  /v1/users/ME/properties:
+    get:
+      tags: [Settings]
+      summary: Your account's Teams settings (not per device)
+      description: |
+        Every property of your user, as Teams web reads them. **Only 10 reads
+        in 30 minutes** (429 `10Per30Minutes`); writes are not counted, so
+        keep the last read a while and change your copy as you write.
+
+        | property | what it is |
+        |---|---|
+        | `readReceiptsEnabled` | `"true"` / `"false"`; missing: on |
+        | `messageDensity` | `COMFY` / `COMPACT` |
+        | `simpleCollabUserSettings` | a JSON **text**: `.hasUserEnabledMessagePreviews` (the list's previews) |
+        | `userPersonalSettings` | a JSON **text**: the notifications and more, below |
+
+        In `userPersonalSettings`:
+
+        | where | what it is |
+        |---|---|
+        | `toastSettings.muteGenericNotifications` | `On` / `Off`: mute all (but calls and meetings) |
+        | `toastSettings.allowUrgentNotifications` | `On` / `Off`: urgent ones notify even so |
+        | `toastSettings.ShowPreviewInToasts` | `On` / `Off`: the message's text in the notification |
+        | `toastSettings.MuteNotificationsDuringMeetings` | `On` / `Off` (the opposite of "notify in meetings") |
+        | `toastSettings.Chat` | bool: a chat's new messages notify |
+        | `soundsSettings.alertSound` | `All` / `Off` |
+        | `toastSettings`, `emailSettings`, `activityGenerationSettings` `.{kind}` | bools, per kind: `MentionInChat_Person_v2` and `Mention_Person` (@mentions of you), `LikeInChat_v2` and `Like` (likes and reactions). Teams' choice is banner (all three true), only in Activity (activity only) or off (none) |
+        | `messagingSettings.navigateToLastReadMessage` | bool, missing: true: a chat with unread messages opens at the first unread, else at the newest (Teams web writes it through GraphQL `updateUserPreferences(category: userPersonalSettings)`, the same text) |
+      x-ttuyrmsh: chatsvc::ChatClient::teams_settings
+      responses:
+        "200":
+          description: Your properties, by name; the JSON ones as text.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+              example:
+                readReceiptsEnabled: "true"
+                messageDensity: COMFY
+                simpleCollabUserSettings: '{"hasUserEnabledMessagePreviews":true}'
+                userPersonalSettings: '{"toastSettings":{"muteGenericNotifications":"Off"},"messagingSettings":{"navigateToLastReadMessage":true}}'
+    put:
+      tags: [Settings]
+      summary: Change one of your Teams settings
+      description: |
+        `name` says which; the body carries it under the same key. The JSON
+        ones (`simpleCollabUserSettings`, `userPersonalSettings`) are
+        written **whole**: read, change your field, write the text back.
+      x-ttuyrmsh: chatsvc::ChatClient::{set_teams_setting, set_teams_choice}
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: { enum: [readReceiptsEnabled, messageDensity, simpleCollabUserSettings, userPersonalSettings] }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+            examples:
+              receipts: { value: { readReceiptsEnabled: "false" } }
+              density: { value: { messageDensity: COMPACT } }
       responses:
         "200": { description: Set. }
 

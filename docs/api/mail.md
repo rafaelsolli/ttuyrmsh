@@ -148,6 +148,51 @@ folder is that folder's messages with its `ConversationId` (a
 `Restriction`); "unread" marks only the newest, as Outlook. Checked live on
 a test mail: unread, read, flag, unflag, delete.
 
+## More on one message
+
+All `service.svc` actions, checked live on test mail between the user's own
+two addresses (2026-12-22/23), each undone after.
+
+| What | Action | Notes |
+|---|---|---|
+| Report junk, not junk | `MarkAsJunk` `{IsJunk, MoveItem: true, ItemIds}` | to Junk Email, or back to the Inbox |
+| Block a sender | `GetMailboxJunkEmailConfiguration`, then `SetMailboxJunkEmailConfiguration` with `BlockedSendersAndDomains` | the list is written **whole**: read it, add or take out one, write it back |
+| Ignore a conversation | `ApplyConversationAction` `{Action: AlwaysDelete, EnableAlwaysDelete, ProcessRightAway: true}` | it and what comes to it go to Deleted Items; `false` undoes it |
+| Message details (headers) | `GetItem` with `IncludeMimeContent` | `InternetMessageHeaders` comes back empty: the headers are read from the top of the MIME |
+| Save as file (.eml) | the same `MimeContent.Value` (base64) | also what "forward as attachment" attaches (`message/rfc822`) |
+
+Report phishing is left out on purpose: it is sent to Microsoft and cannot
+be taken back.
+
+## Folders
+
+| What | Action | Notes |
+|---|---|---|
+| Rename | `UpdateFolder` (`SetFolderField` `folder:DisplayName`) | Outlook's own folders keep their names |
+| Empty | `EmptyFolder` `{FolderIds, DeleteType: MoveToDeletedItems, DeleteSubFolders, AllowSearchFolder: false}` | to Deleted Items; we refuse it on Outlook's own folders |
+| Mark all read | `FindItem` (unread, up to 2000), then `UpdateItem` fifty to a request | |
+| Make, delete (tests only) | `CreateFolder`, `DeleteFolder` (`HardDelete`) | |
+| Sizes | `FindFolder` (Deep under `msgfolderroot`) with `folder:DisplayName`, `folder:TotalCount` and the extended property `0x0e08` (Long, bytes) | without `ShapeName: Folder`, the full names `folder:…` are needed; the tag comes back as `"0xe08"` |
+| The mailbox's room | `GetOwaUserConfiguration`: `SessionSettings.QuotaUsed`, `QuotaSend`, `QuotaWarning` | bytes |
+
+## Outlook's settings
+
+Read all at once, each changed alone (`outlook_settings.rs`), with the
+fields beside the `Header` (`owa::ask`), not in `Body`:
+
+| Part | Read | Write |
+|---|---|---|
+| Mail (mark as read, read receipts, order, after a move, Focused Inbox, undo send, empty Deleted Items) | `GetOwaUserConfiguration`: `UserOptions` | `SetMailboxMessageConfiguration` |
+| Categories | the same: `MasterCategoryList` | |
+| Calendar (meeting length, reminders, Teams meeting in every event, week start, work hours and days, week numbers, events from e-mail; invitations: `DeleteMeetingRequestOnRespond`, `AutoDeclineWhenBusy`, `PreserveDeclinedMeetings`) | `GetMailboxCalendarConfiguration` | `SetMailboxCalendarConfiguration` |
+| Junk filter and its lists | `GetMailboxJunkEmailConfiguration` | `SetMailboxJunkEmailConfiguration` |
+| Automatic replies | `GetMailboxAutoReplyConfiguration` | `SetMailboxAutoReplyConfiguration` |
+| Rules | `GetInboxRule` (`UseServerRulesLoader`) | |
+
+Outlook takes a change all or none: a field the organization keeps
+("insufficient permissions") fails them all. Opening Outlook web writes its
+`MailLayout` by itself, so captures there block writes.
+
 ## Pictures
 
 Always shown (the user does not mind senders seeing it was opened). A
