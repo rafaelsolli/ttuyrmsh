@@ -20,5 +20,5 @@ pub mod worklists;
 
 pub use ttuyrmsh_teams::{
     activity, auth, browser, calendar, calls, chatsvc, code, directory, emoji, feed, group_picture, html, links, mail, media, outlook_settings, palette, photos, polls, profiles, reactions, reqwest, teams_settings,
-    scheduled, search, session, share, sync, teams, trouter, upload, work,
+    scheduled, search, session, share, signatures, sync, teams, trouter, upload, work,
 };

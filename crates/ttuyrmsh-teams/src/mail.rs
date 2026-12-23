@@ -1525,7 +1525,7 @@ pub struct Signature {
     pub html: String,
 }
 
-const CLOUD_SETTINGS: [&str; 2] = ["https://outlook.cloud.microsoft/ows/v1/OutlookCloudSettings", "https://outlook.office.com/ows/v1/OutlookCloudSettings"];
+pub(crate) const CLOUD_SETTINGS: [&str; 2] = ["https://outlook.cloud.microsoft/ows/v1/OutlookCloudSettings", "https://outlook.office.com/ows/v1/OutlookCloudSettings"];
 
 /// Your Outlook signature for new mail or for answers, as Outlook keeps it
 /// in the cloud (its "roaming" signatures): which one is the default, then
@@ -1576,6 +1576,13 @@ pub async fn signature(http: &Client, token: &str, kind: Sign) -> Result<Option<
 
 /// Your signature, read once in a while (every answer would ask again).
 static SIGNATURES: std::sync::Mutex<Vec<(Sign, std::time::Instant, Option<Signature>)>> = std::sync::Mutex::new(Vec::new());
+
+/// Forget the signatures read (one was just changed).
+pub(crate) fn forget_signatures() {
+    if let Ok(mut l) = SIGNATURES.lock() {
+        l.clear();
+    }
+}
 
 /// `signature`, kept ten minutes.
 pub async fn signature_kept(http: &Client, token: &str, kind: Sign) -> Result<Option<Signature>> {
