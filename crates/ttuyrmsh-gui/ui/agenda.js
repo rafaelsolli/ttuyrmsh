@@ -153,6 +153,7 @@ async function loadAgenda(force) {
   if (!again) drawAgenda();
   try {
     agenda.events = await invoke("agenda", { fromMs: from, toMs: to });
+    agendaReadAt = Date.now();
     if (typeof drawMeetbar === "function") drawMeetbar(); // a meeting whose time is over: its bar goes
     agenda.from = from;
     agenda.to = to;
@@ -819,4 +820,8 @@ function tickAgenda() {
   else showNow(list);
 }
 setInterval(tickAgenda, 60e3);
-setInterval(() => !AGENDA_OFF && loadAgenda(true), 10 * 60e3);
+let agendaReadAt = 0;
+setInterval(() => !AGENDA_OFF && loadAgenda(true), 5 * 60e3);
+// back to the window: a meeting made or moved elsewhere (Outlook, Teams)
+// shows without waiting for the five minutes
+window.addEventListener("focus", () => !AGENDA_OFF && Date.now() - agendaReadAt > 60e3 && loadAgenda(true));
