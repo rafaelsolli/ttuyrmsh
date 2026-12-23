@@ -1480,7 +1480,7 @@ body.frame-drag, body.frame-drag * { cursor: ns-resize !important; -webkit-user-
 .gtk .ag-list:not(.strip) { padding-right: 4px; }
 /* the messages stay in line with the message box, which has no scrollbar */
 .gtk .messages { padding-left: 8px; overflow-x: hidden; }
-.gtk #msgs, .gtk .messages .scheduled, .gtk .privates {
+.gtk #msgs, .gtk .messages .scheduled, .gtk .privates, .gtk .messages .seen {
   --w: min(max(1180px, (100% + 16px) * .9), 100% + 16px);
   width: var(--w); box-sizing: border-box; max-width: none; margin-left: calc((100% - var(--w)) / 2); margin-right: 0;
 }
