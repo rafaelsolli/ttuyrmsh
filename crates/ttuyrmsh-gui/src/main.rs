@@ -905,6 +905,7 @@ fn main() {
             work::work_add_github,
             work::work_remove_github,
             work::work_set_claude,
+            work::work_set_claude_command,
             mail::mail_saved,
             people::create_group,
             people::rename,

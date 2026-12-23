@@ -287,7 +287,7 @@ function microsoftAccount(what) {
 }
 
 // the services' accounts, as Rust has them (work.rs)
-const readAccounts = () => invoke("work_accounts").catch(() => ({ jira: [], github: [], claude_key: false, claude_found: false }));
+const readAccounts = () => invoke("work_accounts").catch(() => ({ jira: [], github: [], claude_key: false, claude_found: false, claude_command: "" }));
 
 // Storage's figures, read once for a section: [box, draw]
 function storageBlock(fill) {
@@ -506,8 +506,11 @@ const SECTION_BODY = {
         ? acctLine("sparkle", t("Anthropic API key"), t("set"), () => invoke("work_set_claude", { key: "" }), draw)
         : el("p", "hint", acc.claude_found ? t("No API key: Claude runs with the claude program's own login.") : t("No API key, and the claude program isn't installed: Claude's features won't answer.")));
       const can = acc.claude_key || acc.claude_found;
+      const cmd = el("div", "acct-list");
+      cmd.appendChild(acctLine("code", acc.claude_command || "claude", acc.claude_command ? t("your command") : t("the default"), null, draw));
       box.replaceChildren(
         group("Claude", t("Summaries, rewrites and questions about messages and e-mails."), how, addButton(t("Set an API key"), () => addClaudeKey(draw))),
+        group(t("Command"), t("The command line Claude runs with, through your shell: another program (claude-pessoal…), a model, an effort. The app adds its own options after it."), cmd, addButton(t("Change the command"), () => setClaudeCommand(acc.claude_command, draw))),
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents view.")))] : []),
       );
     };

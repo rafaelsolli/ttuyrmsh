@@ -15,9 +15,30 @@ use std::process::Stdio;
 
 use crate::cache::{Cache, Frame};
 
-/// The command: `TTUYRMSH_CLAUDE` when set, else `claude` on the PATH.
+/// Where the app's Settings keep the command line Claude runs with.
+pub const COMMAND_META: &str = "claude_command";
+
+/// The command line Settings gave (`claude-pessoal --model opus`…), if any:
+/// both front-ends read it from the cache.
+pub fn configured_command() -> Option<String> {
+    let cache = crate::cache::Cache::open_default().ok()?;
+    cache.meta(COMMAND_META).ok().flatten().map(|c| c.trim().to_string()).filter(|c| !c.is_empty())
+}
+
+/// Keeps (or, empty, forgets) the command line Claude runs with.
+pub fn set_command(cache: &Cache, line: &str) -> Result<()> {
+    let line = line.trim();
+    if line.is_empty() {
+        cache.del_meta(COMMAND_META)
+    } else {
+        cache.set_meta(COMMAND_META, line)
+    }
+}
+
+/// The command: `TTUYRMSH_CLAUDE` when set, else Settings' line, else
+/// `claude` on the PATH.
 fn claude() -> String {
-    std::env::var("TTUYRMSH_CLAUDE").ok().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| on_path().unwrap_or_else(|| "claude".into()))
+    std::env::var("TTUYRMSH_CLAUDE").ok().filter(|c| !c.trim().is_empty()).or_else(configured_command).unwrap_or_else(|| on_path().unwrap_or_else(|| "claude".into()))
 }
 
 /// Windows runs "claude" only as claude.exe; npm installs a claude.cmd.
@@ -29,10 +50,10 @@ fn on_path() -> Option<String> {
     ["claude.exe", "claude.cmd"].iter().find_map(|n| dirs.iter().map(|d| d.join(n)).find(|p| p.is_file())).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// `claude` with `args`, as a new terminal would run it: through your
-/// login shell (`$SHELL -l -i`), so a `claude` function or alias there
-/// (choosing an account, a model) applies; `TTUYRMSH_CLAUDE` runs as it
-/// is. Without what the session ttuyrmsh may have been started from passes
+/// `claude` (or Settings' command line: another program, its flags) with
+/// `args`, as a new terminal would run it: through your login shell
+/// (`$SHELL -l -i`), so a function or alias there (choosing an account, a
+/// model) applies; `TTUYRMSH_CLAUDE` runs as it is. Without what the session ttuyrmsh may have been started from passes
 /// down (a Claude Code one, or a wrapper's): its config folder (another
 /// account's), its session marks, its git rules and GitHub token; what your
 /// shell's own files set comes back from them.
@@ -48,12 +69,17 @@ pub fn set_api_key(key: Option<String>) {
 
 fn command(args: Vec<String>) -> std::process::Command {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file());
+    let set = std::env::var_os("TTUYRMSH_CLAUDE").is_none().then(configured_command).flatten();
     let mut line: Vec<std::ffi::OsString> = match shell {
-        Some(sh) if std::env::var_os("TTUYRMSH_CLAUDE").is_none() => ["-l", "-i", "-c", "claude \"$@\"", "claude"].iter().fold(vec![sh.into()], |mut v, a| {
-            v.push(a.into());
-            v
-        }),
-        _ => vec![claude().into()],
+        Some(sh) if std::env::var_os("TTUYRMSH_CLAUDE").is_none() => {
+            let run = format!("{} \"$@\"", set.as_deref().unwrap_or("claude"));
+            vec![sh.into(), "-l".into(), "-i".into(), "-c".into(), run.into(), "claude".into()]
+        }
+        // no shell (Windows): the line's words, as they are
+        _ => match set {
+            Some(l) => l.split_whitespace().map(Into::into).collect(),
+            None => vec![claude().into()],
+        },
     };
     line.extend(args.into_iter().map(Into::into));
     // in a session of its own: away from the terminal ttuyrmsh may run in

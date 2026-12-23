@@ -86,7 +86,9 @@ around those messages becomes a private Claude Code session, in your
 repository if you want, with your tools and MCP servers. Only you see it.
 When it proposes a reply, it lands in your composer, and nothing is sent
 until you send it. Summaries of a chat (80 messages, 24 hours, a week) and
-rewrites of what you typed are one key away.
+rewrites of what you typed are one key away. It runs your shell's `claude`;
+Settings ▸ AI ▸ Command takes another command line (`claude-pessoal --model
+opus --effort high`, say), and the terminal app uses it too.
 
 ## Get it running
 

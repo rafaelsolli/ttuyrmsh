@@ -343,6 +343,23 @@ function addClaudeKey(then) {
   });
 }
 
+// the command line Claude runs with (Settings ▸ Claude)
+function setClaudeCommand(now, then) {
+  modal(t("Change the command"), (card, close) => {
+    card.classList.add("work-dialog");
+    card.appendChild(el("p", "hint", t("As you would type it in a terminal, without -p: for example claude-pessoal --model opus --effort high. Empty: claude.")));
+    const line = tokenField(card, "claude", "text");
+    line.value = now || "";
+    line.spellcheck = false;
+    workDialogButtons(card, close, async () => {
+      await invoke("work_set_claude_command", { line: line.value });
+      toast(line.value.trim() ? t("Claude runs with: {0}", { 0: line.value.trim() }) : t("Claude runs with claude again"));
+      if (then) then();
+    });
+    setTimeout(() => line.focus(), 0);
+  });
+}
+
 // Cancel and Save; what Save does fails in the card, not closing it
 function workDialogButtons(card, close, save) {
   const err = el("p", "hint fail");

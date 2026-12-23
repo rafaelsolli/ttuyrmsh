@@ -68,6 +68,8 @@ pub struct Accounts {
     /// Claude: an API key set, and whether the claude program is there
     claude_key: bool,
     claude_found: bool,
+    /// the command line Claude runs with ("" : claude)
+    claude_command: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -261,8 +263,12 @@ pub fn work_accounts(h: AppHandle) -> Accounts {
     let app = h.state::<App>();
     let jira = jiras(&app).into_iter().map(|(key, j)| JiraAccount { key, site: j.site, email: j.email }).collect();
     let claude_key = get::<String>(&app, ACCOUNT, "claude").is_some_and(|k| !k.is_empty());
-    let claude_found = std::process::Command::new("sh").args(["-lc", "command -v claude"]).output().is_ok_and(|o| o.status.success());
-    Accounts { jira, github: github_accounts(&app), claude_key, claude_found }
+    let claude_command = ttuyrmsh_core::ai::configured_command().unwrap_or_default();
+    // its program, as your shell finds it (a function or an alias too)
+    let program = claude_command.split_whitespace().next().unwrap_or("claude").to_string();
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
+    let claude_found = std::process::Command::new(shell).args(["-l", "-i", "-c", "command -v \"$1\" >/dev/null", "sh", &program]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().is_ok_and(|o| o.status.success());
+    Accounts { jira, github: github_accounts(&app), claude_key, claude_found, claude_command }
 }
 
 /// A Jira account: its site, your e-mail and an API token, checked with
@@ -324,6 +330,13 @@ pub fn work_set_claude(h: AppHandle, key: String) -> Result<(), String> {
     put(&h.state::<App>(), ACCOUNT, "claude", (!key.is_empty()).then_some(&key))?;
     ttuyrmsh_core::ai::set_api_key((!key.is_empty()).then_some(key));
     Ok(())
+}
+
+/// The command line Claude runs with (another program, a model, an
+/// effort…), through your shell; empty: claude.
+#[tauri::command]
+pub fn work_set_claude_command(h: AppHandle, line: String) -> Result<(), String> {
+    ttuyrmsh_core::ai::set_command(&h.state::<App>().cache, &line).map_err(err)
 }
 
 /// At start: Claude runs with the key set, if one is.
