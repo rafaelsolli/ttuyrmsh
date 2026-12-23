@@ -1390,7 +1390,8 @@ function drawResults() {
     });
     chips.appendChild(b);
   }
-  const x = el("button", "icon-btn", "×");
+  const x = el("button", "icon-btn");
+  x.appendChild(icon("x"));
   x.title = t("Close (Esc)");
   x.addEventListener("click", () => {
     $("search").value = "";
@@ -1493,7 +1494,8 @@ function panelHead(kind, ...extra) {
   const head = el("div", "res-head");
   head.appendChild(el("h2", null, TITLES[kind]));
   head.append(...extra);
-  const x = el("button", "icon-btn", "×");
+  const x = el("button", "icon-btn");
+  x.appendChild(icon("x"));
   x.title = t("Close");
   x.addEventListener("click", closePanel);
   head.appendChild(x);

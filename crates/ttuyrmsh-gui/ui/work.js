@@ -310,7 +310,8 @@ function workHead(r, source) {
   again.title = t("Refresh");
   again.appendChild(icon("arrows-clockwise"));
   again.addEventListener("click", () => readWorkItem());
-  const x = el("button", "icon-btn", "×");
+  const x = el("button", "icon-btn");
+  x.appendChild(icon("x"));
   x.title = t("Close");
   x.addEventListener("click", () => {
     workOpen = null;
