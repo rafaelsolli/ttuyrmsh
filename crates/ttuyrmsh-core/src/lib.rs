@@ -16,6 +16,7 @@ pub mod notify;
 pub mod shared;
 pub mod system;
 pub mod tomd;
+pub mod worklists;
 
 pub use ttuyrmsh_teams::{
     activity, auth, browser, calendar, calls, chatsvc, code, directory, emoji, feed, group_picture, html, links, mail, media, outlook_settings, palette, photos, polls, profiles, reactions, reqwest, teams_settings,
