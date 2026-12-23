@@ -1077,6 +1077,179 @@ function autoReplyGroup(s, redraw) {
   return group(t("Automatic replies"), OUTLOOK_HINT(), pick, body);
 }
 
+// your signatures, Outlook's own (the same on Outlook web, Windows and
+// Mac): which goes on new mail and on answers; one made from a card, or
+// one of yours changed in place
+function signatureGroup() {
+  const list = el("div", "sig-list");
+  const edit = el("div", "sig-edit");
+  edit.hidden = true;
+  const failed = (e) => toast(t("Outlook did not take it: {0}", [String(e).replace(/^[^:]+: (\d+ )?/, "")]));
+  let now = { names: [], new: null, reply: null };
+  const forget = () => typeof mailSigns === "object" && Object.keys(mailSigns).forEach((k) => delete mailSigns[k]);
+  const fill = () =>
+    invoke("mail_signatures", { act: "list" }).then(
+      (l) => {
+        now = l;
+        draw();
+      },
+      () => list.replaceChildren(el("p", "hint", t("Outlook did not answer; try again in a moment."))),
+    );
+  const draw = () => {
+    list.replaceChildren();
+    for (const n of now.names) {
+      const row = el("button", "sig-row");
+      row.type = "button";
+      row.append(el("span", "sig-name", n));
+      if (now.new === n) row.append(el("span", "sig-tag", t("New e-mails")));
+      if (now.reply === n) row.append(el("span", "sig-tag", t("Replies")));
+      row.addEventListener("click", () => open(n, row));
+      list.appendChild(row);
+    }
+    if (!now.names.length) list.appendChild(el("p", "hint", t("You have no signature yet.")));
+    const add = el("button", "btn", "+ " + t("New signature"));
+    add.addEventListener("click", () => open(null, add));
+    list.appendChild(add);
+  };
+  const open = (name, from) => {
+    if (from.classList.contains("on")) return close();
+    close();
+    from.classList.add("on");
+    edit.hidden = false;
+    edit.replaceChildren(el("p", "hint", t("Reading the signature…")));
+    (name ? invoke("mail_signatures", { act: "get", name }) : Promise.resolve(null)).then((html) => editor(name, html), (e) => (close(), failed(e)));
+  };
+  const close = () => {
+    edit.hidden = true;
+    list.querySelectorAll(".on").forEach((c) => c.classList.remove("on"));
+  };
+  const editor = (was, html) => {
+    const name = el("input", "field");
+    name.placeholder = t("Signature name (e.g. Work)");
+    name.value = was || (now.names.includes(t("Work")) ? "" : t("Work"));
+    const paper = el("div", "sig-paper");
+    paper.contentEditable = "true";
+    paper.spellcheck = true;
+    // the card: its fields make the signature (a change here makes it again)
+    const card = { name: "", role: "", company: "", phone: "", email: ME_MAIL || "", site: "", extra: "", logo: "", color: "#0a66c2" };
+    const grid = el("div", "sig-card");
+    let timer = 0;
+    const remake = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => invoke("mail_signatures", { act: "card", card }).then((h) => (paper.innerHTML = h)), 120);
+    };
+    const field = (key, label, kind) => {
+      const input = el(kind === "lines" ? "textarea" : "input", "field");
+      if (kind === "lines") input.rows = 2;
+      else input.type = kind || "text";
+      input.value = card[key];
+      input.addEventListener("input", () => ((card[key] = input.value), remake()));
+      const wrap = el("label", "sig-field" + (kind === "lines" ? " wide" : ""));
+      wrap.append(el("span", "hint", label), input);
+      grid.appendChild(wrap);
+      return input;
+    };
+    field("name", t("Your name"));
+    field("role", t("Job title"));
+    field("company", t("Company"));
+    field("phone", t("Phone"), "tel");
+    field("email", t("E-mail"), "email");
+    field("site", t("Website"));
+    field("extra", t("Other lines (an address, a note)"), "lines");
+    const color = el("input", "sig-color");
+    color.type = "color";
+    color.value = card.color;
+    color.addEventListener("input", () => ((card.color = color.value), remake()));
+    const colorWrap = el("label", "sig-field");
+    colorWrap.append(el("span", "hint", t("Colour of the name")), color);
+    const logo = el("input");
+    logo.type = "file";
+    logo.accept = "image/png,image/jpeg,image/gif";
+    logo.hidden = true;
+    const logoBtn = el("button", "btn", t("Add a logo"));
+    logoBtn.type = "button";
+    logoBtn.addEventListener("click", () => (card.logo ? ((card.logo = ""), (logoBtn.textContent = t("Add a logo")), remake()) : logo.click()));
+    logo.addEventListener("change", () => {
+      const f = logo.files[0];
+      if (!f) return;
+      if (f.size > 200e3) return toast(t("Pick a picture under 200 KB: it goes in every e-mail."));
+      const r = new FileReader();
+      r.onload = () => {
+        card.logo = r.result;
+        logoBtn.textContent = t("Remove the logo");
+        remake();
+      };
+      r.readAsDataURL(f);
+    });
+    const logoWrap = el("label", "sig-field");
+    logoWrap.append(el("span", "hint", t("Logo")), logoBtn, logo);
+    grid.append(colorWrap, logoWrap);
+    const fromCard = el("details", "sig-from-card");
+    fromCard.open = !was;
+    fromCard.append(el("summary", null, was ? t("Make it again from a card") : t("Fill in a card")), grid);
+    if (was) paper.innerHTML = html || "";
+    else remake();
+    let onNew = was ? now.new === was : !now.new;
+    let onReply = was ? now.reply === was : !now.reply;
+    const uses = el("div", "sig-uses");
+    uses.append(
+      toggle(t("On new e-mails"), null, onNew, (v) => (onNew = v)),
+      toggle(t("On replies and forwards"), null, onReply, (v) => (onReply = v)),
+    );
+    const save = el("button", "btn primary", t("Save in Outlook"));
+    const acts = el("div", "sig-acts");
+    acts.append(save);
+    if (was) {
+      const del = el("button", "btn", t("Delete"));
+      del.addEventListener("click", () =>
+        confirmDialog(t("Delete the signature “{0}”? Outlook stops putting it on your e-mails.", [was]), t("Delete"), () =>
+          invoke("mail_signatures", { act: "delete", name: was }).then(() => {
+            forget();
+            toast(t("Saved in Outlook"));
+            close();
+            fill();
+          }, failed),
+        ),
+      );
+      acts.append(del);
+    }
+    save.addEventListener("click", async () => {
+      const n = name.value.trim();
+      if (!n) return name.focus();
+      if (n.includes(",")) return toast(t("A signature's name can't have a comma."));
+      if (n !== was && now.names.includes(n)) return toast(t("You already have one called “{0}”.", [n]));
+      if (!paper.textContent.trim() && !paper.querySelector("img")) return toast(t("Write the signature first."));
+      save.disabled = true;
+      try {
+        await invoke("mail_signatures", { act: "save", name: n, html: paper.innerHTML });
+        // renamed: the old one goes (and with it, the defaults it was)
+        if (was && n !== was) {
+          await invoke("mail_signatures", { act: "delete", name: was });
+          if (now.new === was) now.new = null;
+          if (now.reply === was) now.reply = null;
+        }
+        for (const [kind, on] of [["new", onNew], ["reply", onReply]]) {
+          const cur = now[kind];
+          if (on && cur !== n) await invoke("mail_signatures", { act: "default", kind, name: n });
+          if (!on && (cur === n || cur === was) && cur) await invoke("mail_signatures", { act: "default", kind, name: null });
+        }
+        forget();
+        toast(t("Saved in Outlook"));
+        close();
+        fill();
+      } catch (e) {
+        save.disabled = false;
+        failed(e);
+      }
+    });
+    edit.replaceChildren(name, fromCard, el("p", "hint", t("As it goes on your e-mails (you can write in it):")), paper, uses, acts);
+    if (!was) setTimeout(() => grid.querySelector("input").focus());
+  };
+  list.appendChild(el("p", "hint", t("Reading your signatures from Outlook…")));
+  fill();
+  return group(t("Signatures"), t("Outlook's own: the same in Outlook on the web, Windows and Mac, and on what you send from here."), list, edit);
+}
+
 // your rules, in the order Outlook runs them: on or off, up or down, out
 function rulesGroup(s, redraw) {
   if (!s.rules) return group(t("Rules"), null, missing());
@@ -1287,6 +1460,7 @@ function outlookMailGroups(s, redraw) {
       ]
     : [missing()];
   return [
+    signatureGroup(),
     group(t("Reading"), OUTLOOK_HINT(), ...reading),
     s.categories ? categoryGroup(s, redraw) : group(t("Categories"), null, missing()),
     autoReplyGroup(s, redraw),

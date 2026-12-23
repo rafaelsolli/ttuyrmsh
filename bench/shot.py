@@ -287,6 +287,14 @@ MOCK = """
         { incoming: true, state: "accepted", group: true, name: "Weekly sync", mri: null, thread: "19:meeting_x@thread.v2", start_ms: Date.now() - 3 * 864e5, seconds: 2710 },
       ];
       // a search: the week's events again, and the same some months back
+      case "mail_signatures": {
+        const esc = (x) => String(x || "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+        const card = (c) => `<div style="font-family:Segoe UI,Helvetica,Arial,sans-serif;font-size:10pt;color:#374151"><span style="font-size:12pt;font-weight:bold;color:${c.color}">${esc(c.name)}</span><br>${[c.role, c.company].filter(Boolean).map(esc).join(" · ")}<br>${[c.phone, c.email, c.site].filter(Boolean).map((x) => `<a style="color:${c.color};text-decoration:none">${esc(x)}</a>`).join(" | ")}</div>`;
+        if (a.act === "list") return { names: ["Trabalho", "Curta"], new: "Trabalho", reply: "Curta" };
+        if (a.act === "get") return card({ name: "Ana Souza", role: "Engenheira de dados", company: "Acme", phone: "+55 31 99999-0000", email: "ana@example.com", site: "example.com", color: "#0a66c2" });
+        if (a.act === "card") return card(a.card);
+        return null;
+      }
       case "outlook_settings": {
         const day = 864e5, start = new Date(); start.setHours(8, 0, 0, 0);
         return {

@@ -782,14 +782,62 @@ pub async fn mail_signature(h: AppHandle, new: bool) -> Result<Option<SignatureR
     Ok(sig.map(|s| SignatureRow { name: s.name, html: signature_html(&s.html) }))
 }
 
+/// Your Outlook signatures: `act` list (the names and the defaults), get
+/// (one's HTML, cleaned), card (the HTML a card makes, to show), save
+/// (from `html`, or from `card`), delete, default (`kind` new or reply, to
+/// `name` or none).
+#[tauri::command]
+pub async fn mail_signatures(
+    h: AppHandle,
+    act: String,
+    name: Option<String>,
+    html: Option<String>,
+    card: Option<ttuyrmsh_core::signatures::Card>,
+    kind: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use ttuyrmsh_core::signatures as sg;
+    if act == "card" {
+        return Ok(serde_json::json!(sg::from_card(&card.unwrap_or_default())));
+    }
+    let (b, t) = token(&h).await?;
+    let name = name.unwrap_or_default();
+    let done = serde_json::Value::Null;
+    match act.as_str() {
+        "list" => sg::list(&b.http, &t).await.map(|l| serde_json::json!(l)),
+        "get" => sg::html(&b.http, &t, &name).await.map(|h| serde_json::json!(h.map(|h| signature_html(&h)))),
+        "save" => {
+            let html = match (html, card) {
+                (Some(h), _) if !h.trim().is_empty() => signature_html(&h),
+                (_, Some(c)) => sg::from_card(&c),
+                _ => return Err("a signature needs something in it".into()),
+            };
+            sg::save(&b.http, &t, &name, &html).await.map(|_| done)
+        }
+        "delete" => sg::delete(&b.http, &t, &name).await.map(|_| done),
+        "default" => {
+            let k = if kind.as_deref() == Some("reply") { mail::Sign::Reply } else { mail::Sign::New };
+            sg::set_default(&b.http, &t, k, (!name.is_empty()).then_some(name.as_str())).await.map(|_| done)
+        }
+        _ => return Err(format!("no such signature action: {act}")),
+    }
+    .map_err(err)
+}
+
 /// A signature, cleaned as mail is, its written-in pictures kept.
 fn signature_html(src: &str) -> String {
     let tags: HashSet<&str> = ["a", "b", "strong", "i", "em", "u", "p", "br", "div", "span", "table", "tbody", "tr", "td", "img", "small", "hr"].into_iter().collect();
+    // its own look kept (a signature is made to look one way), never what
+    // could place it over the app
+    let props: HashSet<&str> = STYLE_LAYOUT.into_iter().chain(STYLE_PAINT).collect();
     ammonia::Builder::default()
         .tags(tags)
+        .add_generic_attributes(["style", "align"])
+        .filter_style_properties(props)
         .add_tag_attributes("img", ["src", "alt", "width", "height"])
+        .add_tag_attributes("table", ["width", "cellpadding", "cellspacing", "border"])
+        .add_tag_attributes("td", ["width", "height", "valign", "colspan", "rowspan"])
         .clean_content_tags(["script", "style", "head", "title"].into_iter().collect())
-        .url_schemes(["http", "https", "mailto", "data"].into_iter().collect())
+        .url_schemes(["http", "https", "mailto", "tel", "data"].into_iter().collect())
         .link_rel(Some("noopener noreferrer"))
         .clean(src)
         .to_string()

@@ -2048,3 +2048,18 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .call-tile.screen .call-picture { object-fit: contain; }
 .call-tile.screen > .ico { width: 32px; height: 32px; color: var(--fg2); }
 .call-btn.on { background: var(--brand); color: #fff; }
+/* signatures (settings) */
+.sig-list{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.sig-row{display:flex;gap:6px;align-items:center;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:none;color:inherit;cursor:pointer;font:inherit}
+.sig-row.on,.sig-row:hover{border-color:var(--brand)}
+.sig-tag{font-size:11px;padding:1px 6px;border-radius:9px;background:color-mix(in srgb, var(--brand) 18%, transparent)}
+.sig-edit{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.sig-card{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px}
+.sig-field{display:flex;flex-direction:column;gap:3px}
+.sig-field.wide{grid-column:1/-1}
+.sig-color{width:48px;height:30px;padding:0;border:none;background:none}
+.sig-from-card summary{cursor:pointer}
+.sig-paper{background:#fff;color:#111;border-radius:6px;padding:12px;min-height:60px;outline:1px solid var(--line)}
+.sig-paper:focus{outline:2px solid var(--brand)}
+.sig-paper img{max-width:min(100%,420px);height:auto}
+.sig-acts{display:flex;gap:8px}

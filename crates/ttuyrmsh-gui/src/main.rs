@@ -882,6 +882,7 @@ fn main() {
             mail::mail_act,
             mail::set_unread,
             mail::mail_signature,
+            mail::mail_signatures,
             mail::mail_search,
             mail::mail_people,
             mail::mail_send,
