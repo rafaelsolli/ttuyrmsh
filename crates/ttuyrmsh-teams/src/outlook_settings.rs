@@ -348,6 +348,31 @@ fn rule_fields(r: &NewRule) -> Result<Value> {
 }
 
 /// Makes `r` in Outlook; it comes first and on, as Outlook makes them.
+/// Outlook's "Block": `sender` joins the blocked senders (the list
+/// written whole, as Outlook's options do), or leaves it when `!on`.
+/// Gives whether the list changed.
+pub async fn block_sender(http: &Client, token: &str, sender: &str, on: bool) -> Result<bool> {
+    let sender = sender.trim().to_lowercase();
+    if !sender.contains('@') {
+        bail!("not an address: {sender}");
+    }
+    let got = owa::ask(http, token, "GetMailboxJunkEmailConfiguration", json!({ "__type": "GetMailboxJunkEmailConfigurationRequest:#Exchange" })).await?;
+    let mut list = junk_lists(&got["Options"]).blocked_senders;
+    let had = list.iter().any(|a| a.eq_ignore_ascii_case(&sender));
+    if had == on {
+        return Ok(false);
+    }
+    if on {
+        list.push(sender);
+    } else {
+        list.retain(|a| !a.eq_ignore_ascii_case(&sender));
+    }
+    let mut changes = Map::new();
+    changes.insert("blocked_senders".into(), json!(list));
+    set(http, token, "junk", &changes).await?;
+    Ok(true)
+}
+
 pub async fn new_rule(http: &Client, token: &str, r: &NewRule) -> Result<()> {
     owa::ask(http, token, "NewInboxRule", json!({ "InboxRule": rule_fields(r)? })).await.map(drop)
 }

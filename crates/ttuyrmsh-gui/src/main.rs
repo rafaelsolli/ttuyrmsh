@@ -866,6 +866,8 @@ fn main() {
             mail::mail_rename_folder,
             mail::mail_headers,
             mail::mail_storage,
+            mail::mail_junk,
+            mail::mail_block,
             mail::mail_save_eml,
             live::teams_settings,
             live::teams_set,

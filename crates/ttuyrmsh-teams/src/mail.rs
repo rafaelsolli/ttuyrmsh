@@ -1357,6 +1357,15 @@ pub async fn ignore(http: &Client, token: &str, conversation: &str, on: bool) ->
     Ok(())
 }
 
+/// Outlook's "Report junk" (`junk`) and "Not junk": the message goes to
+/// Junk Email, or back to the Inbox, and Outlook's filter learns from it.
+pub async fn mark_junk(http: &Client, token: &str, id: &str, junk: bool) -> Result<()> {
+    let req = json!({ "__type": "MarkAsJunkRequest:#Exchange", "IsJunk": junk, "MoveItem": true, "ItemIds": [owa::item_ref(id)] });
+    let body = owa::call(http, token, "MarkAsJunk", req).await.context("reporting junk")?;
+    owa::answers(&body, "reporting junk")?;
+    Ok(())
+}
+
 /// The ids in a folder of the messages whose `field` is `value`, the
 /// newest first, at most `cap`.
 async fn ids_where(http: &Client, token: &str, folder: &str, field: &str, value: &str, cap: usize) -> Result<Vec<String>> {

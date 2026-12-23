@@ -309,6 +309,9 @@ pub struct MailRow {
     link: String,
     /// for Outlook's "Ignore conversation"
     conversation: String,
+    /// the folder it is in (its id): the menu offers "Not junk" in Junk
+    /// Email, "Stop ignoring" in Deleted Items
+    folder: String,
     /// a meeting's e-mail: when it is and what changed
     meeting: Option<MeetingRow>,
 }
@@ -532,6 +535,25 @@ pub async fn mail_ignore(h: AppHandle, conversation: String, on: bool) -> Result
     mail::ignore(&b.http, &t, &conversation, on).await.map_err(err)
 }
 
+/// Report junk (`junk`) or Not junk: to Junk Email or back to the Inbox.
+#[tauri::command]
+pub async fn mail_junk(h: AppHandle, id: String, junk: bool) -> Result<(), String> {
+    let (b, t) = token(&h).await?;
+    mail::mark_junk(&b.http, &t, &id, junk).await.map_err(err)
+}
+
+/// Block the sender (`on`), or unblock: Outlook's blocked senders; a block
+/// also takes the message `id` to Junk Email.
+#[tauri::command]
+pub async fn mail_block(h: AppHandle, id: Option<String>, sender: String, on: bool) -> Result<(), String> {
+    let (b, t) = token(&h).await?;
+    ttuyrmsh_core::outlook_settings::block_sender(&b.http, &t, &sender, on).await.map_err(err)?;
+    if let (true, Some(id)) = (on, id) {
+        mail::mark_junk(&b.http, &t, &id, true).await.map_err(err)?;
+    }
+    Ok(())
+}
+
 /// An e-mail saved for later (flagged), as the Saved list shows it.
 #[derive(Serialize)]
 pub struct SavedMail {
@@ -710,6 +732,7 @@ pub async fn mail_thread(h: AppHandle, conversation: String) -> Result<Vec<MailR
                     .collect(),
                 link: mail::web_link(m.id.split('#').next().unwrap_or(&m.id)),
                 conversation: m.conversation.clone(),
+                folder: m.folder.clone(),
                 to: names(&m.to),
                 cc: names(&m.cc),
                 subject: m.subject,

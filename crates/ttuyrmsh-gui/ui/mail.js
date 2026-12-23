@@ -1314,6 +1314,44 @@ function ignoreMail(r) {
   });
 }
 
+// Outlook's "Stop ignoring", in Deleted Items: what comes to it stays again
+async function unignoreMail(r) {
+  try {
+    await invoke("mail_ignore", { conversation: r.conversation, on: false });
+    toast(t("No longer ignored: move it back where you want it"));
+  } catch (e) {
+    toast(t("Couldn't: {0}", { 0: e }));
+  }
+}
+
+// Report junk / Not junk: to Junk Email or back to the Inbox, in Outlook
+async function junkMail(r, junk) {
+  try {
+    await invoke("mail_junk", { id: r.id, junk });
+  } catch (e) {
+    return toast(t("Couldn't: {0}", { 0: e }));
+  }
+  toast(junk ? t("Moved to Junk Email") : t("Moved back to the Inbox"));
+  const folder = mailbox.open && mailbox.open.folder;
+  closeMail();
+  if (folder) syncMail(folder);
+}
+
+// Outlook's "Block": the sender to the blocked list (Settings › E-mail), this one to Junk Email
+function blockSender(r) {
+  confirmDialog(t("Block {0}? What they send goes straight to Junk Email. Settings › E-mail undoes it.", { 0: r.email }), t("Block"), async () => {
+    try {
+      await invoke("mail_block", { id: r.id, sender: r.email, on: true });
+    } catch (e) {
+      return toast(t("Couldn't: {0}", { 0: e }));
+    }
+    toast(t("Blocked {0}", { 0: r.email }));
+    const folder = mailbox.open && mailbox.open.folder;
+    closeMail();
+    if (folder) syncMail(folder);
+  });
+}
+
 // the box answers this message (not the newest), "Replying to …" on top
 function answerMail(r, how) {
   if (!mailbox.open) return;
@@ -1331,6 +1369,8 @@ function mailMessageMenu(m, anchor) {
     featureOn("claude") && { icon: "sparkle", label: t("Ask Claude about this"), act: () => openMailFrame(r) },
     { icon: "file", label: t("Copy text"), act: () => copy(textOf(m)) },
   ].filter(Boolean), anchor);
+  // Outlook's own folder it is in ("junkemail", "deleteditems"…), if one
+  const place = (mailbox.folders || []).find((f) => f.id === r.folder)?.well_known || "";
   const items = [
     { icon: "arrow-bend-up-left", label: t("Reply"), act: () => answerMail(r, "one") },
     { icon: "arrow-bend-double-up-left", label: t("Reply all"), act: () => answerMail(r, "all") },
@@ -1347,7 +1387,14 @@ function mailMessageMenu(m, anchor) {
     { icon: "video-camera", label: t("Meeting with everyone"), act: () => meetAbout(r) },
     "-",
     featureOn("claude") && { icon: "sparkle", label: t("Ask Claude about this"), act: () => openMailFrame(r) },
-    r.conversation && { icon: "bell-slash", label: t("Ignore conversation"), act: () => ignoreMail(r) },
+    r.conversation && (place === "deleteditems"
+      ? { icon: "bell", label: t("Stop ignoring"), act: () => unignoreMail(r) }
+      : { icon: "bell-slash", label: t("Ignore conversation"), act: () => ignoreMail(r) }),
+    "-",
+    place === "junkemail"
+      ? { icon: "arrow-u-up-left", label: t("Not junk"), act: () => junkMail(r, false) }
+      : !r.mine && { icon: "warning-circle", label: t("Report junk"), act: () => junkMail(r, true) },
+    !r.mine && r.email && { icon: "prohibit", label: t("Block {0}", { 0: r.email }), act: () => blockSender(r) },
     "-",
     { icon: "info", label: t("Message details"), act: () => mailDetails(r) },
     { icon: "download-simple", label: t("Save as file (.eml)"), act: () => saveEml(r) },

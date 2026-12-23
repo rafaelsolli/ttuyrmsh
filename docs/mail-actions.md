@@ -97,8 +97,17 @@ headers, read from the top of the message's MIME: `GetItem` with
 the thread, the webview's print). Details and .eml read live on a real
 message; print not tried in the app (it opens the system's print dialog).
 
-Still to do: stop ignoring (from Deleted Items), forward as attachment,
-send again, junk, phishing, block.
+Then: Report junk / Not junk (`MarkAsJunk` with MoveItem: to Junk Email,
+or back to the Inbox; "Not junk" shows on a message in Junk Email), Block
+the sender (the blocked list read and written whole by
+Set/GetMailboxJunkEmailConfiguration, and the message to Junk Email; Settings
+› E-mail undoes it) and Stop ignoring (on a message in Deleted Items:
+`ApplyConversationAction` AlwaysDelete off). Junk, not junk, block and
+unblock checked live on a test mail between the user's own addresses; the
+blocked list came back identical.
+
+Still to do: forward as attachment, send again. Report phishing is left
+out: it reports to Microsoft, which can't be taken back.
 
 ## The order, as Teams'
 
