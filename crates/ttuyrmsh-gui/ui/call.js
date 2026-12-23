@@ -57,6 +57,7 @@ listen("call", ({ payload: e }) => {
   else if (e.type === "ended" || e.type === "exit") {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
+    callPictures.clear();
     toast(why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
   drawCall();
@@ -92,7 +93,10 @@ function callTile(key, name, who, line, video) {
   a.classList.add("call-avatar");
   const img = el("img", "call-picture");
   img.alt = "";
-  img.hidden = true;
+  // the last picture of its line, so a redraw doesn't blink
+  const last = video && callPictures.get(line);
+  img.hidden = !last;
+  if (last) img.src = last;
   tile.append(a, img, el("span", "call-name", name));
   tile.classList.toggle("video", video);
   tile.addEventListener("click", () => {
@@ -112,11 +116,14 @@ function drawCallTiles() {
   $("call-grid").replaceChildren(...all.filter((x) => x !== big).map(([, tile]) => tile));
 }
 
+const callPictures = new Map(); // line → its last picture (a data: URL)
+
 function showPicture(line, jpeg) {
+  callPictures.set(line, "data:image/jpeg;base64," + jpeg);
   const tile = document.querySelector(`#callpane .call-tile.video[data-line="${CSS.escape(line)}"]`);
   if (!tile) return;
   const img = tile.querySelector(".call-picture");
-  img.src = "data:image/jpeg;base64," + jpeg;
+  img.src = callPictures.get(line);
   img.hidden = false;
 }
 

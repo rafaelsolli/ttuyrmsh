@@ -1999,15 +1999,19 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
    below); everyone a small 16:9 tile, the chosen one big above them, the
    buttons at the bottom as Teams' */
 body.call-on .meetbar { display: none; }
-body.call-on #agenda-body { display: none; }
-.callpane { flex: 1; min-height: 220px; display: flex; flex-direction: column; }
+body.call-on:not(.agenda-shut) #agenda-body { display: none; }
+.callpane { flex: 1; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; }
 .callpane[hidden] { display: none; }
 .call-head { display: flex; align-items: center; gap: 8px; flex: none; height: 48px; padding: 4px 12px 0 16px; }
 .call-head h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .call-state { color: var(--fg2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.call-stage { flex: none; padding: 4px 12px; }
+.call-stage { flex: 1 1 0; min-height: 80px; padding: 4px 12px; container-type: size; display: flex; align-items: center; justify-content: center; }
+/* as big as the stage lets it, in 16:9 */
+.call-stage .call-tile { width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; flex: none; }
+/* with a big one, the others a strip below it */
+.call-stage:not([hidden]) + .call-grid { flex: 0 1 auto; max-height: 40%; }
 .call-stage[hidden] { display: none; }
-.call-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 6px; padding: 6px 12px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.call-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; gap: 6px; padding: 6px 12px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); }
 .call-grid:empty { display: none; }
 .call-tile { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; clip-path: inset(0 round 8px); background: #1b1a24; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-tile:hover { outline: 2px solid var(--brand); outline-offset: -2px; }
@@ -2026,3 +2030,10 @@ body.call-on #agenda-body { display: none; }
 .call-btn.off { color: #e0566e; }
 .call-btn.leave { background: #c4314b; color: #fff; }
 .call-btn.leave:hover { background: #a72840; filter: none; }
+/* the column folded to a strip: only the buttons, one above the other,
+   over the calendar's strip (whose button opens the column again) */
+body.agenda-shut .callpane { flex: none; min-height: 0; }
+body.agenda-shut .callpane > :not(.call-ctrls) { display: none; }
+body.agenda-shut .call-ctrls { flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+body.agenda-shut .call-btn { width: 36px; height: 36px; }
+body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
