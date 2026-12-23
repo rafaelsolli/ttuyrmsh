@@ -4872,7 +4872,7 @@ $("meetbar-title").addEventListener("click", () => openChat($("meetbar").meeting
 $("meetbar-join").textContent = t("Join");
 $("meetbar-join").addEventListener("click", () => {
   const m = $("meetbar").meeting;
-  invoke("join", { conv: m.conv }).catch((e) => toast(t("Couldn't join: {0}", { 0: e })));
+  joinCall(m.conv, m.title, () => invoke("join", { conv: m.conv }).catch((e) => toast(t("Couldn't join: {0}", { 0: e }))));
   closeMeetbar(m); // as Teams: joining puts it away
 });
 $("meetbar-x").title = t("Close");

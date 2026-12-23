@@ -1992,3 +1992,20 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 .wk-comment:last-child { border-bottom: 0; }
 .wk-who { display: flex; gap: 8px; align-items: baseline; font-size: 13px; margin-bottom: 2px; }
 .wk-list .hint { margin: 0; display: inline; line-height: inherit; }
+
+/* a call of ours, across the window's top (as the meeting bar), over it */
+body.call-on { padding-top: 40px; }
+body.call-on .meetbar { display: none; }
+.callbar {
+  position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 26; display: flex; align-items: center; gap: 10px;
+  padding: 0 8px 0 14px; background: var(--brand-bg); color: var(--fg); border-bottom: 1px solid var(--line); font-size: 14px;
+}
+.callbar > .ico { width: 18px; height: 18px; color: var(--brand); }
+.callbar-title { font-weight: 600; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.callbar-state { flex: 1; color: var(--fg2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.callbar-lobby { display: flex; align-items: center; gap: 8px; color: var(--brand); white-space: nowrap; }
+.callbar .btn { height: 28px; padding: 0 12px; font-size: 13px; }
+.callbar-mic.off { color: #e0566e; }
+.callbar .callbar-leave { display: inline-flex; align-items: center; gap: 6px; background: #c4314b; border-color: #c4314b; color: #fff; }
+.callbar .callbar-leave:hover { background: #a72840; }
+.callbar-leave .ico { width: 16px; height: 16px; }

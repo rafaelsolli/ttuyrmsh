@@ -637,7 +637,7 @@ function removeButton(ev, size) {
 }
 
 function joinEvent(ev) {
-  invoke("open_url", { url: ev.join_url }).catch((e) => toast(String(e)));
+  joinCall(ev.join_url, ev.subject, () => invoke("open_url", { url: ev.join_url }).catch((e) => toast(String(e))));
 }
 
 // ---- an event's details --------------------------------------------------------

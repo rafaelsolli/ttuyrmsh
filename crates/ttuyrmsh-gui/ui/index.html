@@ -14,6 +14,7 @@
 <script src="emoji.js" defer></script>
 <script src="agenda.js" defer></script>
 <script src="activity.js" defer></script>
+<script src="call.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="mail.js" defer></script>
 <script src="work.js" defer></script>
@@ -39,6 +40,14 @@
   <button class="meetbar-title" id="meetbar-title"></button>
   <button class="btn primary meetbar-join" id="meetbar-join">Join</button>
   <button class="icon-btn" id="meetbar-x" title="Close"><svg class="ico"><use href="icons.svg#x"/></svg></button>
+</div>
+<div class="callbar" id="callbar" role="status" hidden>
+  <svg class="ico"><use href="icons.svg#phone"/></svg>
+  <span class="callbar-title" id="callbar-title"></span>
+  <span class="callbar-state" id="callbar-state"></span>
+  <span class="callbar-lobby" id="callbar-lobby" hidden><span id="callbar-lobby-text"></span><button class="btn callbar-admit" id="callbar-admit">Let in</button></span>
+  <button class="icon-btn callbar-mic" id="callbar-mic" title="Microphone"><svg class="ico"><use href="icons.svg#microphone-slash"/></svg></button>
+  <button class="btn callbar-leave" id="callbar-leave"><svg class="ico"><use href="icons.svg#phone-disconnect"/></svg><span>Leave</span></button>
 </div>
 <header class="topbar">
   <div class="top-left"><button class="icon-btn col-fold" id="left-fold" title="Hide the left column"><svg class="ico"><use href="icons.svg#sidebar-simple"/></svg></button><div class="offline" id="offline" hidden title="Teams' push channel is down: checking for new messages every few seconds">Reconnecting…</div><button class="relogin" id="relogin" hidden title="Your organization asks you to sign in to Teams again from time to time">Sign in again</button></div>

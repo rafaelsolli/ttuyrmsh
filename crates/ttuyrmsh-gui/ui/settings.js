@@ -464,7 +464,8 @@ const SECTION_BODY = {
   agenda: () => [
     microsoftAccount(t("Outlook's calendar, with the same Microsoft account.")),
     group(t("Calendar"), null,
-      toggle(t("Show the calendar on the right"), t("Your agenda from Outlook, next to the chat"), agenda.open, (on) => setAgenda(on))),
+      toggle(t("Show the calendar on the right"), t("Your agenda from Outlook, next to the chat"), agenda.open, (on) => setAgenda(on)),
+      ...(callCan ? [toggle(t("Join meetings here"), t("Audio only, in a bar across the top. Off: Join opens Teams in the browser."), PREF.get("callInApp", "1") === "1", (on) => PREF.set("callInApp", on ? "1" : "0"))] : [])),
     fromOutlook(outlookAgendaGroups),
     group(t("Notifications"), null,
       toggle(t("Meeting reminders"), t("At the reminder time Outlook has for each meeting"), PREF.get("notifyMeetings", "1") === "1", (on) => {

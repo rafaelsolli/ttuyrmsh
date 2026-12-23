@@ -205,7 +205,7 @@ pub async fn mail_frame_answer(h: AppHandle, id: i64, text: String, transcript: 
 
 /// The TUI's program (its `mcp` serves the chat to Claude): next to this
 /// one, else on the PATH, else in your own bin folders.
-fn tui_exe() -> Option<PathBuf> {
+pub(crate) fn tui_exe() -> Option<PathBuf> {
     let name = format!("ttuyrmsh{}", std::env::consts::EXE_SUFFIX);
     let here = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(&name)));
     // opened from the desktop's menu, the PATH has none of your own folders

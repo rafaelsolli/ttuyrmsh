@@ -110,6 +110,9 @@ enum Cmd {
         /// With --video: write the last picture of each camera beside this file (<name>-<line>.ppm), every two seconds
         #[arg(long, requires = "video")]
         video_shot: Option<std::path::PathBuf>,
+        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, admit, hangup; its end hangs up)
+        #[arg(long)]
+        events: bool,
         /// Seconds to stay once the call connects [default: 50 (the bot plays you back from about 25 on), 4 hours in a meeting]
         #[arg(long)]
         seconds: Option<u64>,
@@ -292,8 +295,9 @@ async fn main() -> Result<()> {
         Cmd::Chats { all, limit } => chats(&http, all, limit).await,
         Cmd::Read { chat, limit } => read(&http, &chat, limit).await,
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, seconds, log } => {
+        Cmd::Call { test: _, meeting: Some(m), mic, tone, video, video_shot, seconds, log, events } => {
             let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot });
+            EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
             call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
         #[cfg(feature = "calls")]
@@ -1015,12 +1019,41 @@ fn call_log(path: Option<std::path::PathBuf>) -> Result<ttuyrmsh_call::Log> {
     path.map_or(Ok(ttuyrmsh_call::Log::default()), |p| ttuyrmsh_call::Log::to_file(&p))
 }
 
-/// The keys of a call: Enter turns the microphone on and off, Ctrl+C hangs up.
+/// `call --events`: for another program (the GUI), not a person.
+#[cfg(feature = "calls")]
+static EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "calls")]
+fn events() -> bool {
+    EVENTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The keys of a call: Enter turns the microphone on and off, Ctrl+C hangs
+/// up; with --events, a program's words instead.
 #[cfg(feature = "calls")]
 fn call_keys() -> ttuyrmsh_call::Commands {
     use ttuyrmsh_call::Command;
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let keys = tx.clone();
+    if events() {
+        // a program's asks, a word a line; its end (it closed, or died) hangs up
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines() {
+                let Ok(line) = line else { break };
+                let command = match line.trim() {
+                    "mute" => Command::ToggleMute,
+                    "admit" => Command::AdmitLobby,
+                    "hangup" => Command::HangUp,
+                    _ => continue,
+                };
+                if keys.send(command).is_err() {
+                    return;
+                }
+            }
+            let _ = keys.send(Command::HangUp);
+        });
+        return rx;
+    }
     // a thread of its own: a read waiting for Enter must not hold the exit
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
@@ -1042,6 +1075,20 @@ fn call_keys() -> ttuyrmsh_call::Commands {
 #[cfg(feature = "calls")]
 fn call_news(u: ttuyrmsh_call::Update) {
     use ttuyrmsh_call::Update;
+    if events() {
+        let v = match u {
+            Update::Step(s) => serde_json::json!({ "type": "step", "text": s }),
+            Update::Counts(c) => serde_json::json!({ "type": "counts", "sent": c.packets_sent, "received": c.packets_received, "level": c.level_in }),
+            Update::Muted(m) => serde_json::json!({ "type": "muted", "muted": m }),
+            Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
+            Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
+        };
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{v}");
+        let _ = out.flush();
+        return;
+    }
     match u {
         Update::Step(s) => eprintln!("· {s}"),
         Update::Counts(c) => eprintln!(

@@ -13,6 +13,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod alerts;
+mod calls;
 mod apps;
 mod claude;
 mod find;
@@ -905,6 +906,9 @@ fn main() {
             work::work_add_github,
             work::work_remove_github,
             work::work_set_claude,
+            calls::call_available,
+            calls::call_join,
+            calls::call_send,
             work::work_item,
             work::work_set_claude_command,
             mail::mail_saved,
