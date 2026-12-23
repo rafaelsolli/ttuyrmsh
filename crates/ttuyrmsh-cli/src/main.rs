@@ -1068,6 +1068,7 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                     "mute" => Command::ToggleMute,
                     "admit" => Command::AdmitLobby,
                     "camera" => Command::ToggleCamera,
+                    "screen" => Command::ToggleScreen,
                     "hangup" => Command::HangUp,
                     _ => continue,
                 };
@@ -1083,10 +1084,11 @@ fn call_keys() -> ttuyrmsh_call::Commands {
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { break };
-            // "a" and Enter: let in who waits in the lobby; "c": the camera; Enter alone: the microphone
+            // "a" and Enter: let in who waits in the lobby; "c": the camera; "s": share the screen; Enter alone: the microphone
             let command = match line.trim().to_ascii_lowercase().as_str() {
                 "a" => Command::AdmitLobby,
                 "c" => Command::ToggleCamera,
+                "s" => Command::ToggleScreen,
                 _ => Command::ToggleMute,
             };
             if keys.send(command).is_err() {
@@ -1111,6 +1113,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Muted(m) => serde_json::json!({ "type": "muted", "muted": m }),
             Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
             Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
+            Update::Screen(on) => serde_json::json!({ "type": "screen", "on": on }),
             Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "line": p.line, "screen": p.screen })).collect::<Vec<_>>() }),
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
@@ -1135,6 +1138,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Lobby(names) if names.is_empty() => eprintln!("· nobody in the lobby now"),
         Update::Lobby(names) => eprintln!("· in the lobby: {} (a and Enter lets them in)", names.iter().map(|n| if n.is_empty() { "a guest" } else { n.as_str() }).collect::<Vec<_>>().join(", ")),
         Update::Camera(on) => eprintln!("· camera {}", if on { "ON" } else { "off" }),
+        Update::Screen(on) => eprintln!("· screen {}", if on { "SHARED" } else { "not shared" }),
         Update::People(people) => eprintln!("· in the call: {}", people.iter().map(|p| format!("{}{}", if p.name.is_empty() { "a guest" } else { &p.name }, match (&p.line, &p.screen) { (_, Some(_)) => " (sharing a screen)", (Some(_), _) => " (camera)", _ => "" })).collect::<Vec<_>>().join(", ")),
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }

@@ -16,7 +16,7 @@ const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
 async function joinCall(what, title, orElse) {
   if (!callInApp()) return orElse();
   if (callOn) return toast(t("You are in a call already"));
-  callOn = { title, since: 0, muted: true, camera: false, lobby: [], people: [], focus: null, step: t("Connecting…") };
+  callOn = { title, since: 0, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: t("Connecting…") };
   if (!agenda.open) setAgenda(true);
   drawCall();
   drawCallTiles();
@@ -45,8 +45,12 @@ listen("call", ({ payload: e }) => {
     else if (e.text.startsWith("letting ")) toast(t("Letting them in"));
     else if (e.text.startsWith("could not let them in")) toast(t("Couldn't let them in"));
     else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
+    else if (e.text.startsWith("the screen: ") && e.text !== "the screen: cancelled") toast(t("Couldn't share the screen: {0}", { 0: e.text.slice(12) }));
   } else if (e.type === "muted") callOn.muted = e.muted;
-  else if (e.type === "camera") {
+  else if (e.type === "screen") {
+    callOn.sharing = e.on;
+    drawCallTiles();
+  } else if (e.type === "camera") {
     callOn.camera = e.on;
     drawCallTiles();
   } else if (e.type === "people") {
@@ -83,6 +87,9 @@ function drawCall() {
   cam.classList.toggle("off", !callOn.camera);
   cam.title = callOn.camera ? t("Turn the camera off") : t("Turn the camera on");
   cam.querySelector("use").setAttribute("href", "icons.svg#" + (callOn.camera ? "video-camera" : "video-camera-slash"));
+  const share = $("call-share");
+  share.classList.toggle("on", callOn.sharing);
+  share.title = callOn.sharing ? t("Stop sharing") : t("Share your screen");
   const n = callOn.lobby.length;
   $("call-lobby").hidden = !n;
   $("call-lobby-text").textContent = n === 1 ? t("{0} is waiting in the lobby", { 0: callOn.lobby[0] || t("A guest") }) : t("{0} waiting in the lobby", { 0: n });
@@ -115,6 +122,7 @@ function callTile(key, name, who, line, video, screen) {
 function drawCallTiles() {
   if (!callOn) return;
   const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera)]];
+  if (callOn.sharing) all.push(["screen:me", callTile("screen:me", t("Your screen"), null, "screen", true, true)]);
   for (const p of callOn.people) {
     const name = p.name || t("A guest");
     if (p.screen) all.unshift(["screen:" + p.mri, callTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
@@ -146,6 +154,7 @@ setInterval(() => callOn && callOn.since && ($("call-state").textContent = callT
 const callSend = (what) => invoke("call_send", { what }).catch((e) => toast(String(e)));
 $("call-cam").addEventListener("click", () => callSend("camera"));
 $("call-mic").addEventListener("click", () => callSend("mute"));
+$("call-share").addEventListener("click", () => callSend("screen"));
 $("call-admit").textContent = t("Let in");
 $("call-admit").addEventListener("click", () => callSend("admit"));
 $("call-leave").title = t("Leave");

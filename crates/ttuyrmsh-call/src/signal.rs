@@ -358,7 +358,16 @@ pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequen
 /// Our camera on: the mixer takes a line as sending only when told so
 /// (its SDP alone leaves it receiving, and nobody sees the picture).
 pub fn camera_body(mid: &str, on: bool, request_id: u32) -> Value {
-    let line = if on { json!({ "mid": mid, "direction": "sendrecv", "label": "main-video" }) } else { json!({ "mid": mid, "direction": "recvonly" }) };
+    line_body(mid, on, "main-video", request_id)
+}
+
+/// The same for our shared screen's line.
+pub fn screen_body(mid: &str, on: bool, request_id: u32) -> Value {
+    line_body(mid, on, "applicationsharing-video", request_id)
+}
+
+fn line_body(mid: &str, on: bool, label: &str, request_id: u32) -> Value {
+    let line = if on { json!({ "mid": mid, "direction": "sendrecv", "label": label }) } else { json!({ "mid": mid, "direction": "recvonly" }) };
     json!({ "UpdateMediaDescriptions": { "mediaDescriptions": { "descriptions": [line], "requestId": request_id } } })
 }
 

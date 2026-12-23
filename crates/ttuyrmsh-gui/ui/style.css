@@ -2040,3 +2040,4 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .call-tile.screen { background: #111; }
 .call-tile.screen .call-picture { object-fit: contain; }
 .call-tile.screen > .ico { width: 32px; height: 32px; color: var(--fg2); }
+.call-btn.on { background: var(--brand); color: #fff; }

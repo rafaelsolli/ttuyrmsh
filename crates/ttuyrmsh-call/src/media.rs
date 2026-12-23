@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use libwebrtc::audio_frame::AudioFrame;
 use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::audio_source::AudioSourceOptions;
@@ -58,8 +58,12 @@ pub struct Media {
     camera_size: (u32, u32),
     /// our camera's line: it is offered sending, a picture or not
     camera_line: Option<RtpTransceiver>,
-    /// the shared screens' line (others' now; ours later)
+    /// the shared screens' line (others', and ours)
     share_line: Option<RtpTransceiver>,
+    /// our screen, while shared (or its picker is open): its track, its
+    /// capture's switch, and whether it stopped by itself
+    screen: Option<(RtcVideoTrack, Arc<AtomicBool>, Arc<AtomicBool>)>,
+    screen_attached: bool,
 }
 
 /// What our camera line sends.
@@ -110,7 +114,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, screen_attached: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -182,6 +186,61 @@ impl Media {
         }
         self.camera = Some((track, running));
         Ok(())
+    }
+
+    /// A source for our screen and what its capture needs (screen::start,
+    /// which waits for the picker: off the runtime).
+    pub fn prepare_screen(&mut self) -> Option<(NativeVideoSource, Arc<AtomicBool>, Arc<AtomicBool>, Option<Arc<video::Pictures>>)> {
+        if self.screen.is_some() || self.share_line.is_none() {
+            return None;
+        }
+        let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
+        let track = self.factory.create_video_track("screen", source.clone());
+        let (running, ended) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let pictures = self.video.as_ref().and_then(|v| v.pictures.clone());
+        if let Some(p) = &pictures {
+            p.big("screen");
+        }
+        self.screen = Some((track, running.clone(), ended.clone()));
+        Some((source, running, ended, pictures))
+    }
+
+    /// The screen was chosen: its picture goes on the share line.
+    pub fn attach_screen(&mut self) -> Result<()> {
+        let (Some((track, _, _)), Some(line)) = (&self.screen, &self.share_line) else { bail!("not sharing") };
+        line.sender().set_track(Some(MediaStreamTrack::Video(track.clone()))).map_err(|e| anyhow!("the screen: {e}"))?;
+        self.screen_attached = true;
+        Ok(())
+    }
+
+    pub fn stop_screen(&mut self) {
+        if let Some((_, running, _)) = self.screen.take() {
+            running.store(false, Ordering::Relaxed);
+        }
+        if std::mem::take(&mut self.screen_attached) {
+            if let Some(line) = &self.share_line {
+                let _ = line.sender().set_track(None);
+            }
+        }
+    }
+
+    /// Our screen goes out now.
+    pub fn sharing(&self) -> bool {
+        self.screen_attached
+    }
+
+    /// Our screen asked for (its picker open, or shared).
+    pub fn screen_busy(&self) -> bool {
+        self.screen.is_some()
+    }
+
+    /// It stopped by itself (the window closed, the system's "stop").
+    pub fn screen_ended(&self) -> bool {
+        self.screen.as_ref().is_some_and(|(_, _, e)| e.load(Ordering::SeqCst))
+    }
+
+    pub fn share_mid(&self) -> Option<String> {
+        self.share_line.as_ref().and_then(|t| t.mid())
     }
 
     /// Our camera off: the camera closes, its line stays (sending nothing).
@@ -400,6 +459,7 @@ impl Drop for Media {
             t.store(false, Ordering::Relaxed);
         }
         self.stop_video();
+        self.stop_screen();
         self.peer.on_track(None);
         self.peer.close();
         if let Some(old) = &self.old {

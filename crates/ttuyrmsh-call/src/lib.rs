@@ -4,6 +4,7 @@
 mod error;
 pub mod log;
 pub mod camera;
+mod screen;
 mod media;
 pub mod sdp;
 pub mod signal;
@@ -42,6 +43,8 @@ pub enum Update {
     Lobby(Vec<String>),
     /// our camera, as it is now
     Camera(bool),
+    /// our screen shared, as it is now
+    Screen(bool),
     /// who is in the call, when it or their cameras' lines change
     People(Vec<Person>),
     Ended(String),
@@ -81,6 +84,8 @@ pub enum Command {
     AdmitLobby,
     /// our camera on or off (a call with video in, and a camera to send)
     ToggleCamera,
+    /// our screen shared or not (the system's picker asks which)
+    ToggleScreen,
 }
 
 /// The asks of a call while it runs.
@@ -308,6 +313,18 @@ async fn run(
     };
     // our camera's line and where to say it is on: from the answer
     let mut camera_at: Option<(String, String)> = None;
+    // where line changes are told (updateMediaDescriptions), from the answer
+    let mut desc_at: Option<String> = None;
+    let (screen_tx, mut screen_rx) = tokio::sync::mpsc::unbounded_channel::<Result<()>>();
+    let say_screen = |on: bool, media: &media::Media, desc_at: &Option<String>, asks: &mut u32| {
+        let (Some(url), Some(mid)) = (desc_at.clone(), media.share_mid()) else { return };
+        *asks += 1;
+        let (signaling, body) = (signaling.clone(), signal::screen_body(&mid, on, *asks));
+        log.line(&format!("video: our screen {} on line {mid}", if on { "on" } else { "off" }));
+        tokio::spawn(async move {
+            let _ = signaling.post("our screen", &url, Some(&body)).await;
+        });
+    };
     let mut camera_asks: u32 = 0;
     let say_camera = |on: bool, media: &media::Media, camera_at: &Option<(String, String)>, ask_at: &Option<String>, asks: &mut u32| {
         let Some((mid, url)) = camera_at else { return };
@@ -404,6 +421,24 @@ async fn run(
                         }
                     }
                 }
+                Command::ToggleScreen => {
+                    if media.screen_busy() {
+                        media.stop_screen();
+                        log.line("screen no longer shared");
+                        tell(Update::Screen(false));
+                        say_screen(false, &media, &desc_at, &mut camera_asks);
+                        continue;
+                    }
+                    let Some((source, running, ended, pictures)) = media.prepare_screen() else {
+                        tell(Update::Step("the screen: this call cannot share one".into()));
+                        continue;
+                    };
+                    tell(Update::Step("choosing a screen".into()));
+                    let chosen = screen_tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let _ = chosen.send(screen::start(source, running, ended, pictures));
+                    });
+                }
                 Command::ToggleCamera => {
                     let Some(out) = &camera_out else {
                         tell(Update::Step("no camera in this call".into()));
@@ -431,7 +466,31 @@ async fn run(
                 }
             },
             Some(why) = failed.recv() => bail!(why),
+            Some(chosen) = screen_rx.recv() => {
+                // the picker answered (a stop meanwhile already cleared it)
+                if !media.screen_busy() {
+                    continue;
+                }
+                match chosen.and_then(|()| media.attach_screen()) {
+                    Ok(()) => {
+                        log.line("screen shared");
+                        tell(Update::Screen(true));
+                        say_screen(true, &media, &desc_at, &mut camera_asks);
+                    }
+                    Err(e) => {
+                        media.stop_screen();
+                        tell(Update::Screen(false));
+                        tell(Update::Step(format!("the screen: {e:#}")));
+                    }
+                }
+            }
             _ = tick.tick() => {
+                if media.sharing() && media.screen_ended() {
+                    media.stop_screen();
+                    log.line("the shared screen stopped by itself");
+                    tell(Update::Screen(false));
+                    say_screen(false, &media, &desc_at, &mut camera_asks);
+                }
                 if connected_at.is_some() {
                     let counts = media.counts().await;
                     tell(Update::Counts(counts));
@@ -505,7 +564,8 @@ async fn run(
                         }
                         ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
                         { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
-                        camera_at = media.camera_mid(sdp).zip(accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string));
+                        desc_at = accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string);
+                        camera_at = media.camera_mid(sdp).zip(desc_at.clone());
                         if media.sends_video() {
                             say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
                         }
