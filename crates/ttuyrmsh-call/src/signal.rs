@@ -338,14 +338,16 @@ pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &Callbac
 /// Asks for someone's camera (`source`, from the roster) on one of our
 /// video lines, or for none: the call leg's applyChannelParameters, as
 /// rusty-teams found it (MIT). Up to 720p at 30 fps.
-pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64) -> Value {
+pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64, screen: bool) -> Value {
+    // a shared screen: up to 1080p at 15 a second (as the web client asks)
+    let (fs, mbps, fps) = if screen { (8160, 135_000, 1500) } else { (3600, 108_000, 3000) };
     let control = json!({
         "controlVideoStreaming": {
             "sequenceNumber": sequence,
             "controlInfo": {
                 "sourceId": source.map_or(-1, i64::from),
                 "streamMsid": stream_id,
-                "fmtParams": [{ "max-fs": 3600, "max-mbps": 108_000, "max-fps": 3000, "profile-level-id": "64001f" }],
+                "fmtParams": [{ "max-fs": fs, "max-mbps": mbps, "max-fps": fps, "profile-level-id": "64001f" }],
             },
         },
     });

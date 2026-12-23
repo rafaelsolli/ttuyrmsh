@@ -2037,3 +2037,6 @@ body.agenda-shut .callpane > :not(.call-ctrls) { display: none; }
 body.agenda-shut .call-ctrls { flex-direction: column; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 body.agenda-shut .call-btn { width: 36px; height: 36px; }
 body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
+.call-tile.screen { background: #111; }
+.call-tile.screen .call-picture { object-fit: contain; }
+.call-tile.screen > .ico { width: 32px; height: 32px; color: var(--fg2); }

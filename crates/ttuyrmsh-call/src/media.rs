@@ -58,6 +58,8 @@ pub struct Media {
     camera_size: (u32, u32),
     /// our camera's line: it is offered sending, a picture or not
     camera_line: Option<RtpTransceiver>,
+    /// the shared screens' line (others' now; ours later)
+    share_line: Option<RtpTransceiver>,
 }
 
 /// What our camera line sends.
@@ -108,7 +110,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -226,6 +228,11 @@ impl Media {
                     self.camera_line = Some(t);
                 }
             }
+            // the shared screen's: offered sending, as the web client's
+            let init = RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["screen".to_string()], send_encodings: Vec::new() };
+            let t = self.peer.add_transceiver_for_media(MediaType::Video, init).map_err(|e| anyhow!("call: video: {e}"))?;
+            t.set_codec_preferences(sending.clone()).map_err(|e| anyhow!("call: video: {e}"))?;
+            self.share_line = Some(t);
         }
         let offer = self
             .peer
@@ -236,7 +243,14 @@ impl Media {
         let desc = SessionDescription::parse(&browser, SdpType::Offer).map_err(|e| anyhow!("call: audio offer: {e:?}"))?;
         self.peer.set_local_description(desc).await.map_err(|e| anyhow!("call: audio offer: {e}"))?;
         let mut numbers = rand::random::<u32>;
-        let signaled = sdp::to_teams_offer(&browser, &OfferPlan::default(), &mut numbers).map_err(|e| anyhow!("call: {e}"))?;
+        let share_mid = self.share_line.as_ref().and_then(|t| t.mid());
+        if let (Some(mid), Some(v)) = (&share_mid, &self.video) {
+            if let Some(p) = &v.pictures {
+                p.big(mid);
+            }
+        }
+        let plan = OfferPlan { screen_share_mids: share_mid.into_iter().collect(), ..OfferPlan::default() };
+        let signaled = sdp::to_teams_offer(&browser, &plan, &mut numbers).map_err(|e| anyhow!("call: {e}"))?;
         Ok(self.offer.insert(Offer { signaled, browser }))
     }
 
@@ -259,6 +273,14 @@ impl Media {
             .skip(1)
             .filter_map(|l| Some((l.browser_mid, l.source_stream_id?)))
             .collect()
+    }
+
+    /// The shared screen's line and its stream, from Teams' answer.
+    pub fn share_slot(&self, teams_sdp: &str) -> Option<(String, u32)> {
+        let offer = self.offer.as_ref()?;
+        let lines = sdp::stream_lines(teams_sdp, &offer.signaled.lines).ok()?;
+        // a folded share line is several of ours: only its last one has the stream
+        lines.into_iter().filter(|l| l.role == sdp::LineRole::ScreenShare).filter_map(|l| Some((l.browser_mid, l.source_stream_id?))).next_back()
     }
 
     /// Our camera's line, as Teams and we name it (its first main video).
@@ -433,22 +455,31 @@ pub mod video {
     pub struct Pictures {
         sink: Sink,
         last: Mutex<std::collections::HashMap<String, Instant>>,
+        /// lines whose pictures are read, not glanced at (a shared screen):
+        /// wider, less often
+        big: Mutex<std::collections::HashSet<String>>,
     }
 
     impl Pictures {
         pub fn new(sink: Sink) -> Self {
-            Pictures { sink, last: Mutex::new(Default::default()) }
+            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()) }
+        }
+
+        pub fn big(&self, line: &str) {
+            self.big.lock().unwrap_or_else(|e| e.into_inner()).insert(line.to_string());
         }
 
         pub fn offer(&self, line: &str, buf: &libwebrtc::video_frame::I420Buffer) {
+            let big = self.big.lock().unwrap_or_else(|e| e.into_inner()).contains(line);
+            let (every, width) = if big { (Duration::from_millis(250), 1600) } else { (PICTURES_EVERY, PICTURE_WIDTH) };
             {
                 let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-                if last.get(line).is_some_and(|t| t.elapsed() < PICTURES_EVERY) {
+                if last.get(line).is_some_and(|t| t.elapsed() < every) {
                     return;
                 }
                 last.insert(line.to_string(), Instant::now());
             }
-            if let Some(jpeg) = jpeg(buf, PICTURE_WIDTH) {
+            if let Some(jpeg) = jpeg(buf, width) {
                 (self.sink)(line, &jpeg);
             }
         }

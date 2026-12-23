@@ -68,6 +68,8 @@ pub struct Person {
     pub mri: String,
     pub name: String,
     pub line: Option<String>,
+    /// the line their shared screen comes on, while they share one
+    pub screen: Option<String>,
 }
 
 /// What whoever shows the call asks of it.
@@ -298,7 +300,7 @@ async fn run(
             *had = want;
             asks += 1;
             log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for a camera" } else { "asks for none" }));
-            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, asks));
+            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, asks, false));
             tokio::spawn(async move {
                 let _ = signaling.post("asking for a camera", &url, Some(&body)).await;
             });
@@ -329,14 +331,40 @@ async fn run(
     if roster_lobby(&conversation.roster, &mut lobby) {
         tell(Update::Lobby(lobby.values().cloned().collect()));
     }
+    // shared screens: who shares (mri → source), the line for them, and
+    // whose we asked for on it
+    let mut shares: std::collections::BTreeMap<String, u32> = Default::default();
+    let mut share_slot: Option<(String, u32)> = None;
+    let mut share_asked: Option<u32> = None;
+    let share_shown = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &Option<u32>| -> Option<(String, String)> {
+        let (mid, _) = slot.as_ref()?;
+        let src = (*asked)?;
+        shares.iter().find(|(_, s)| **s == src).map(|(m, _)| (m.clone(), mid.clone()))
+    };
+    let mut share_asks: u64 = 1_000_000;
+    let mut ask_share = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &mut Option<u32>, ask_at: &Option<String>| {
+        let (Some(url), Some((mid, stream))) = (ask_at, slot) else { return };
+        let want = shares.values().next().copied();
+        if want == *asked {
+            return;
+        }
+        *asked = want;
+        share_asks += 1;
+        log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for the shared screen" } else { "asks for no screen" }));
+        let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, share_asks, true));
+        tokio::spawn(async move {
+            let _ = signaling.post("asking for the shared screen", &url, Some(&body)).await;
+        });
+    };
     let mut people: std::collections::BTreeMap<String, String> = Default::default();
     let mut told: Vec<Person> = Vec::new();
-    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<u32>], told: &mut Vec<Person>| {
+    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<u32>], told: &mut Vec<Person>, shown: &Option<(String, String)>| {
         let now: Vec<Person> = people
             .iter()
             .map(|(mri, name)| {
                 let line = cameras.get(mri).and_then(|src| slots.iter().zip(asked).find(|(_, a)| **a == Some(*src)).map(|((mid, _), _)| mid.clone()));
-                Person { mri: mri.clone(), name: name.clone(), line }
+                let screen = shown.as_ref().filter(|(who, _)| who == mri).map(|(_, mid)| mid.clone());
+                Person { mri: mri.clone(), name: name.clone(), line, screen }
             })
             .collect();
         if now != *told {
@@ -345,6 +373,7 @@ async fn run(
         }
     };
     roster_people(&conversation.roster, &from.mri, &mut people);
+    roster_sources(&conversation.roster, &from.mri, &mut shares, true);
     if roster_cameras(&conversation.roster, &from.mri, &mut cameras) {
         log.line(&format!("video: {} camera(s) on as we came in", cameras.len()));
     }
@@ -468,12 +497,14 @@ async fn run(
                         media.answered(sdp).await?;
                         let accepted = &body["callAcceptance"];
                         slots = media.video_slots(sdp);
+                        share_slot = media.share_slot(sdp);
                         ask_at = accepted["links"]["applyChannelParameters"].as_str().map(str::to_string);
                         if !slots.is_empty() {
                             log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
-                        tell_people(&people, &cameras, &slots, &asked, &mut told);
+                        ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
+                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
                         camera_at = media.camera_mid(sdp).zip(accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string));
                         if media.sends_video() {
                             say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
@@ -546,11 +577,15 @@ async fn run(
                             tell(Update::Lobby(lobby.values().cloned().collect()));
                         }
                         roster_people(&body, &from.mri, &mut people);
+                        if roster_sources(&body, &from.mri, &mut shares, true) {
+                            log.line(&format!("video: {} screen(s) shared", shares.len()));
+                            ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
+                        }
                         if roster_cameras(&body, &from.mri, &mut cameras) {
                             log.line(&format!("video: {} camera(s) on", cameras.len()));
                             ask_cameras(&cameras, &slots, &mut asked, &ask_at);
                         }
-                        tell_people(&people, &cameras, &slots, &asked, &mut told);
+                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
@@ -616,6 +651,11 @@ fn roster_people(body: &Value, me: &str, people: &mut std::collections::BTreeMap
 /// Who sends a camera, from a roster update (a full one or a delta), us
 /// left out: true when it changed. Screen sharing is not a camera.
 fn roster_cameras(body: &Value, me: &str, cameras: &mut std::collections::BTreeMap<String, u32>) -> bool {
+    roster_sources(body, me, cameras, false)
+}
+
+/// Who shares a screen (`screen`) or sends a camera: mri → source.
+fn roster_sources(body: &Value, me: &str, cameras: &mut std::collections::BTreeMap<String, u32>, screen: bool) -> bool {
     let Some(people) = body["participants"].as_object() else { return false };
     let before = cameras.clone();
     if body["type"] == "MultiPartyEndpoint" {
@@ -626,7 +666,8 @@ fn roster_cameras(body: &Value, me: &str, cameras: &mut std::collections::BTreeM
             continue;
         }
         let source = p["endpoints"].as_object().into_iter().flat_map(|e| e.values()).flat_map(|e| e["call"]["mediaStreams"].as_array().into_iter().flatten()).find_map(|m| {
-            let camera = m["type"] == "video" && m["label"] != "applicationsharing-video";
+            let shared = m["type"] == "applicationsharing-video" || (m["type"] == "video" && m["label"] == "applicationsharing-video");
+            let camera = if screen { shared } else { m["type"] == "video" && !shared };
             let sending = matches!(m["direction"].as_str(), Some("sendonly" | "sendrecv"));
             let id = m["sourceId"].as_u64().or_else(|| m["sourceId"].as_str()?.parse().ok())?;
             (camera && sending).then_some(u32::try_from(id).ok()?)

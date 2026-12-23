@@ -50,8 +50,13 @@ listen("call", ({ payload: e }) => {
     callOn.camera = e.on;
     drawCallTiles();
   } else if (e.type === "people") {
+    const had = new Set(callOn.people.filter((p) => p.screen).map((p) => p.mri));
     callOn.people = e.people;
-    if (callOn.focus && callOn.focus !== "me" && !e.people.some((p) => p.mri === callOn.focus)) callOn.focus = null;
+    const keys = new Set(["me", ...e.people.map((p) => p.mri), ...e.people.filter((p) => p.screen).map((p) => "screen:" + p.mri)]);
+    if (callOn.focus && !keys.has(callOn.focus)) callOn.focus = null;
+    // a screen just shared goes big, as in Teams
+    const fresh = e.people.find((p) => p.screen && !had.has(p.mri));
+    if (fresh) callOn.focus = "screen:" + fresh.mri;
     drawCallTiles();
   } else if (e.type === "lobby") callOn.lobby = e.names;
   else if (e.type === "ended" || e.type === "exit") {
@@ -85,11 +90,12 @@ function drawCall() {
 
 // a tile: the picture over the person's photo or initials, the name below;
 // a click makes it the big one, again puts it back
-function callTile(key, name, who, line, video) {
-  const tile = el("div", "call-tile");
+function callTile(key, name, who, line, video, screen) {
+  const tile = el("div", "call-tile" + (screen ? " screen" : ""));
   tile.dataset.line = line;
   tile.title = callOn.focus === key ? t("Back with the others") : t("Show bigger");
-  const a = avatar(name || "?", "one", null, who, true);
+  // a screen: its icon until the first picture, never the person's face
+  const a = screen ? icon("monitor") : avatar(name || "?", "one", null, who, true);
   a.classList.add("call-avatar");
   const img = el("img", "call-picture");
   img.alt = "";
@@ -109,7 +115,11 @@ function callTile(key, name, who, line, video) {
 function drawCallTiles() {
   if (!callOn) return;
   const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera)]];
-  for (const p of callOn.people) all.push([p.mri, callTile(p.mri, p.name || t("A guest"), p.mri, p.line || "", !!p.line)]);
+  for (const p of callOn.people) {
+    const name = p.name || t("A guest");
+    if (p.screen) all.unshift(["screen:" + p.mri, callTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
+    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line)]);
+  }
   const big = all.find(([k]) => k === callOn.focus);
   $("call-stage").hidden = !big;
   $("call-stage").replaceChildren(...(big ? [big[1]] : []));
