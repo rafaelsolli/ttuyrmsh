@@ -8,7 +8,7 @@ request sent to a dead proxy, reads the screen through bench/vt.py and
 draws it as HTML in a headless Chrome.
 
     cargo build --profile fast -p ttuyrmsh-cli && cargo build --profile fast -p ttuyrmsh-core --example demo
-    python3 -I bench/tuishot.py --out docs/img/tui.png [--keys "…"] [--cols 150 --rows 42]
+    python3 -I bench/tuishot.py --out docs/img/tui.png [--keys "…"] [--cols 150 --rows 42] [--wait 1.5]
 """
 import argparse, base64, html, json, os, re, subprocess, sys, tempfile, time, urllib.request
 
@@ -101,6 +101,7 @@ def main():
     ap.add_argument("--cols", type=int, default=150)
     ap.add_argument("--rows", type=int, default=40)
     ap.add_argument("--keys", default="", help="keys to type once the list is up (\\r for Enter)")
+    ap.add_argument("--wait", type=float, default=1.5, help="seconds to wait after the keys")
     ap.add_argument("--status", dest="no_status", action="store_false", help="keep the status line")
     ap.add_argument("--bin", default=os.path.join(ROOT, "target", "fast", "ttuyrmsh"))
     ap.add_argument("--demo", default=os.path.join(ROOT, "target", "fast", "examples", "demo"))
@@ -108,7 +109,8 @@ def main():
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         subprocess.run([a.demo, home], check=True, stdout=subprocess.DEVNULL)
-        env = {k: os.environ[k] for k in ("PATH",) if k in os.environ}
+        # TTUYRMSH_CALL_EXE: a made-up call (bench/fakecall.py)
+        env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE") if k in os.environ}
         env.update(HOME=home, TERM="xterm-256color", LANG="C.UTF-8", COLORTERM="truecolor",
                    XDG_DATA_HOME=f"{home}/data", XDG_CACHE_HOME=f"{home}/cache", XDG_CONFIG_HOME=f"{home}/config",
                    # every request dies here: nothing leaves the machine
@@ -129,10 +131,11 @@ def main():
 
         pump(2.5)
         # an escape sequence goes in one piece, or it reads as Esc
-        for k in re.findall(r"\x1b\[[0-9;]*[A-Za-z~]|.", a.keys.encode().decode("unicode_escape"), re.S):
-            p.send(k)
+        # <A-j> is Alt+J
+        for k in re.findall(r"<A-.>|\x1b\[[0-9;]*[A-Za-z~]|.", a.keys.encode().decode("unicode_escape"), re.S):
+            p.send("\x1b" + k[3] if k.startswith("<A-") else k)
             pump(0.15)
-        pump(1.5)
+        pump(a.wait)
         # the status line only tells that every request hit the dead proxy
         body = to_html(s, a.rows - 1 if a.no_status else a.rows)
         if os.environ.get("TUISHOT_TEXT"):

@@ -205,8 +205,11 @@ servers, except what you explicitly ask Claude about.
 **Will it break?** Undocumented APIs change. When Teams changes, ttuyrmsh
 needs a fix; the code is organized so that's one place.
 
-**Calls? Channels?** Calls and meetings open in your browser with one key
-(they're the heaviest part of Teams, and a browser does them well).
+**Calls? Channels?** Meetings run inside, in the agenda's place, when
+ttuyrmsh is built with calls (`--features calls`): sound, your camera,
+everyone's cameras and screens, sharing yours. The media stack loads
+only while a call runs. Builds without it, the downloads for now, open
+meetings in your browser with one key.
 Channels aren't here yet. See
 [what it does](docs/FEATURES.md).
 

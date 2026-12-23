@@ -168,6 +168,10 @@ impl App {
             return;
         };
         let subject = e.subject.clone();
+        // here, when this program runs calls; else Teams in a browser
+        if self.join_here(&url, &subject) {
+            return;
+        }
         self.status = format!("joining {}…", fit(&subject, 40).trim_end());
         let tx = self.tx.clone();
         tokio::spawn(async move {

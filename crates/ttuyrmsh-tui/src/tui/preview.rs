@@ -64,6 +64,12 @@ impl Previews {
         }
     }
 
+    /// For a call's pictures: the terminal's way when previews are on,
+    /// else colored half blocks (any terminal draws them).
+    pub(super) fn picker_or_blocks(&self) -> Picker {
+        self.picker.clone().filter(|_| self.on).unwrap_or_else(Picker::halfblocks)
+    }
+
     /// Asked for, but the terminal draws no images.
     pub(super) fn unavailable(&self) -> bool {
         self.picker.is_some() && !self.on

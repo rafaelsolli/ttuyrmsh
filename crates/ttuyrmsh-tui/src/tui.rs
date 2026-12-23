@@ -26,6 +26,7 @@ mod shared;
 mod msgbox;
 mod reminders;
 mod calls;
+mod meeting;
 mod agenda;
 mod talkback;
 mod schedule;
@@ -205,6 +206,12 @@ enum Msg {
     ScheduleChanged(Result<String>),
     /// an image's preview, made for `cols`×`rows` cells
     Preview { url: String, cols: u16, rows: u16, res: Result<ratatui_image::protocol::Protocol> },
+    /// a meeting here (meeting.rs): the call's news, a picture (its line,
+    /// the JPEG), a picture made for the screen, the clock's second
+    Call(serde_json::Value),
+    CallPicture(String, Vec<u8>),
+    CallDecoded(String, u16, u16, Result<ratatui_image::protocol::Protocol>),
+    CallTick,
     /// read those days again (after an answer or a new meeting)
     AgendaReload(chrono::NaiveDate, chrono::NaiveDate),
     /// (words, chat, first result asked) and what Teams' search found
@@ -540,6 +547,8 @@ struct App {
     calls: calls::CallsPanel,
     /// 📅 your calendar
     agenda: agenda::Agenda,
+    /// the meeting we are in, shown in the agenda's place
+    meeting: Option<meeting::Meeting>,
     /// ✦ talking to Claude about the open chat, and what only you see
     talkback: talkback::Talkback,
     /// ⏱ Teams' scheduled send
@@ -986,6 +995,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         calls: Default::default(),
         ringing: None,
         agenda: Default::default(),
+        meeting: None,
         talkback: Default::default(),
         sched: Default::default(),
         previews,
@@ -1435,6 +1445,10 @@ impl App {
             Msg::ScheduledList(res) => self.scheduled_loaded(res),
             Msg::ScheduleChanged(res) => self.schedule_changed(res),
             Msg::Preview { url, cols, rows, res } => self.preview_ready(url, cols, rows, res),
+            Msg::Call(v) => self.on_call(v),
+            Msg::CallPicture(line, jpeg) => self.on_call_picture(line, jpeg),
+            Msg::CallDecoded(line, c, r, res) => self.on_call_decoded(line, c, r, res),
+            Msg::CallTick => {}
             Msg::ReloadReminders => self.load_reminders(),
             Msg::Saved(res) => {
                 self.saved_loading = false;
@@ -1663,6 +1677,9 @@ impl App {
         }
         // Alt+J: join the call that just started
         if alt && matches!(k.code, KeyCode::Char('j' | 'J')) {
+            if self.meeting.is_some() {
+                return self.focus_agenda();
+            }
             return self.join_ringing();
         }
         // F3: the agenda (shown and picked, then hidden)
@@ -1731,6 +1748,7 @@ impl App {
             Focus::Filter => self.key_filter(k),
             Focus::Input => self.key_input(k),
             Focus::Messages => self.key_messages(k),
+            Focus::Agenda if self.meeting.is_some() => self.key_meeting(k),
             Focus::Agenda => self.key_agenda(k),
             Focus::NewChat => self.key_new_chat(k),
             Focus::Search => self.key_search(k),
@@ -1825,7 +1843,9 @@ impl App {
                     self.new_below = 0;
                     return;
                 }
-                if inside(self.agenda.area) {
+                if self.meeting.as_ref().is_some_and(|m| inside(m.area)) {
+                    self.click_meeting(x, y);
+                } else if inside(self.agenda.area) {
                     self.click_agenda(x, y);
                 } else if inside(self.list_area) {
                     self.click_list(x, y);
@@ -1923,7 +1943,30 @@ impl App {
         self.draw_list(f, left);
         // the agenda: a pane when wide, a strip above the chat when not
         self.agenda.area = Rect::default();
-        let right = if self.agenda.hidden {
+        if let Some(m) = self.meeting.as_mut() {
+            m.area = Rect::default();
+        }
+        // a meeting: in the agenda's place, wider; over the chat when narrow
+        // and picked (F3), else a line above it
+        let mut meeting_over = None;
+        let right = if self.meeting.is_some() {
+            if self.agenda.hidden {
+                right
+            } else if f.area().width >= agenda::WIDE {
+                let wide = (right.width * 2 / 5).clamp(agenda::PANE_WIDTH, 90);
+                let [chat, pane] = Layout::horizontal([Constraint::Min(20), Constraint::Length(wide)]).areas(right);
+                self.draw_meeting(f, pane);
+                chat
+            } else if self.focus == Focus::Agenda {
+                meeting_over = Some(right);
+                right
+            } else {
+                let strip = self.meeting_strip().unwrap_or_default();
+                let [top, chat] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(right);
+                f.render_widget(Paragraph::new(strip), top);
+                chat
+            }
+        } else if self.agenda.hidden {
             right
         } else if f.area().width >= agenda::WIDE {
             let [chat, pane] = Layout::horizontal([Constraint::Min(20), Constraint::Length(agenda::PANE_WIDTH)]).areas(right);
@@ -1937,6 +1980,9 @@ impl App {
             right
         };
         self.draw_chat(f, right);
+        if let Some(area) = meeting_over {
+            self.draw_meeting(f, area);
+        }
         self.draw_shared(f);
         self.draw_status(f, status);
         self.draw_text_selection(f.buffer_mut());
@@ -2043,6 +2089,7 @@ impl App {
                 Focus::Messages if self.open.as_deref() == Some(REMINDERS_ID) => {
                     "↑↓ pick · Enter go to the message · x done · d remove · m or ⋯ menu · 1-5 move · f filter · Esc chats"
                 }
+                Focus::Agenda if self.meeting.is_some() => "CALL · m microphone · c camera · s share your screen · a let in who waits · ←→ or a click: who's big · h leave · Esc or Tab chats · F3 hide",
                 Focus::Agenda => "↑↓ pick · the buttons under it, or m (or right-click) its menu · Enter the meeting's chat · j join · a/t/d accept, tentative, decline (A/T/D with a message) · n new meeting · x delete yours · r reload · Esc or Tab chats · F3 hide",
                 Focus::Messages if self.open.as_deref() == Some(calls::CALLS_ID) => App::HINT,
                 Focus::Messages if self.open.as_deref() == Some(SAVED_ID) => {
