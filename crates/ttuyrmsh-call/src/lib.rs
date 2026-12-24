@@ -70,13 +70,15 @@ pub struct VideoIn {
 pub struct Person {
     pub mri: String,
     pub name: String,
+    /// their camera is on (its picture comes only on a line: [`CAMERAS`] at most)
+    pub camera: bool,
     pub line: Option<String>,
     /// the line their shared screen comes on, while they share one
     pub screen: Option<String>,
 }
 
 /// What whoever shows the call asks of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     ToggleMute,
     HangUp,
@@ -86,6 +88,36 @@ pub enum Command {
     ToggleCamera,
     /// our screen shared or not (the system's picker asks which)
     ToggleScreen,
+    /// whose camera is shown big (their mri), or nobody's: it comes sharper,
+    /// and in a crowd it always has a line
+    Look(Option<String>),
+}
+
+/// The most cameras of others at once.
+pub const CAMERAS: usize = media::video::SLOTS;
+
+/// What a camera line was asked for: whose (its source), and how sharp.
+type Asked = (u32, signal::Detail);
+
+/// Which camera each line takes. A camera keeps its line while it is on (a
+/// line changing hands blinks); the free ones go to the others, the one
+/// looked at first. With more cameras than lines, some wait for one.
+fn share_out(cameras: &std::collections::BTreeMap<String, u32>, look: Option<&str>, had: &[Option<Asked>]) -> Vec<Option<Asked>> {
+    let looked = look.and_then(|m| cameras.get(m)).copied();
+    let on = |src: u32| had.iter().flatten().any(|(s, _)| *s == src);
+    let mut picked: Vec<u32> = looked.into_iter().collect();
+    picked.extend(cameras.values().copied().filter(|s| Some(*s) != looked && on(*s)));
+    picked.extend(cameras.values().copied().filter(|s| Some(*s) != looked && !on(*s)));
+    picked.truncate(had.len());
+    // one or two: all of them sharp
+    let few = picked.len() <= 2;
+    let asked = |src: u32| (src, if few || Some(src) == looked { signal::Detail::Big } else { signal::Detail::Small });
+    let mut lines: Vec<Option<Asked>> = had.iter().map(|h| h.filter(|(s, _)| picked.contains(s)).map(|(s, _)| asked(s))).collect();
+    let mut waiting = picked.into_iter().filter(|s| !on(*s));
+    for line in lines.iter_mut().filter(|l| l.is_none()) {
+        *line = waiting.next().map(asked);
+    }
+    lines
 }
 
 /// The asks of a call while it runs.
@@ -196,6 +228,7 @@ async fn place(
     let mut media = media::Media::new(&relay, source)?;
     // before the offer: not a word goes out of a muted microphone
     media.mute(muted);
+    tell(Update::Muted(muted));
     if let Some(v) = &video {
         media.receive_video(v.shot.clone(), v.pictures.clone());
         if let (Some(out), true) = (&v.send, v.camera_on) {
@@ -311,22 +344,28 @@ async fn run(
     // them (mid, stream id), what each line was asked for, and where to ask
     let mut cameras: std::collections::BTreeMap<String, u32> = Default::default();
     let mut slots: Vec<(String, u32)> = Vec::new();
-    let mut asked: Vec<Option<u32>> = Vec::new();
+    let mut asked: Vec<Option<Asked>> = Vec::new();
     let mut ask_at: Option<String> = None;
     let mut asks: u64 = 0;
-    let mut ask_cameras = |cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &mut Vec<Option<u32>>, ask_at: &Option<String>| {
+    let mut look: Option<String> = None;
+    let pictures = media.pictures();
+    let mut ask_cameras = |cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], look: Option<&str>, asked: &mut Vec<Option<Asked>>, ask_at: &Option<String>| {
         let Some(url) = ask_at else { return };
         asked.resize(slots.len(), None);
-        let mut sources = cameras.values().copied();
-        for ((mid, stream), had) in slots.iter().zip(asked.iter_mut()) {
-            let want = sources.next();
+        let wants = share_out(cameras, look, asked);
+        if let Some(p) = &pictures {
+            let looked = look.and_then(|m| cameras.get(m));
+            let line = slots.iter().zip(&wants).find(|(_, w)| w.is_some_and(|(s, _)| Some(&s) == looked)).map(|((mid, _), _)| mid.clone());
+            p.cameras(wants.iter().flatten().count(), line);
+        }
+        for (((mid, stream), had), want) in slots.iter().zip(asked.iter_mut()).zip(wants) {
             if want == *had {
                 continue;
             }
             *had = want;
             asks += 1;
             log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for a camera" } else { "asks for none" }));
-            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, asks, false));
+            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want.map(|(s, _)| s), asks, want.map_or(signal::Detail::Small, |(_, d)| d)));
             tokio::spawn(async move {
                 let _ = signaling.post("asking for a camera", &url, Some(&body)).await;
             });
@@ -389,20 +428,20 @@ async fn run(
         *asked = want;
         share_asks += 1;
         log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for the shared screen" } else { "asks for no screen" }));
-        let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, share_asks, true));
+        let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, share_asks, signal::Detail::Screen));
         tokio::spawn(async move {
             let _ = signaling.post("asking for the shared screen", &url, Some(&body)).await;
         });
     };
     let mut people: std::collections::BTreeMap<String, String> = Default::default();
     let mut told: Vec<Person> = Vec::new();
-    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<u32>], told: &mut Vec<Person>, shown: &Option<(String, String)>| {
+    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<Asked>], told: &mut Vec<Person>, shown: &Option<(String, String)>| {
         let now: Vec<Person> = people
             .iter()
             .map(|(mri, name)| {
-                let line = cameras.get(mri).and_then(|src| slots.iter().zip(asked).find(|(_, a)| **a == Some(*src)).map(|((mid, _), _)| mid.clone()));
+                let line = cameras.get(mri).and_then(|src| slots.iter().zip(asked).find(|(_, a)| a.is_some_and(|(s, _)| s == *src)).map(|((mid, _), _)| mid.clone()));
                 let screen = shown.as_ref().filter(|(who, _)| who == mri).map(|(_, mid)| mid.clone());
-                Person { mri: mri.clone(), name: name.clone(), line, screen }
+                Person { mri: mri.clone(), name: name.clone(), camera: cameras.contains_key(mri), line, screen }
             })
             .collect();
         if now != *told {
@@ -475,6 +514,12 @@ async fn run(
                         }
                         Err(e) => tell(Update::Step(format!("the camera: {e:#}"))),
                     }
+                }
+                Command::Look(who) => {
+                    look = who;
+                    ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
+                    let shown = share_shown(&shares, &share_slot, &share_asked);
+                    tell_people(&people, &cameras, &slots, &asked, &mut told, &shown);
                 }
                 Command::ToggleMute => {
                     muted = !muted;
@@ -581,7 +626,7 @@ async fn run(
                         ask_at = accepted["links"]["applyChannelParameters"].as_str().map(str::to_string);
                         if !slots.is_empty() {
                             log.line(&format!("video: {} lines for the others' cameras{}", slots.len(), if ask_at.is_some() { "" } else { ", and nowhere to ask" }));
-                            ask_cameras(&cameras, &slots, &mut asked, &ask_at);
+                            ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                         }
                         ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
                         { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
@@ -664,7 +709,7 @@ async fn run(
                         }
                         if roster_cameras(&body, &from.mri, &mut cameras) {
                             log.line(&format!("video: {} camera(s) on", cameras.len()));
-                            ask_cameras(&cameras, &slots, &mut asked, &ask_at);
+                            ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                         }
                         { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
                     }
@@ -771,6 +816,34 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_media_stack_starts() {
         super::check().await.unwrap();
+    }
+
+    #[test]
+    fn cameras_keep_their_lines_and_the_one_looked_at_gets_one() {
+        use super::{share_out, signal::Detail, CAMERAS};
+        let many = |n: u32| (0..n).map(|i| (format!("8:orgid:p{i:02}"), 100 + i)).collect::<std::collections::BTreeMap<_, _>>();
+        let sources = |l: &[Option<super::Asked>]| l.iter().flatten().map(|(s, _)| *s).collect::<Vec<_>>();
+        // nine at once, small
+        let mut cameras = many(9);
+        let nine = share_out(&cameras, None, &[None; CAMERAS]);
+        assert_eq!(sources(&nine), (100..109).collect::<Vec<_>>());
+        assert!(nine.iter().flatten().all(|(_, d)| *d == Detail::Small));
+        // the first leaves: nobody else moves, and a new one takes its line
+        cameras.remove("8:orgid:p00");
+        let eight = share_out(&cameras, None, &nine);
+        assert_eq!(eight[0], None);
+        assert_eq!(eight[1..], nine[1..]);
+        cameras.insert("8:orgid:zoe".into(), 200);
+        assert_eq!(share_out(&cameras, None, &eight)[0], Some((200, Detail::Small)));
+        // more than fit: the one looked at takes a line from one other, sharp
+        let cameras = many(12);
+        let full = share_out(&cameras, None, &[None; CAMERAS]);
+        let looking = share_out(&cameras, Some("8:orgid:p11"), &full);
+        assert_eq!(looking.iter().flatten().count(), CAMERAS);
+        assert!(looking.contains(&Some((111, Detail::Big))));
+        assert_eq!(looking.iter().zip(&full).filter(|(a, b)| a != b).count(), 1);
+        // one or two: sharp
+        assert!(share_out(&many(2), None, &[None; CAMERAS]).iter().flatten().all(|(_, d)| *d == Detail::Big));
     }
 
     #[test]

@@ -146,6 +146,11 @@ impl Media {
         self.video.is_some()
     }
 
+    /// Where the pictures go, when someone shows them.
+    pub fn pictures(&self) -> Option<Arc<video::Pictures>> {
+        self.video.as_ref().and_then(|v| v.pictures.clone())
+    }
+
     /// Whether our camera line carries a picture.
     pub fn sends_video(&self) -> bool {
         self.camera.is_some()
@@ -514,11 +519,17 @@ pub mod video {
     use libwebrtc::video_frame::{BoxVideoFrame, VideoBuffer};
 
     /// Lines for the others' cameras in our offer.
-    pub const SLOTS: usize = 4;
+    /// Nine, as Teams web: a grid of three by three.
+    pub const SLOTS: usize = 9;
     /// Pictures handed on (to a screen): this many a second at most, a line,
     /// and no wider than this.
     const PICTURES_EVERY: Duration = Duration::from_millis(120);
     const PICTURE_WIDTH: u32 = 480;
+    /// One tile among many: smaller and rarer, so nine cost about what four do.
+    const CROWD_EVERY: Duration = Duration::from_millis(160);
+    const CROWD_WIDTH: u32 = 360;
+    /// The camera looked at: sharper.
+    const LOOK_WIDTH: u32 = 960;
 
     /// Where pictures go, as small JPEGs: (line, or "me" for ours; the JPEG).
     pub type Sink = std::sync::Arc<dyn Fn(&str, &[u8]) + Send + Sync>;
@@ -530,11 +541,31 @@ pub mod video {
         /// lines whose pictures are read, not glanced at (a shared screen):
         /// wider, less often
         big: Mutex<std::collections::HashSet<String>>,
+        /// the others' cameras: how many come in, and the line looked at
+        cameras: Mutex<(usize, Option<String>)>,
     }
 
     impl Pictures {
         pub fn new(sink: Sink) -> Self {
-            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()) }
+            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()), cameras: Mutex::new((0, None)) }
+        }
+
+        /// How many cameras come in, and which line is the big one.
+        pub fn cameras(&self, how_many: usize, look: Option<String>) {
+            *self.cameras.lock().unwrap_or_else(|e| e.into_inner()) = (how_many, look);
+        }
+
+        /// How often, and how wide, a line's pictures go.
+        pub(super) fn pace(&self, line: &str) -> (Duration, u32) {
+            if self.big.lock().unwrap_or_else(|e| e.into_inner()).contains(line) {
+                return (Duration::from_millis(250), 1600);
+            }
+            let cameras = self.cameras.lock().unwrap_or_else(|e| e.into_inner());
+            match &*cameras {
+                (_, Some(look)) if look == line => (PICTURES_EVERY, LOOK_WIDTH),
+                (many, _) if *many > 4 => (CROWD_EVERY, CROWD_WIDTH),
+                _ => (PICTURES_EVERY, PICTURE_WIDTH),
+            }
         }
 
         pub fn big(&self, line: &str) {
@@ -542,8 +573,7 @@ pub mod video {
         }
 
         pub fn offer(&self, line: &str, buf: &libwebrtc::video_frame::I420Buffer) {
-            let big = self.big.lock().unwrap_or_else(|e| e.into_inner()).contains(line);
-            let (every, width) = if big { (Duration::from_millis(250), 1600) } else { (PICTURES_EVERY, PICTURE_WIDTH) };
+            let (every, width) = self.pace(line);
             {
                 let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
                 if last.get(line).is_some_and(|t| t.elapsed() < every) {
@@ -699,6 +729,18 @@ pub mod video {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn many_cameras_come_smaller_and_the_one_looked_at_sharper() {
+            let p = super::Pictures::new(std::sync::Arc::new(|_: &str, _: &[u8]| {}));
+            p.big("11");
+            p.cameras(3, None);
+            assert_eq!(p.pace("2").1, super::PICTURE_WIDTH);
+            p.cameras(9, Some("4".into()));
+            assert_eq!(p.pace("2"), (super::CROWD_EVERY, super::CROWD_WIDTH));
+            assert_eq!(p.pace("4").1, super::LOOK_WIDTH);
+            assert_eq!(p.pace("11").1, 1600);
+        }
+
         #[test]
         fn a_ppm_has_its_header_and_three_bytes_a_pixel() {
             let p = super::ppm(2, 1, |x, _| if x == 0 { [300.0, 0.0, -5.0] } else { [1.0, 2.0, 3.0] });

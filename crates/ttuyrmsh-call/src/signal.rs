@@ -335,12 +335,26 @@ pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &Callbac
     })
 }
 
+/// How sharp a picture we ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    /// one tile among many: up to 640x360, 30 a second
+    Small,
+    /// the one looked at, or one of a few: up to 720p, 30 a second
+    Big,
+    /// a shared screen: up to 1080p, 15 a second (as the web client asks)
+    Screen,
+}
+
 /// Asks for someone's camera (`source`, from the roster) on one of our
 /// video lines, or for none: the call leg's applyChannelParameters, as
-/// rusty-teams found it (MIT). Up to 720p at 30 fps.
-pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64, screen: bool) -> Value {
-    // a shared screen: up to 1080p at 15 a second (as the web client asks)
-    let (fs, mbps, fps) = if screen { (8160, 135_000, 1500) } else { (3600, 108_000, 3000) };
+/// rusty-teams found it (MIT).
+pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64, detail: Detail) -> Value {
+    let (fs, mbps, fps) = match detail {
+        Detail::Small => (920, 27_600, 3000),
+        Detail::Big => (3600, 108_000, 3000),
+        Detail::Screen => (8160, 135_000, 1500),
+    };
     let control = json!({
         "controlVideoStreaming": {
             "sequenceNumber": sequence,
