@@ -130,11 +130,17 @@ screen lives in memory.
 - **The ring of a 1:1 call (the user, with someone who calls).** Mapped by
   rusty-teams (see [`api/peers.md`](api/peers.md#the-ring-of-a-11-call)):
   a second registration (`SkypeSpacesWeb_2.6`, `productContext`) and a
-  pushed `{evt: 107|109, gp|cp}` naming the caller. Built: TUI, GUI and
-  `watch` say who is calling (Alt+J / a click opens the chat in Teams web
-  to answer); chat events still arrive beside it (tried). The ring
-  itself needs a real call: when someone calls you, see if ttuyrmsh
-  says so.
+  pushed `{evt: 107|109, gp|cp}` naming the caller; chat events still
+  arrive beside it (tried). Built, never tried with a real person: the
+  ring is answered here (GUI: Answer and Decline on top of the right
+  column; TUI: Alt+J, Alt+N; CLI: `call --wait`), and a 1:1 chat can be
+  called (GUI: the phone in its head; TUI: `m` then `L`; CLI: `call --to`).
+  Sound only, from computer to computer; two of our own ends talk in a
+  test (`two_computers_talk`). To see with someone who agreed to it:
+  calling (it rings there, they answer, both hear, each side hangs up,
+  they decline, nobody answers), being called (it rings here and on the
+  other Teams, answering stops the others, declining, they give up), and
+  what comes when a third person joins or they turn a camera on.
 - **Nine cameras, in a real meeting (the user arranges it).** The offer
   asks for nine lines (it was four), a camera keeps its line while it is
   on, and the one shown big comes sharper. Tried only with made-up
@@ -1135,6 +1141,7 @@ Left as they are, and why:
   read in our panel is kept on this computer.
 - Channels and teams (if ever, read-only first).
 - Calls inside the app (audio/video media, Teams call signaling): the
-  biggest possible project and the heaviest in RAM. Calls are noticed
-  (step 6) and answered in the browser instead.
+  biggest possible project and the heaviest in RAM. Done as a process of
+  its own, alive only during the call: meetings, and 1:1 with sound only.
+  Not there: video in a 1:1, calling a group, transfer, hold.
 - Multiple accounts at once.

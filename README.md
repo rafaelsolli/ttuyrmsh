@@ -206,7 +206,8 @@ servers, except what you explicitly ask Claude about.
 needs a fix; the code is organized so that's one place.
 
 **Calls? Channels?** Meetings run inside, in the agenda's place: sound,
-your camera, everyone's cameras and screens, sharing yours. The media
+your camera, everyone's cameras and screens, sharing yours. Call someone
+from your chat with them, or answer when they call (sound only). The media
 stack loads only while a call runs; `ttuyrmsh call --check` says whether
 it finds your microphone and speakers. The downloads have it; building
 yourself, it is `--features calls` (it needs clang, see

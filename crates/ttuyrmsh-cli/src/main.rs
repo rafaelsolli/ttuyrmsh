@@ -161,12 +161,21 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 30)]
         limit: u32,
     },
-    /// Audio calls: Teams' test call (a bot records you and plays it back), or a meeting
+    /// Calls: to someone, from someone, a meeting, or Teams' test call (a bot records you and plays it back)
     #[cfg(feature = "calls")]
     Call {
         /// Call the test bot
         #[arg(long, conflicts_with = "meeting")]
         test: bool,
+        /// Call someone, sound only (it rings on their Teams at once): your 1:1 chat with them (number from `chats`, or id), or their id ("8:orgid:…")
+        #[arg(long, conflicts_with_all = ["test", "meeting"])]
+        to: Option<String>,
+        /// Wait for someone to call you: Enter answers, d and Enter declines, Ctrl+C lets it ring elsewhere
+        #[arg(long, conflicts_with_all = ["test", "meeting", "to"])]
+        wait: bool,
+        /// For another program (the GUI, the TUI): take the ring it got from the push (its details, JSON, in the first line of stdin), and wait for "answer" or "decline"
+        #[arg(long, requires = "events", conflicts_with_all = ["test", "meeting", "to", "wait"])]
+        ring: bool,
         /// Only see that calls can run here (the media stack, microphones, speakers): calls nobody, needs no sign-in
         #[arg(long, conflicts_with_all = ["test", "meeting"])]
         check: bool,
@@ -200,7 +209,7 @@ enum Cmd {
         /// With --camera or --test-picture: join with it off (c and Enter, or "camera" with --events, turns it on)
         #[arg(long, requires = "video")]
         camera_off: bool,
-        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, camera, screen, admit, look <who>, hangup; its end hangs up)
+        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, camera, screen, admit, look <who>, answer, decline, hangup; its end hangs up)
         #[arg(long)]
         events: bool,
         /// Seconds to stay once the call connects [default: 50 (the bot plays you back from about 25 on), 4 hours in a meeting]
@@ -481,7 +490,17 @@ async fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, check: _, status: _, json: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
+        Cmd::Call { to: Some(who), tone, seconds, log, events, .. } => {
+            EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
+            call_person(&http, &who, tone, seconds.unwrap_or(4 * 3600), log).await
+        }
+        #[cfg(feature = "calls")]
+        Cmd::Call { wait, ring, tone, seconds, log, events, .. } if wait || ring => {
+            EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
+            answer_call(&http, ring, tone, seconds.unwrap_or(4 * 3600), log).await
+        }
+        #[cfg(feature = "calls")]
+        Cmd::Call { meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events, .. } => {
             let send = match (test_picture, camera) {
                 (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
                 (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
@@ -1191,7 +1210,7 @@ async fn call(http: &Client, test: bool, tone: bool, seconds: u64, log: Option<s
     let log = call_log(log)?;
     use ttuyrmsh_call::Source;
     if !test {
-        anyhow::bail!("say which: ttuyrmsh call --test, or ttuyrmsh call --meeting <link or chat>");
+        anyhow::bail!("say which: ttuyrmsh call --to <chat>, --wait, --meeting <link or chat>, or --test");
     }
     let mut s = load(http).await?;
     s.ensure_fresh(http).await?;
@@ -1240,6 +1259,93 @@ async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, video: 
     ttuyrmsh_call::join_meeting(http.clone(), me, &meeting, source, !mic, video, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
+/// Who we are in a call, with fresh tokens.
+#[cfg(feature = "calls")]
+async fn call_me(http: &Client) -> Result<ttuyrmsh_call::Me> {
+    let mut s = load(http).await?;
+    s.ensure_fresh(http).await?;
+    let ic3_token = s.token_for(http, ttuyrmsh_core::trouter::IC3_RESOURCE).await?;
+    Ok(ttuyrmsh_call::Me { mri: s.me.clone(), display_name: s.display_name.clone(), skype_token: s.skype_token.clone(), ic3_token, echo_thread: None })
+}
+
+/// Whom `call --to` calls: the other one of a 1:1 chat, or an id as it is.
+#[cfg(feature = "calls")]
+fn callee(chat: &str, me: &str) -> Result<String> {
+    if chat.starts_with("8:") {
+        anyhow::ensure!(chat != me, "that is you");
+        return Ok(chat.to_string());
+    }
+    let two = ttuyrmsh_core::chatsvc::one_on_one_members(chat).context("only a 1:1 chat can be called (a meeting: --meeting)")?;
+    two.into_iter().find(|m| m != me).context("that is you")
+}
+
+#[cfg(feature = "calls")]
+async fn call_person(http: &Client, which: &str, tone: bool, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
+    let log = call_log(log)?;
+    let me = call_me(http).await?;
+    let mri = callee(&resolve_chat(which)?, &me.mri)?;
+    let name = Names::load().get(&mri).unwrap_or_default().to_string();
+    let source = if tone { ttuyrmsh_call::Source::Tone } else { ttuyrmsh_call::Source::Device };
+    eprintln!("calling {} (Enter: microphone on/off · Ctrl+C hangs up)", if name.is_empty() { &mri } else { &name });
+    ttuyrmsh_call::call_person(http.clone(), me, &(mri.clone(), name.clone()), source, Duration::from_secs(seconds), call_keys(), log, call_news).await
+}
+
+/// A call to us: the one a program hands over (`given`), or the next one.
+#[cfg(feature = "calls")]
+async fn answer_call(http: &Client, given: bool, tone: bool, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
+    let log = call_log(log)?;
+    let payload = if given {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        serde_json::from_str(&line).context("the ring's details")?
+    } else {
+        eprintln!("waiting for a call (Ctrl+C to stop)");
+        let c = next_ring(http).await?;
+        println!("📞 {} is calling you: Enter answers, d and Enter declines, Ctrl+C lets it ring elsewhere", if c.name.is_empty() { &c.from } else { &c.name });
+        c.payload
+    };
+    let me = call_me(http).await?;
+    let source = if tone { ttuyrmsh_call::Source::Tone } else { ttuyrmsh_call::Source::Device };
+    ttuyrmsh_call::ring(http.clone(), me, &payload, source, Duration::from_secs(seconds), call_keys(), log, call_news).await
+}
+
+/// The next call that rings.
+#[cfg(feature = "calls")]
+async fn next_ring(http: &Client) -> Result<ttuyrmsh_core::trouter::IncomingCall> {
+    use ttuyrmsh_core::trouter::{self, Push};
+    let session = std::sync::Arc::new(tokio::sync::Mutex::new(load(http).await?));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let client = http.clone();
+    let tokens = move || {
+        let (session, http) = (session.clone(), client.clone());
+        async move {
+            let mut s = session.lock().await;
+            s.ensure_fresh(&http).await?;
+            let ic3 = s.token_for(&http, trouter::IC3_RESOURCE).await?;
+            anyhow::Ok((s.skype_token.clone(), ic3))
+        }
+    };
+    // its own endpoint: the TUI and the GUI keep their push
+    let up = tokio::spawn(trouter::keep_up(http.clone(), trouter::endpoint_id("endpoint_id_wait"), tokens, tx, None));
+    let ring = async {
+        while let Some(p) = rx.recv().await {
+            match p {
+                Push::Up(_) => eprintln!("· connected"),
+                Push::Down(why) => eprintln!("· push unavailable ({why}): trying again"),
+                Push::Event(body) => {
+                    if let Some(c) = trouter::incoming_call(&body) {
+                        return Ok(c);
+                    }
+                }
+            }
+        }
+        anyhow::bail!("the push connection ended")
+    }
+    .await;
+    up.abort();
+    ring
+}
+
 #[cfg(feature = "calls")]
 fn call_log(path: Option<std::path::PathBuf>) -> Result<ttuyrmsh_call::Log> {
     path.map_or(Ok(ttuyrmsh_call::Log::default()), |p| ttuyrmsh_call::Log::to_file(&p))
@@ -1274,6 +1380,8 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                     "admit" => Command::AdmitLobby,
                     "camera" => Command::ToggleCamera,
                     "screen" => Command::ToggleScreen,
+                    "answer" => Command::Answer,
+                    "decline" => Command::Decline,
                     "hangup" => Command::HangUp,
                     _ => continue,
                 };
@@ -1294,6 +1402,7 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                 "a" => Command::AdmitLobby,
                 "c" => Command::ToggleCamera,
                 "s" => Command::ToggleScreen,
+                "d" => Command::Decline,
                 _ => Command::ToggleMute,
             };
             if keys.send(command).is_err() {
@@ -1350,7 +1459,7 @@ fn keep_status(u: &ttuyrmsh_call::Update) {
             *now = None;
             return callstatus::clear();
         }
-        Update::Step(s) if s == "in the meeting" => (r.since_ms, r.step) = (Some(ms), String::new()),
+        Update::Step(s) if s == "in the meeting" || s == "in the call" => (r.since_ms, r.step) = (Some(ms), String::new()),
         Update::Step(s) if r.since_ms.is_none() => r.step = s.clone(),
         Update::Step(_) => {}
         Update::Counts(_) => r.since_ms = r.since_ms.or(Some(ms)),
@@ -1454,12 +1563,12 @@ async fn watch(http: &Client, interval: u64, since_minutes: u64, notify: bool) -
                 false
             }
             Push::Event(body) if trouter::incoming_call(&body).is_some() => {
-                if let Some(c) = trouter::incoming_call(&body) {
+                if let Some(c) = trouter::incoming_call(&body).filter(trouter::first_ring) {
                     let who = if c.name.is_empty() { c.from.clone() } else { c.name.clone() };
                     let kind = if c.video { "video call" } else { "call" };
-                    println!("📞 {who} is calling you ({kind}): answer in Teams");
+                    println!("📞 {who} is calling you ({kind}): answer in ttuyrmsh or in Teams");
                     if notify {
-                        ttuyrmsh_core::notify::desktop_alert(&format!("📞 {who} is calling you"), &format!("{kind} · answer in Teams"));
+                        ttuyrmsh_core::notify::desktop_alert(&format!("📞 {who} is calling you"), &format!("{kind} · answer in ttuyrmsh or in Teams"));
                     }
                 }
                 false
@@ -1575,4 +1684,21 @@ async fn open(http: &Client, chat: &str) -> Result<()> {
         util::open_url(&url);
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "calls"))]
+mod tests {
+    use super::callee;
+
+    #[test]
+    fn whom_a_chat_calls() {
+        let (a, b) = ("11111111-2222-3333-4444-555555555555", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        let (me, them) = (format!("8:orgid:{a}"), format!("8:orgid:{b}"));
+        assert_eq!(callee(&format!("19:{a}_{b}@unq.gbl.spaces"), &me).unwrap(), them);
+        assert_eq!(callee(&them, &me).unwrap(), them);
+        // never ourselves, nor a group by mistake
+        assert!(callee(&me, &me).is_err());
+        assert!(callee("19:abc@thread.v2", &me).is_err());
+        assert!(callee("48:notes", &me).is_err());
+    }
 }

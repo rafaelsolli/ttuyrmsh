@@ -747,7 +747,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
           "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "enum": ["teams", "outlook"] }, "key": { "type": "string", "description": "Teams: read_receipts, mute_all, last_read, mentions…; Outlook: calendar.week_start, mail.focused_inbox, junk.enabled…" }, "value": { "description": "true/false, a number, or a choice" } }, "required": ["platform", "key", "value"] } },
-        { "name": "call_status", "description": "The call running now, if one is: since when, who is in it, whose cameras are on (nine are shown at once), who shares a screen, who waits in the lobby; and whether calls can run on this computer (microphones and speakers found). Calls nobody.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "call_status", "description": "The call running now (a meeting, or a 1:1 with someone), if one is: since when, who is in it, whose cameras are on (nine are shown at once), who shares a screen, who waits in the lobby; and whether calls can run on this computer (microphones and speakers found). Calls nobody.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "whoami", "description": "Who is logged in.", "inputSchema": { "type": "object", "properties": {} } },
     ])
 }
