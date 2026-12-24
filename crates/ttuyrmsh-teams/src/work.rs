@@ -272,6 +272,42 @@ pub struct Detail {
     pub checks: Vec<Check>,
     pub reviews: Vec<Review>,
     pub files: Vec<File>,
+    /// people's pictures: (name as shown, the picture's address)
+    pub avatars: Vec<(String, String)>,
+    /// labels with their colour: (name, "rrggbb"; empty for Jira's)
+    pub labels: Vec<(String, String)>,
+    /// what happened, oldest first: GitHub's timeline (comments, reviews,
+    /// commits, labels, reviewers asked…), Jira's history (field changes)
+    pub events: Vec<Event>,
+    /// a pull request's commits
+    pub commits: Vec<Commit>,
+}
+
+/// One thing in an item's timeline or history.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Event {
+    /// GitHub's event ("commented", "reviewed", "committed", "labeled",
+    /// "assigned", "review_requested", "closed", "merged", "renamed",
+    /// "cross-referenced"…); Jira's "changed" or "created"
+    pub kind: String,
+    pub who: String,
+    pub ms: i64,
+    /// a comment's or review's HTML
+    pub html: String,
+    /// a review's state
+    pub state: String,
+    /// what it is about, by kind: a label (name, colour); a person; a
+    /// commit (sha, message); a rename (from, to); Jira's (field, from, to);
+    /// a reference (title, key, state, "pr"|"issue")
+    pub extra: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Commit {
+    pub sha: String,
+    pub message: String,
+    pub who: String,
+    pub ms: i64,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -315,6 +351,8 @@ pub struct File {
     pub status: String,
     pub added: u64,
     pub removed: u64,
+    /// its diff (unified, without the file headers), when GitHub gives it
+    pub patch: String,
 }
 
 fn jira_time(t: &Value) -> i64 {
@@ -341,7 +379,7 @@ pub async fn jira_detail(http: &Client, auth: JiraAuth<'_>, site: Option<&str>, 
     let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", auth.email, auth.token));
     let r = http
         .get(format!("{site}/rest/api/3/issue/{key}"))
-        .query(&[("expand", "renderedFields"), ("fields", "summary,status,issuetype,priority,assignee,reporter,created,updated,duedate,labels,description,comment,subtasks,issuelinks,parent")])
+        .query(&[("expand", "renderedFields,changelog"), ("fields", "summary,status,issuetype,priority,assignee,reporter,creator,created,updated,duedate,labels,components,description,comment,subtasks,issuelinks,parent")])
         .header("Authorization", format!("Basic {basic}"))
         .header("Accept", "application/json")
         .send()
@@ -368,8 +406,40 @@ fn jira_detail_of(i: &Value, site: &str) -> Detail {
         ("updated".into(), jira_time(&f["updated"]).to_string()),
         ("due".into(), f["duedate"].as_str().unwrap_or("").to_string()),
         ("labels".into(), f["labels"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+        ("components".into(), f["components"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str()).collect::<Vec<_>>().join(", ")),
     ];
     facts.retain(|(_, v)| !v.is_empty() && v != "0");
+    // pictures of everyone on it
+    let mut avatars: Vec<(String, String)> = Vec::new();
+    let mut face = |v: &Value| {
+        let (n, url) = (name(v), v["avatarUrls"]["48x48"].as_str().unwrap_or(""));
+        if !n.is_empty() && url.starts_with("https://") && !avatars.iter().any(|(x, _)| *x == n) {
+            avatars.push((n, url.to_string()));
+        }
+    };
+    for who in [&f["assignee"], &f["reporter"], &f["creator"]] {
+        face(who);
+    }
+    for c in f["comment"]["comments"].as_array().into_iter().flatten() {
+        face(&c["author"]);
+    }
+    // its history, oldest first, as Jira's History tab: one line a change
+    let mut events = Vec::new();
+    if f["creator"].is_object() || f["reporter"].is_object() {
+        let who = if f["creator"].is_object() { &f["creator"] } else { &f["reporter"] };
+        events.push(Event { kind: "created".into(), who: name(who), ms: jira_time(&f["created"]), ..Event::default() });
+    }
+    let mut histories: Vec<&Value> = i["changelog"]["histories"].as_array().into_iter().flatten().collect();
+    histories.sort_by_key(|h| jira_time(&h["created"]));
+    for h in histories {
+        face(&h["author"]);
+        let who = if h["author"].is_object() { name(&h["author"]) } else { "Jira".into() };
+        for it in h["items"].as_array().into_iter().flatten() {
+            let text = |k: &str| it[k].as_str().unwrap_or("").to_string();
+            events.push(Event { kind: "changed".into(), who: who.clone(), ms: jira_time(&h["created"]), extra: vec![text("field"), text("fromString"), text("toString")], ..Event::default() });
+        }
+    }
+    let labels = f["labels"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| (l.to_string(), String::new())).collect();
     let link = |how: &str, x: &Value| Link {
         how: how.to_string(),
         key: x["key"].as_str().unwrap_or("").to_string(),
@@ -407,6 +477,9 @@ fn jira_detail_of(i: &Value, site: &str) -> Detail {
         comments,
         links,
         key,
+        avatars,
+        labels,
+        events,
         ..Detail::default()
     }
 }
@@ -436,20 +509,98 @@ pub async fn github_detail(http: &Client, token: &str, key: &str) -> Result<Deta
     let issue = gh_get(http, token, format!("/repos/{repo}/issues/{n}")).await?;
     let pr = issue["pull_request"].is_object();
     let comments = gh_get(http, token, format!("/repos/{repo}/issues/{n}/comments?per_page=100"));
+    let timeline = gh_get(http, token, format!("/repos/{repo}/issues/{n}/timeline?per_page=100"));
     if !pr {
-        let comments = comments.await?;
-        return Ok(github_detail_of(key, &issue, None, &comments, &Value::Null, &Value::Null, &Value::Null));
+        let (comments, timeline) = tokio::join!(comments, timeline);
+        let mut d = github_detail_of(key, &issue, None, &comments?, &Value::Null, &Value::Null, &Value::Null);
+        github_timeline(&mut d, &timeline.unwrap_or(Value::Null), &Value::Null);
+        return Ok(d);
     }
     let pull = gh_get(http, token, format!("/repos/{repo}/pulls/{n}")).await?;
     let sha = pull["head"]["sha"].as_str().unwrap_or("").to_string();
-    let (comments, reviews, files, checks) = tokio::join!(
+    let (comments, reviews, files, checks, timeline, commits) = tokio::join!(
         comments,
         gh_get(http, token, format!("/repos/{repo}/pulls/{n}/reviews?per_page=100")),
         gh_get(http, token, format!("/repos/{repo}/pulls/{n}/files?per_page=100")),
         gh_get(http, token, format!("/repos/{repo}/commits/{sha}/check-runs?per_page=100")),
+        timeline,
+        gh_get(http, token, format!("/repos/{repo}/pulls/{n}/commits?per_page=100")),
     );
     // checks and files may be out of a token's reach: the rest still shows
-    Ok(github_detail_of(key, &issue, Some(&pull), &comments?, &reviews.unwrap_or(Value::Null), &files.unwrap_or(Value::Null), &checks.unwrap_or(Value::Null)))
+    let mut d = github_detail_of(key, &issue, Some(&pull), &comments?, &reviews.unwrap_or(Value::Null), &files.unwrap_or(Value::Null), &checks.unwrap_or(Value::Null));
+    github_timeline(&mut d, &timeline.unwrap_or(Value::Null), &commits.unwrap_or(Value::Null));
+    Ok(d)
+}
+
+/// GitHub's timeline as the page's: comments, reviews, commits, labels,
+/// people and reviewers asked, closing and merging…; and a pull request's
+/// commits. The pictures of everyone in it.
+fn github_timeline(d: &mut Detail, timeline: &Value, commits: &Value) {
+    let login = |v: &Value| v["login"].as_str().unwrap_or("").to_string();
+    let face = |v: &Value, avatars: &mut Vec<(String, String)>| {
+        let (n, url) = (login(v), v["avatar_url"].as_str().unwrap_or(""));
+        if !n.is_empty() && url.starts_with("https://") && !avatars.iter().any(|(x, _)| *x == n) {
+            avatars.push((n, url.to_string()));
+        }
+    };
+    let mut avatars = std::mem::take(&mut d.avatars);
+    for e in timeline.as_array().into_iter().flatten() {
+        let kind = e["event"].as_str().unwrap_or("").to_string();
+        let actor = if e["actor"].is_object() { &e["actor"] } else { &e["user"] };
+        face(actor, &mut avatars);
+        let mut ev = Event { kind: kind.clone(), who: login(actor), ms: gh_time(&e["created_at"]), ..Event::default() };
+        let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+        match kind.as_str() {
+            "commented" => ev.html = s(&e["body_html"]),
+            "reviewed" => {
+                ev.who = login(&e["user"]);
+                ev.state = s(&e["state"]).to_ascii_lowercase();
+                ev.html = s(&e["body_html"]);
+                ev.ms = gh_time(&e["submitted_at"]);
+            }
+            "committed" => {
+                ev.who = s(&e["author"]["name"]);
+                ev.ms = gh_time(&e["author"]["date"]);
+                let sha = s(&e["sha"]);
+                ev.extra = vec![sha.chars().take(7).collect(), s(&e["message"]).lines().next().unwrap_or("").to_string()];
+            }
+            "labeled" | "unlabeled" => ev.extra = vec![s(&e["label"]["name"]), s(&e["label"]["color"])],
+            "assigned" | "unassigned" => {
+                face(&e["assignee"], &mut avatars);
+                ev.extra = vec![login(&e["assignee"])]
+            }
+            "review_requested" | "review_request_removed" => {
+                face(&e["requested_reviewer"], &mut avatars);
+                ev.extra = vec![if e["requested_reviewer"].is_object() { login(&e["requested_reviewer"]) } else { s(&e["requested_team"]["name"]) }]
+            }
+            "renamed" => ev.extra = vec![s(&e["rename"]["from"]), s(&e["rename"]["to"])],
+            "milestoned" | "demilestoned" => ev.extra = vec![s(&e["milestone"]["title"])],
+            "cross-referenced" => {
+                let src = &e["source"]["issue"];
+                let repo = s(&src["repository"]["full_name"]);
+                ev.extra = vec![s(&src["title"]), format!("{repo}#{}", src["number"]), s(&src["state"]), if src["pull_request"].is_object() { "pr".into() } else { "issue".into() }];
+            }
+            "closed" | "reopened" | "merged" | "ready_for_review" | "convert_to_draft" | "head_ref_force_pushed" | "head_ref_deleted" | "head_ref_restored" | "locked" | "unlocked" => {}
+            _ => continue,
+        }
+        d.events.push(ev);
+    }
+    d.events.sort_by_key(|e| e.ms);
+    d.commits = commits
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            face(&c["author"], &mut avatars);
+            Commit {
+                sha: c["sha"].as_str().unwrap_or("").chars().take(7).collect(),
+                message: c["commit"]["message"].as_str().unwrap_or("").lines().next().unwrap_or("").to_string(),
+                who: c["author"]["login"].as_str().map(str::to_string).unwrap_or_else(|| c["commit"]["author"]["name"].as_str().unwrap_or("").to_string()),
+                ms: gh_time(&c["commit"]["author"]["date"]),
+            }
+        })
+        .collect();
+    d.avatars = avatars;
 }
 
 fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &Value, reviews: &Value, files: &Value, checks: &Value) -> Detail {
@@ -472,12 +623,23 @@ fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &V
         ("created".into(), gh_time(&issue["created_at"]).to_string()),
         ("updated".into(), gh_time(&issue["updated_at"]).to_string()),
         ("labels".into(), issue["labels"].as_array().into_iter().flatten().filter_map(|l| l["name"].as_str()).collect::<Vec<_>>().join(", ")),
+        ("milestone".into(), issue["milestone"]["title"].as_str().unwrap_or("").to_string()),
     ];
+    let labels = issue["labels"].as_array().into_iter().flatten().map(|l| (l["name"].as_str().unwrap_or("").to_string(), l["color"].as_str().unwrap_or("").to_string())).collect();
+    let mut avatars: Vec<(String, String)> = Vec::new();
+    for u in std::iter::once(&issue["user"]).chain(issue["assignees"].as_array().into_iter().flatten()).chain(pull.and_then(|p| p["requested_reviewers"].as_array()).into_iter().flatten()) {
+        if let (Some(n), Some(url)) = (u["login"].as_str(), u["avatar_url"].as_str()) {
+            if !avatars.iter().any(|(x, _)| x == n) {
+                avatars.push((n.to_string(), url.to_string()));
+            }
+        }
+    }
     let mut reviews_out: Vec<Review> = Vec::new();
     if let Some(p) = pull {
         facts.push(("branch".into(), format!("{} → {}", p["head"]["ref"].as_str().unwrap_or(""), p["base"]["ref"].as_str().unwrap_or(""))));
         facts.push(("changes".into(), format!("+{} −{}", p["additions"].as_u64().unwrap_or(0), p["deletions"].as_u64().unwrap_or(0))));
         facts.push(("files".into(), p["changed_files"].as_u64().unwrap_or(0).to_string()));
+        facts.push(("commits".into(), p["commits"].as_u64().unwrap_or(0).to_string()));
         // asked and not answered yet
         for r in p["requested_reviewers"].as_array().into_iter().flatten() {
             reviews_out.push(Review { who: login(r), state: "pending".into(), ..Review::default() });
@@ -521,7 +683,13 @@ fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &V
         .as_array()
         .into_iter()
         .flatten()
-        .map(|f| File { name: f["filename"].as_str().unwrap_or("").to_string(), status: f["status"].as_str().unwrap_or("").to_string(), added: f["additions"].as_u64().unwrap_or(0), removed: f["deletions"].as_u64().unwrap_or(0) })
+        .map(|f| File {
+            name: f["filename"].as_str().unwrap_or("").to_string(),
+            status: f["status"].as_str().unwrap_or("").to_string(),
+            added: f["additions"].as_u64().unwrap_or(0),
+            removed: f["deletions"].as_u64().unwrap_or(0),
+            patch: f["patch"].as_str().unwrap_or("").to_string(),
+        })
         .collect();
     let comments_out = comments
         .as_array()
@@ -542,6 +710,8 @@ fn github_detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &V
         checks: checks_out,
         reviews: reviews_out,
         files: files_out,
+        labels,
+        avatars,
         ..Detail::default()
     }
 }
