@@ -275,7 +275,7 @@ DICT.pt = {
   "Italic (Ctrl+I)": "Itálico (Ctrl+I)",
   "Job": "Cargo",
   "Join": "Entrar",
-  "Join the meeting in the browser": "Entrar na reunião pelo navegador",
+  "Join the meeting": "Entrar na reunião",
   "Keyboard shortcuts": "Atalhos de teclado",
   "Language": "Idioma",
   "Later today · {0}": "Hoje mais tarde · {0}",

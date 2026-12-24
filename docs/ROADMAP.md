@@ -141,12 +141,6 @@ screen lives in memory.
   they decline, nobody answers), being called (it rings here and on the
   other Teams, answering stops the others, declining, they give up), and
   what comes when a third person joins or they turn a camera on.
-- **Nine cameras, in a real meeting (the user arranges it).** The offer
-  asks for nine lines (it was four), a camera keeps its line while it is
-  on, and the one shown big comes sharper. Tried only with made-up
-  people (`bench/shot.py --scene call`, `FAKECALL_CAMERAS=11` with
-  `bench/fakecall.py`): see in a meeting with five cameras or more that
-  they all come in, and the CPU it takes.
 - **The test call, by ear (the user).** `ttuyrmsh call --test` calls
   Teams' test bot: tried with a tone (2026-12-17), the bot's greeting
   and our tone came back. Try it with your microphone and headphones

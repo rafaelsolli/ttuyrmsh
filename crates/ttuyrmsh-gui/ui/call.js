@@ -18,7 +18,7 @@ const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
 async function joinCall(what, title, orElse) {
   if (!callInApp()) return orElse();
   if (callOn) return toast(t("You are in a call already"));
-  startCall({ title });
+  startCall({ title, what });
   try {
     await invoke("call_join", { url: what, mic: false });
   } catch (e) {
@@ -37,6 +37,21 @@ function callFailed(why) {
   callOn = null;
   drawCall();
   toast(why);
+}
+
+// a meeting chat's Join: not in the chat of the meeting we are in (joined by
+// its chat's id, or by a link that has it)
+function inCallOf(c) {
+  if (!callOn || !callOn.what || !c) return false;
+  let what = callOn.what;
+  try {
+    what = decodeURIComponent(what);
+  } catch {}
+  return what.toLowerCase().includes(c.id.toLowerCase());
+}
+function drawJoin() {
+  $("join").hidden = !info.meeting || inCallOf(current);
+  $("join").disabled = !!callOn;
 }
 
 // a 1:1 chat's phone: it rings there at once
@@ -191,6 +206,7 @@ function drawCall() {
   document.body.classList.toggle("call-on", !!callOn);
   document.body.classList.toggle("call-one", !!(callOn && callOn.person));
   drawCallButton();
+  drawJoin();
   if (!callOn) return;
   $("call-title").textContent = callOn.title || t("Meeting");
   $("call-state").textContent = callOn.since ? callTime(Date.now() - callOn.since) : callOn.step;

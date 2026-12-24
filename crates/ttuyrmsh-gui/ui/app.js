@@ -1143,7 +1143,7 @@ function loadInfo(c) {
     if (current !== c) return;
     const had = info.pinned;
     info = { pinned: new Set(i.pinned), members: i.members, meeting: i.meeting, horizons: i.horizons };
-    $("join").hidden = !i.meeting;
+    drawJoin();
     $("people-n").textContent = c.kind === "group" || c.kind === "meeting" ? String(i.members.length || "") : "";
     msgs.forEach((m, k) => (info.pinned.has(String(m.id)) !== had.has(String(m.id))) && redraw(k));
     drawSeen();
@@ -5847,7 +5847,8 @@ function redrawEcho(chat, echo) {
 }
 
 $("join").addEventListener("click", () => {
-  if (current) invoke("join", { conv: current.id }).catch((e) => toast(t("Couldn't join: {0}", { 0: e })));
+  const c = current;
+  if (c) joinCall(c.id, c.title, () => invoke("join", { conv: c.id }).catch((e) => toast(t("Couldn't join: {0}", { 0: e }))));
 });
 
 // ---- start -----------------------------------------------------------------

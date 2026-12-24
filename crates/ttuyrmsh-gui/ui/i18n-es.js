@@ -275,7 +275,7 @@ DICT.es = {
   "Italic (Ctrl+I)": "Cursiva (Ctrl+I)",
   "Job": "Puesto",
   "Join": "Unirse",
-  "Join the meeting in the browser": "Unirse a la reunión en el navegador",
+  "Join the meeting": "Unirse a la reunión",
   "Keyboard shortcuts": "Métodos abreviados de teclado",
   "Language": "Idioma",
   "Later today · {0}": "Hoy más tarde · {0}",
