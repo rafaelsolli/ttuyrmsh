@@ -122,7 +122,8 @@ pub fn viewing(conv: Option<String>, focused: bool) {
 }
 
 /// Someone is calling us (the push ring): a notification (unless they are
-/// all off, or Do not disturb), and the page offers to answer in Teams web.
+/// all off, or Do not disturb), and the page offers to answer here, or in Teams web
+/// when calls don't run here.
 pub fn ringing(h: &AppHandle, call: &ttuyrmsh_core::trouter::IncomingCall) {
     use tauri::Emitter;
     let app = h.state::<App>();
@@ -130,10 +131,15 @@ pub fn ringing(h: &AppHandle, call: &ttuyrmsh_core::trouter::IncomingCall) {
     let kind = if call.video { "video call" } else { "call" };
     let quiet = PREFS.lock().map(|p| p.chats == "off" || p.dnd).unwrap_or(false);
     if on() && !quiet {
-        desktop_alert(&format!("📞 {name} is calling you"), &format!("{kind} · answer in Teams"));
+        desktop_alert(&format!("📞 {name} is calling you"), &format!("{kind} · answer in ttuyrmsh or in Teams"));
     }
     let conv = (!call.group).then(|| ttuyrmsh_core::chatsvc::one_on_one_id(&app.me, &call.from));
-    let _ = h.emit("ring", serde_json::json!({ "name": name, "video": call.video, "conv": conv }));
+    let (h, call) = (h.clone(), call.clone());
+    // off the push's task: starting the program that takes the ring blocks
+    std::thread::spawn(move || {
+        let id = crate::calls::ring(&h, &call.payload);
+        let _ = h.emit("ring", serde_json::json!({ "id": id, "name": name, "mri": call.from, "video": call.video, "conv": conv }));
+    });
 }
 
 /// A new message came: notify when it is news.

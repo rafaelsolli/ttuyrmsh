@@ -1,6 +1,8 @@
 "use strict";
-// A meeting's call in the app, our camera too: the TUI's program runs it
-// (calls.rs). It shows in the right column, in the calendar's place (Tasks
+// Calls in the app: a meeting's, our camera too, and 1:1 ones (sound only:
+// the phone in a chat's head calls; one that rings shows on top of the
+// right column, to answer or decline). The TUI's program runs them:
+// calls.rs. The call shows in the right column, in the calendar's place (Tasks
 // stay below; the column's edge drags it wider): the others' cameras (nine
 // at most) in a grid as big as the pane fits, everyone else small tiles
 // below; the one you click big above the others; who waits in the lobby (let them in); the camera, the microphone
@@ -9,36 +11,138 @@
 
 let callOn = null; // { title, since, step, muted, camera, lobby: [], people: [], focus }
 let callCan = false;
-if (LIVE) invoke("call_available").then((v) => (callCan = v)).catch(() => {});
+if (LIVE) invoke("call_available").then((v) => ((callCan = v), drawCallButton())).catch(() => {});
 const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
 
 // what: a join link, or a meeting chat's id; title: what the pane says
 async function joinCall(what, title, orElse) {
   if (!callInApp()) return orElse();
   if (callOn) return toast(t("You are in a call already"));
-  callOn = { title, since: 0, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: t("Connecting…") };
-  if (!agenda.open) setAgenda(true);
-  drawCall();
-  drawCallTiles();
+  startCall({ title });
   try {
     await invoke("call_join", { url: what, mic: false });
   } catch (e) {
-    callOn = null;
-    drawCall();
-    toast(t("Couldn't join: {0}", { 0: e }));
+    callFailed(t("Couldn't join: {0}", { 0: e }));
   }
 }
 
+function startCall(what) {
+  callOn = { since: 0, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: t("Connecting…"), ...what };
+  if (!agenda.open) setAgenda(true);
+  drawCall();
+  drawCallTiles();
+}
+
+function callFailed(why) {
+  callOn = null;
+  drawCall();
+  toast(why);
+}
+
+// a 1:1 chat's phone: it rings there at once
+const canCall = (c) => callInApp() && !!c && c.kind === "one" && c.key.startsWith("8:orgid:");
+function drawCallButton() {
+  $("call-person").hidden = !canCall(current);
+  $("call-person").disabled = !!callOn;
+}
+$("call-person").title = t("Call");
+$("call-person").addEventListener("click", async () => {
+  const c = current;
+  if (!canCall(c) || callOn) return;
+  startCall({ title: c.title, person: c.key, muted: false, people: [{ mri: c.key, name: c.title }] });
+  try {
+    await invoke("call_person", { conv: c.id });
+  } catch (e) {
+    callFailed(t("Couldn't call: {0}", { 0: e }));
+  }
+});
+
+// not answered here: Teams web is a click away
+function ringInTeams(r) {
+  toast(r.video ? t("📞 {0} is calling you (video): answer in Teams", { 0: r.name }) : t("📞 {0} is calling you: answer in Teams", { 0: r.name }));
+  const tt = $("toast");
+  if (r.conv && tt) {
+    tt.style.cursor = "pointer";
+    tt.onclick = () => {
+      tt.hidden = true;
+      tt.onclick = null;
+      invoke("open_url", { url: "https://teams.microsoft.com/l/chat/" + encodeURIComponent(r.conv) + "/0" }).catch(() => {});
+    };
+  }
+}
+
+// how a ring stops when all is well; else it couldn't be taken here
+const RING_ENDS = ["declined", "no answer", "not available", "cancelled", "answered elsewhere", "forwarded", "they hung up", "hung up"];
+const rings = new Map(); // who calls us now: ring number → { r, card }
+const ringsOver = new Map(); // ring number → why it stopped
+listen("ring", ({ payload: r }) => {
+  if (!r.id || !callInApp()) return ringInTeams(r);
+  // it may have stopped before its card came
+  if (ringsOver.has(r.id)) return RING_ENDS.includes(ringsOver.get(r.id)) || ringInTeams(r);
+  const card = el("div", "ring-card");
+  const text = el("div", "ring-text");
+  text.append(el("b", null, r.name), el("span", null, callOn ? t("is calling you · answering leaves this call") : t("is calling you")));
+  const button = (cls, name, title, act) => {
+    const b = el("button", "call-btn " + cls);
+    b.title = title;
+    b.setAttribute("aria-label", title);
+    b.append(icon(name));
+    b.addEventListener("click", act);
+    return b;
+  };
+  card.append(
+    avatar(r.name || "?", "one", null, r.mri, true),
+    text,
+    button("leave", "phone-x", t("Decline"), () => {
+      endRing(r.id);
+      invoke("call_decline", { ring: r.id }).catch(() => {});
+    }),
+    button("answer", "phone", t("Answer the call"), async () => {
+      endRing(r.id);
+      try {
+        // the call we are in ends first, and its pane with it
+        await invoke("call_answer", { ring: r.id });
+        startCall({ title: r.name, person: r.mri, muted: false, people: [{ mri: r.mri, name: r.name }] });
+      } catch (e) {
+        toast(t("Couldn't answer: {0}", { 0: e }));
+      }
+    }),
+  );
+  rings.set(r.id, { r, card });
+  $("rings").append(card);
+  if (!agenda.open) setAgenda(true);
+});
+// takes its card away: the ring, if it still showed
+function endRing(id, why = "") {
+  ringsOver.set(id, why);
+  const ring = rings.get(id);
+  ring?.card.remove();
+  rings.delete(id);
+  return ring && ring.r;
+}
+listen("ring-end", ({ payload: { id, why } }) => {
+  // declined here: its card is gone already
+  const r = endRing(id, why);
+  if (!r) return;
+  if (why === "answered elsewhere") toast(t("Answered on another device"));
+  else if (!RING_ENDS.includes(why)) ringInTeams(r);
+});
+
 const CALL_STEPS = {
   connecting: "Connecting…", "joining the meeting": "Joining…", "in the lobby: someone must let you in": "In the lobby: waiting to be let in",
-  "the connection was lost": "Connection lost",
+  "the connection was lost": "Connection lost", calling: "Calling…", ringing: "Ringing…", answering: "Answering…",
+};
+// how a 1:1 ends
+const CALL_ENDS = {
+  declined: "They declined the call", "no answer": "No answer", "not available": "They aren't available now", "they hung up": "The call ended",
+  "answered elsewhere": "Answered on another device", cancelled: "The call ended", forwarded: "The call was forwarded",
 };
 
 listen("call", ({ payload: e }) => {
   if (!callOn) return;
   if (e.type === "picture") return showPicture(e.line, e.jpeg);
   if (e.type === "step") {
-    if (e.text === "in the meeting") {
+    if (e.text === "in the meeting" || e.text === "in the call") {
       callOn.since = Date.now();
       callOn.step = "";
     } else if (CALL_STEPS[e.text]) callOn.step = t(CALL_STEPS[e.text]);
@@ -76,7 +180,7 @@ listen("call", ({ payload: e }) => {
     callPictures.clear();
     callOwners.clear();
     callLooked = "";
-    toast(why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
+    toast(CALL_ENDS[why] ? t(CALL_ENDS[why]) : why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
   drawCall();
 });
@@ -85,6 +189,8 @@ listen("call", ({ payload: e }) => {
 function drawCall() {
   $("callpane").hidden = !callOn;
   document.body.classList.toggle("call-on", !!callOn);
+  document.body.classList.toggle("call-one", !!(callOn && callOn.person));
+  drawCallButton();
   if (!callOn) return;
   $("call-title").textContent = callOn.title || t("Meeting");
   $("call-state").textContent = callOn.since ? callTime(Date.now() - callOn.since) : callOn.step;

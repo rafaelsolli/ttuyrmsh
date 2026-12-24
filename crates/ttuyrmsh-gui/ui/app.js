@@ -2421,6 +2421,7 @@ async function drawSub(c) {
   const sub = $("conv-sub");
   sub.replaceChildren();
   $("conv-title").title = "";
+  drawCallButton();
   if (!LIVE) return;
   if (c.kind === "one" && c.key.startsWith("8:")) {
     const p = (await invoke("presence", { mris: [c.key] }).catch(() => ({})))[c.key];
@@ -4892,19 +4893,6 @@ if (LIVE) {
   }).catch(() => {});
   setInterval(drawMeetbar, 60e3);
 }
-
-listen("ring", ({ payload: { name, video, conv } }) => {
-  toast(video ? t("📞 {0} is calling you (video): answer in Teams", { 0: name }) : t("📞 {0} is calling you: answer in Teams", { 0: name }));
-  const tt = $("toast");
-  if (conv && tt) {
-    tt.style.cursor = "pointer";
-    tt.onclick = () => {
-      tt.hidden = true;
-      tt.onclick = null;
-      invoke("open_url", { url: "https://teams.microsoft.com/l/chat/" + encodeURIComponent(conv) + "/0" }).catch(() => {});
-    };
-  }
-});
 
 listen("presence", ({ payload: got }) => {
   for (const [m, p] of Object.entries(got)) presences.set(m, p);

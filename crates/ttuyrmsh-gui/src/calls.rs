@@ -1,18 +1,25 @@
 //! Calls in the GUI: the TUI's program runs the call (`ttuyrmsh call
-//! --meeting <link> --events`), a process of its own, so the media stack
-//! (WebRTC) is loaded only while a call runs and never in the GUI. Its
-//! news come as JSON lines, emitted to the page as `call`; the page's asks
-//! go back as words (mute, camera, screen, admit, look, hangup). The GUI closing closes its
-//! input: the call hangs up.
+//! --meeting <link> --events`, or `--to`, or `--ring` for one that rings
+//! here), a process of its own, so the media stack (WebRTC) is loaded only
+//! while a call runs and never in the GUI. Its news come as JSON lines,
+//! emitted to the page as `call`; the page's asks go back as words (mute,
+//! camera, screen, admit, look, hangup). The GUI closing closes its input:
+//! the call hangs up (one still ringing goes on ringing elsewhere).
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, Emitter};
 
 /// The running call's input, while one runs.
 static RUNNING: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+/// Calls ringing here: each one's input, and whether we took it (its news
+/// are then the running call's).
+static RINGS: Mutex<BTreeMap<u64, (ChildStdin, Arc<AtomicBool>)>> = Mutex::new(BTreeMap::new());
 
 /// Whether the program next to us can run calls (built with them).
 #[tauri::command(async)]
@@ -23,43 +30,138 @@ pub fn call_available() -> bool {
         let mut cmd = Command::new(exe);
         cmd.args(["call", "--help"]).stdin(Stdio::null()).stderr(Stdio::null());
         ttuyrmsh_core::system::no_window(&mut cmd);
-        cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--camera-off"))
+        cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--ring"))
     })
+}
+
+/// Starts `ttuyrmsh call <args> --events`: its input, and each of its news
+/// to `news`; None once it ended.
+fn start(args: &[&str], mut news: impl FnMut(Option<serde_json::Value>) + Send + 'static) -> Result<ChildStdin, String> {
+    let exe = crate::claude::tui_exe().ok_or("the ttuyrmsh program (it runs calls) isn't installed")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("call").args(args).arg("--events");
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    ttuyrmsh_core::system::no_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("starting the call: {e}"))?;
+    let input = child.stdin.take().ok_or("the call has no input")?;
+    let out = child.stdout.take().ok_or("the call has no output")?;
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(v) = serde_json::from_str(&line) {
+                news(Some(v));
+            }
+        }
+        let _ = child.wait();
+        news(None);
+    });
+    Ok(input)
+}
+
+/// The running call's news, to the page.
+fn tell(h: &AppHandle, v: Option<serde_json::Value>) {
+    let over = v.is_none();
+    let _ = h.emit("call", v.unwrap_or_else(|| serde_json::json!({ "type": "exit" })));
+    // after its last word: the next call (one just answered) starts clean
+    if over {
+        if let Ok(mut r) = RUNNING.lock() {
+            *r = None;
+        }
+    }
+}
+
+fn run(h: AppHandle, args: &[&str]) -> Result<(), String> {
+    let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
+    if running.is_some() {
+        return Err("you are in a call already".into());
+    }
+    *running = Some(start(args, move |v| tell(&h, v))?);
+    Ok(())
 }
 
 /// Joins the meeting of `url`, the microphone on if `mic`.
 #[tauri::command]
 pub fn call_join(h: AppHandle, url: String, mic: bool) -> Result<(), String> {
-    let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
-    if running.is_some() {
-        return Err("you are in a call already".into());
-    }
-    let exe = crate::claude::tui_exe().ok_or("the ttuyrmsh program (it runs calls) isn't installed")?;
-    let mut cmd = Command::new(exe);
     // video in (the others' cameras) and our camera ready, off until asked
-    cmd.args(["call", "--meeting", &url, "--events", "--video", "--camera", "--camera-off"]);
+    let mut args = vec!["--meeting", &url, "--video", "--camera", "--camera-off"];
     if mic {
-        cmd.arg("--mic");
+        args.push("--mic");
     }
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    ttuyrmsh_core::system::no_window(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("starting the call: {e}"))?;
-    *running = child.stdin.take();
-    let out = child.stdout.take().ok_or("the call has no output")?;
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(out).lines() {
-            let Ok(line) = line else { break };
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                let _ = h.emit("call", v);
+    run(h, &args)
+}
+
+/// Calls the other one of the 1:1 chat `conv`: it rings there at once.
+#[tauri::command]
+pub fn call_person(h: AppHandle, conv: String) -> Result<(), String> {
+    if ttuyrmsh_core::chatsvc::one_on_one_members(&conv).is_none() {
+        return Err("only a 1:1 chat can be called".into());
+    }
+    run(h, &["--to", &conv])
+}
+
+/// Someone calls us: a process takes hold of the ring, so it can be
+/// answered here and we know when it stops (`ring-end`, with why). The
+/// ring's number; none when calls don't run here.
+pub fn ring(h: &AppHandle, payload: &serde_json::Value) -> Option<u64> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    if !call_available() {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let taken = Arc::new(AtomicBool::new(false));
+    let (h, ours) = (h.clone(), taken.clone());
+    let mut why = String::new();
+    // held until it is kept: a call that ends at once is taken away after
+    let mut rings = RINGS.lock().ok()?;
+    let mut input = start(&["--ring"], move |v| {
+        if ours.load(Ordering::SeqCst) {
+            return tell(&h, v);
+        }
+        match v {
+            Some(v) if v["type"] == "ended" => why = v["why"].as_str().unwrap_or_default().to_string(),
+            Some(_) => {}
+            None => {
+                if let Ok(mut r) = RINGS.lock() {
+                    r.remove(&id);
+                }
+                let _ = h.emit("ring-end", serde_json::json!({ "id": id, "why": why }));
             }
         }
-        let code = child.wait().ok().and_then(|s| s.code());
-        if let Ok(mut r) = RUNNING.lock() {
-            *r = None;
+    })
+    .ok()?;
+    writeln!(input, "{payload}").and_then(|_| input.flush()).ok()?;
+    rings.insert(id, (input, taken));
+    Some(id)
+}
+
+/// Takes the call that rings, leaving the one we are in first.
+#[tauri::command(async)]
+pub fn call_answer(ring: u64) -> Result<(), String> {
+    let _ = call_send("hangup".into());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
+        if running.is_none() {
+            let (mut input, taken) = RINGS.lock().map_err(|e| e.to_string())?.remove(&ring).ok_or("it stopped ringing")?;
+            taken.store(true, Ordering::SeqCst);
+            writeln!(input, "answer").and_then(|_| input.flush()).map_err(|e| e.to_string())?;
+            *running = Some(input);
+            return Ok(());
         }
-        let _ = h.emit("call", serde_json::json!({ "type": "exit", "code": code }));
-    });
-    Ok(())
+        drop(running);
+        if std::time::Instant::now() > until {
+            return Err("the other call did not end".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Refuses it: it stops ringing everywhere.
+#[tauri::command]
+pub fn call_decline(ring: u64) -> Result<(), String> {
+    let mut rings = RINGS.lock().map_err(|e| e.to_string())?;
+    let (input, _) = rings.get_mut(&ring).ok_or("it stopped ringing")?;
+    writeln!(input, "decline").and_then(|_| input.flush()).map_err(|e| e.to_string())
 }
 
 /// An ask of the running call: "mute", "camera", "screen" (on/off), "admit",

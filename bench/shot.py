@@ -446,6 +446,26 @@ SCENES = {
   return true;
 })()
 """,
+    # someone calls us, and a 1:1 call under way
+    "ring": """
+(async () => {
+  callCan = true;
+  drawCallButton();
+  window.__emit("ring", { id: 1, name: "Ana Souza", mri: "8:orgid:p0", video: false, conv: null });
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""",
+    "callone": """
+(async () => {
+  callCan = true;
+  startCall({ title: "Ana Souza", person: "8:orgid:p0", muted: false, people: [{ mri: "8:orgid:p0", name: "Ana Souza" }] });
+  window.__emit("call", { type: "step", text: "ringing" });
+  window.__emit("ring", { id: 2, name: "Bia Lima", mri: "8:orgid:p1", video: false, conv: null });
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""",
     # a group's picture: Teams' "Change avatar"
     "grouppic": 'groupPicture(current)',
     # a poll, made by hand as Polls' dialog

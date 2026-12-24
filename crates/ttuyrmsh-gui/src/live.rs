@@ -970,7 +970,7 @@ async fn push(h: AppHandle, b: Arc<Backend>) {
                 let _ = h.emit("presence", rows);
             }
             Push::Event(body) if trouter::incoming_call(&body).is_some() => {
-                if let Some(c) = trouter::incoming_call(&body) {
+                if let Some(c) = trouter::incoming_call(&body).filter(trouter::first_ring) {
                     crate::alerts::ringing(&h, &c);
                 }
             }
