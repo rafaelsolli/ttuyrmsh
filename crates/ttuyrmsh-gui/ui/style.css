@@ -158,6 +158,17 @@ body.meeting-on { padding-top: 36px; }
   padding: 2px 12px; border-radius: 10px; border: 0; background: var(--brand); color: var(--on-brand);
 }
 .relogin:disabled { opacity: .7; cursor: default; }
+/* a new version of ttuyrmsh: there, and quiet */
+.newver {
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; font-weight: 600;
+  padding: 2px 10px 2px 8px; border-radius: 10px; background: var(--brand-bg); color: var(--brand);
+}
+.newver[hidden] { display: none; }
+.newver:hover { text-decoration: underline; }
+.newver .ico { width: 14px; height: 14px; }
+.upd-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 10px 0 4px; }
+.upd-bar span { display: block; height: 100%; background: var(--brand); }
+.upd-btns { display: flex; gap: 8px; margin: 12px 0 4px; }
 /* measured on Teams web: 664 px, centred, #fafafa, the magnifier in
    from the left */
 .search {

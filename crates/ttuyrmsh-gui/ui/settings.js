@@ -539,9 +539,7 @@ const SECTION_BODY = {
     return [group(t("Keyboard shortcuts"), null, tbl)];
   },
   about: () => {
-    const v = el("p", null, "…");
-    invoke("about").then((a) => (v.textContent = t("Version {0}", { 0: a.version }))).catch(() => {});
-    return [group("ttuyrmsh", t("A light Teams client: chats, calendar and people, from the same core as the terminal app."), v)];
+    return [group("ttuyrmsh", t("A light Teams client: chats, calendar and people, from the same core as the terminal app.")), updatesGroup()];
   },
 };
 

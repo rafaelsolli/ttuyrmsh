@@ -19,4 +19,6 @@ done
 ttuyrmsh --version
 ttuyrmsh call --help | grep -q -- --camera-off || { echo "built without calls"; bad=1; }
 ttuyrmsh call --check || bad=1
+# and it updates itself through apt (root here: no password asked)
+ttuyrmsh update --file "$1" > /dev/null || { echo "the package does not update itself"; bad=1; }
 exit $bad

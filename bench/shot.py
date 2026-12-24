@@ -108,6 +108,8 @@ MOCK = """
   const invoke = async (cmd, a = {}) => {
     switch (cmd) {
       case "chats": return data.chats;
+      case "update_status": case "update_check": return { current: "0.1.0", new: window.__NEW ? { version: "0.2.0", page: "https://example.com" } : null, auto: true, checked_ms: Date.now(), installs: true };
+      case "update_install": return new Promise((r) => setTimeout(r, 300));
       case "mail_folders": return [
         { id: "F-inbox", name: "Caixa de Entrada", well_known: "inbox", unread: 2, total: 9, depth: 0 },
         { id: "F-follow", name: "⏰ Acompanhar", well_known: null, unread: 0, total: 30, depth: 1 },
@@ -619,7 +621,7 @@ SCENES = {
   await new Promise((r) => setTimeout(r, 1800));
   { const h = document.querySelector('[data-sec="mail:F-inbox"]'); if (h.classList.contains('shut')) h.click(); }
   await new Promise((r) => setTimeout(r, 300));
-  document.querySelector("#chats .chat.mail").click();
+  document.querySelector("#mail-list .chat.mail").click();
   await new Promise((r) => setTimeout(r, 300));
   return true;
 })()
@@ -642,6 +644,9 @@ SCENES = {
 """,
     "settings": """
 (async () => { closeMention(); openSettings("look"); return true; })()
+""",
+    "update": """
+(async () => { closeMention(); window.__NEW = true; updSet({ status: await invoke("update_status") }); openSettings("about"); return true; })()
 """,
     "notify": """
 (async () => { closeMention(); openSettings("chats"); return true; })()
@@ -758,7 +763,16 @@ def main():
     ap.add_argument("--clip", help="x0,y0,x1,y1: only this part")
     ap.add_argument("--js", help="more script to run after the scene")
     ap.add_argument("--mouse", help="x,y: the mouse there (hover), or x,y,click")
+    ap.add_argument("--scale", type=float, default=1, help="pixels per CSS pixel in the picture")
+    ap.add_argument("--words", help="a JSON file of {made-up words: others}: the fixtures in another language (site/words-en.json)")
     a = ap.parse_args()
+    # longest first: a sentence before the words in it
+    words = sorted(json.load(open(a.words)).items(), key=lambda w: -len(w[0])) if a.words else []
+
+    def said(js):
+        for x, y in words:
+            js = js.replace(x, y)
+        return js
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -786,13 +800,13 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         proc, ws = chrome(profile, a.width, a.height)
         try:
-            ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.__errs = []; addEventListener('error', (e) => __errs.push(e.message + ' at ' + e.lineno)); addEventListener('unhandledrejection', (e) => __errs.push(String(e.reason)));\n" + f"localStorage.setItem('agenda', '{0 if a.no_agenda else 1}'); localStorage.setItem('lang', '{a.lang}'); localStorage.setItem('theme', '{a.theme}');\n" + MOCK.replace("__DATA__", json.dumps({"chats": chats, "messages": messages}))})
+            ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.__errs = []; addEventListener('error', (e) => __errs.push(e.message + ' at ' + e.lineno)); addEventListener('unhandledrejection', (e) => __errs.push(String(e.reason)));\n" + f"localStorage.setItem('agenda', '{0 if a.no_agenda else 1}'); localStorage.setItem('lang', '{a.lang}'); localStorage.setItem('theme', '{a.theme}');\n" + said(MOCK.replace("__DATA__", json.dumps({"chats": chats, "messages": messages}, ensure_ascii=False)))})
             ws.call("Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/index.html"})
             time.sleep(1)
-            ws.js(SCENE)
+            ws.js(said(SCENE))
             time.sleep(0.5)
             if a.scene:
-                ws.js(SCENES[a.scene])
+                ws.js(said(SCENES[a.scene]))
                 time.sleep(0.3)
             if a.js:
                 r = ws.js(a.js)
@@ -809,10 +823,8 @@ def main():
             errs = ws.js("window.__errs")
             if errs:
                 print("page errors:", *errs, sep="\n  ", file=sys.stderr)
-            p = {"format": "png"}
-            if a.clip:
-                x0, y0, x1, y1 = map(int, a.clip.split(","))
-                p["clip"] = {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1}
+            x0, y0, x1, y1 = map(int, a.clip.split(",")) if a.clip else (0, 0, *ws.js("[innerWidth, innerHeight]"))
+            p = {"format": "png", "clip": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": a.scale}}
             shot = ws.call("Page.captureScreenshot", p)
             open(a.out, "wb").write(base64.b64decode(shot["result"]["data"]))
             print(a.out)

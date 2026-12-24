@@ -14,6 +14,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # these copies may replace themselves by a newer one (core's update.rs)
+  TTUYRMSH_RELEASE: 1
 
 jobs:
   linux:
@@ -63,6 +65,13 @@ jobs:
           for v in 22.04 24.04; do
             docker run --rm -v "$PWD:/src:ro" "ubuntu:$v" sh /src/packaging/linux/check-deb.sh /src/dist/ttuyrmsh_amd64.deb
           done
+      - name: The .tar.gz updates itself in its folder
+        run: |
+          mkdir /tmp/mine && tar -xzf dist/ttuyrmsh-linux-x86_64.tar.gz -C /tmp/mine
+          echo old > /tmp/mine/ttuyrmsh/ttuyrmsh-gui
+          /tmp/mine/ttuyrmsh/ttuyrmsh update --file dist/ttuyrmsh-linux-x86_64.tar.gz
+          for p in ttuyrmsh ttuyrmsh-gui; do cmp "/tmp/mine/ttuyrmsh/$p" "dist/ttuyrmsh/$p"; done
+          /tmp/mine/ttuyrmsh/ttuyrmsh update --check
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -104,6 +113,19 @@ jobs:
           if ($help -notmatch "--camera-off") { throw "no calls" }
           & "$dir/ttuyrmsh.exe" call --check
           if ($LASTEXITCODE) { throw "the media stack doesn't start" }
+      - name: The installed one updates itself, while it runs
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA/ttuyrmsh"
+          # an agent's server, open meanwhile: its file can't be written over
+          $p = Start-Process "$dir/ttuyrmsh.exe" -ArgumentList "call", "--check" -PassThru
+          & "$dir/ttuyrmsh.exe" update --file dist/ttuyrmsh-setup.exe
+          if ($LASTEXITCODE) { throw "not updated" }
+          Get-ChildItem $dir
+          if (-not (Get-ChildItem "$dir/ttuyrmsh-*.old")) { throw "the running program was not put aside" }
+          if ((Get-FileHash "$dir/ttuyrmsh.exe").Hash -ne (Get-FileHash dist/ttuyrmsh/ttuyrmsh.exe).Hash) { throw "not the new program" }
+          & "$dir/ttuyrmsh.exe" update --check
+          if ($LASTEXITCODE) { throw "looking for a new version failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

@@ -17,6 +17,7 @@ pub mod notify;
 pub mod shared;
 pub mod system;
 pub mod tomd;
+pub mod update;
 pub mod worklists;
 
 pub use ttuyrmsh_teams::{

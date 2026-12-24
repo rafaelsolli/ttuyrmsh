@@ -105,10 +105,15 @@ def main():
     ap.add_argument("--status", dest="no_status", action="store_false", help="keep the status line")
     ap.add_argument("--bin", default=os.path.join(ROOT, "target", "fast", "ttuyrmsh"))
     ap.add_argument("--demo", default=os.path.join(ROOT, "target", "fast", "examples", "demo"))
+    ap.add_argument("--new-version", help="as if this version of ttuyrmsh were out")
     a = ap.parse_args()
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         subprocess.run([a.demo, home], check=True, stdout=subprocess.DEVNULL)
+        if a.new_version:
+            os.makedirs(f"{home}/config/ttuyrmsh", exist_ok=True)
+            with open(f"{home}/config/ttuyrmsh/update.json", "w") as f:
+                json.dump({"checked_ms": int(time.time() * 1000), "latest": {"version": a.new_version, "page": "https://example.com", "files": []}}, f)
         # TTUYRMSH_CALL_EXE: a made-up call (bench/fakecall.py)
         env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE", "FAKECALL_CAMERAS", "TTUYRMSH_FAKE_RING") if k in os.environ}
         env.update(HOME=home, TERM="xterm-256color", LANG="C.UTF-8", COLORTERM="truecolor",

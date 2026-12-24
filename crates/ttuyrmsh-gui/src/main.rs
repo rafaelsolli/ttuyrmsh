@@ -20,6 +20,7 @@ mod find;
 mod list;
 mod mail;
 mod storage;
+mod updates;
 mod panels;
 mod people;
 mod live;
@@ -953,6 +954,11 @@ fn main() {
             claude::frame_say,
             claude::frame_answer,
             claude::mail_frame_answer,
+            updates::update_status,
+            updates::update_check,
+            updates::update_auto,
+            updates::update_install,
+            updates::update_reopen,
             storage::storage,
             storage::storage_keep,
             storage::storage_compact,
@@ -1042,6 +1048,9 @@ fn main() {
             live::start(a.handle().clone());
             mail::start(a.handle().clone());
             storage::start(a.handle().clone());
+            if !offline {
+                updates::start(a.handle().clone());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

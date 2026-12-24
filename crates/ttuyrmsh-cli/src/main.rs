@@ -19,6 +19,43 @@ use ttuyrmsh_core::{auth, browser, html};
 mod inventory;
 mod tasks;
 
+/// `ttuyrmsh update`.
+async fn update(check: bool, auto: Option<String>, file: Option<std::path::PathBuf>) -> Result<()> {
+    use ttuyrmsh_core::update as up;
+    if let Some(a) = auto {
+        up::set_auto(a == "on")?;
+        println!("{}", if a == "on" { "looks for new versions once a day" } else { "looks for new versions only when you ask" });
+        return Ok(());
+    }
+    if let Some(f) = file {
+        tokio::task::spawn_blocking(move || up::install_file(&f, up::Ask::Terminal, false)).await??;
+        println!("installed");
+        return Ok(());
+    }
+    let s = up::check().await?;
+    let Some(r) = s.new else {
+        println!("ttuyrmsh {} is the latest version", s.current);
+        return Ok(());
+    };
+    println!("ttuyrmsh {} is out (this is {}) · {}", r.version, s.current, r.page);
+    if check {
+        std::process::exit(10);
+    }
+    if !s.installs {
+        println!("this copy was not installed from a download: get the new one at {}, or build it", up::PAGE);
+        return Ok(());
+    }
+    let tty = io::IsTerminal::is_terminal(&io::stderr());
+    up::install(&r, up::Ask::Terminal, false, |p| {
+        if tty {
+            eprint!("\rdownloading {p}%{}", if p == 100 { "\n" } else { "" });
+        }
+    })
+    .await?;
+    println!("installed: what is open now is still {}, open it again", s.current);
+    Ok(())
+}
+
 /// `ttuyrmsh signatures`.
 async fn signatures(
     http: &Client,
@@ -147,6 +184,18 @@ enum Cmd {
     Logout,
     /// Show who is logged in and where
     Whoami,
+    /// Install the new version of ttuyrmsh, if one is out (both programs)
+    Update {
+        /// Only say whether one is out (exit code 10 if so)
+        #[arg(long)]
+        check: bool,
+        /// Ask for new versions by itself once a day: on or off
+        #[arg(long, value_name = "on|off", value_parser = ["on", "off"], conflicts_with = "check")]
+        auto: Option<String>,
+        /// A package already downloaded, instead (checks no sum)
+        #[arg(long, hide = true, conflicts_with_all = ["check", "auto"])]
+        file: Option<std::path::PathBuf>,
+    },
     /// List chats (1:1, group, meeting), most recent first
     Chats {
         /// Also show channels and system threads
@@ -457,6 +506,7 @@ async fn main() -> Result<()> {
             println!("session removed");
             Ok(())
         }
+        Cmd::Update { check, auto, file } => update(check, auto, file).await,
         Cmd::Whoami => {
             let s = load(&http).await?;
             println!("{} ({})", s.display_name, s.me);

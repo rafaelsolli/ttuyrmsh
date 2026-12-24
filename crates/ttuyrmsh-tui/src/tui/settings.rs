@@ -1,4 +1,4 @@
-//! F5: Teams' and Outlook's own settings, as the app's settings show them
+//! F5: ttuyrmsh's version and its updates; Teams' and Outlook's own settings, as the app's settings show them
 //! (docs/settings-sync.md): read from each, and a change written to it
 //! (so it holds in Teams and Outlook too). Only what is on or off, or a
 //! choice of a few; the rest (automatic replies, rules, the sender lists)
@@ -11,6 +11,9 @@ use ttuyrmsh_core::mail::Sign;
 use ttuyrmsh_core::signatures::{self as sg, Card, Signatures};
 use ttuyrmsh_core::teams_settings::TeamsSettings;
 
+/// ttuyrmsh's own rows, at the top.
+const OWN: &str = "ttuyrmsh";
+
 /// Where a setting is kept: Teams' key, or Outlook's part and field.
 #[derive(Clone, PartialEq, Debug)]
 enum Where {
@@ -22,6 +25,10 @@ enum Where {
     SigNew,
     /// one of yours (d deletes it)
     Sig(String),
+    /// ttuyrmsh's own version: ask, or install the new one
+    Version,
+    /// ask for new versions once a day
+    VersionAuto,
 }
 
 /// A setting's value: on or off, or one of its choices (value, words).
@@ -144,7 +151,7 @@ fn rows(teams: Option<&TeamsSettings>, o: &OutlookSettings, sigs: Option<&Signat
 impl App {
     /// F5: the settings, read from Teams and Outlook.
     pub(super) fn open_settings(&mut self) {
-        self.settings = Some(Settings { rows: Vec::new(), sel: 0, loading: true, errors: Vec::new(), card: None, confirm: None });
+        self.settings = Some(Settings { rows: self.version_rows(), sel: 0, loading: true, errors: Vec::new(), card: None, confirm: None });
         self.load_settings();
     }
 
@@ -169,6 +176,71 @@ impl App {
         });
     }
 
+    fn version_rows(&self) -> Vec<Row> {
+        let u = &self.update;
+        let now = u.current;
+        let (label, act) = match (&self.updated, &self.updating, &u.new) {
+            (Some(v), ..) => (format!("Version {v} is installed: quit and open it again"), ""),
+            (_, Some(how), _) => (how.clone(), ""),
+            (_, _, Some(r)) => (format!("Version {now} · {} is out", r.version), if u.installs { "Enter installs it" } else { "Enter opens the page" }),
+            _ if u.checked_ms > 0 => (format!("Version {now} · the latest"), "Enter looks again"),
+            _ => (format!("Version {now}"), "Enter looks for a new one"),
+        };
+        vec![
+            Row { group: OWN, label, at: Where::Version, val: Val::Act(act) },
+            Row { group: OWN, label: "Look for new versions once a day".into(), at: Where::VersionAuto, val: Val::On(u.auto) },
+        ]
+    }
+
+    /// ttuyrmsh's own rows drawn again, the open settings' others kept.
+    pub(super) fn own_settings(&mut self) {
+        let own = self.version_rows();
+        if let Some(s) = self.settings.as_mut() {
+            s.rows.splice(..s.rows.iter().take_while(|r| r.group == OWN).count(), own);
+        }
+    }
+
+    /// Enter on the version: the new one installed, or asked for.
+    fn version_key(&mut self) {
+        if self.updating.is_some() || self.updated.is_some() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let Some(r) = self.update.new.clone() else {
+            self.status = "asking GitHub for a new version…".into();
+            tokio::spawn(async move {
+                let said = match update::check().await {
+                    Ok(s) => {
+                        let said = s.new.as_ref().map_or_else(|| "this is the latest version".to_string(), |r| format!("ttuyrmsh {} is out", r.version));
+                        let _ = tx.send(Msg::Update(s));
+                        said
+                    }
+                    Err(e) => format!("could not look for a new version: {e:#}"),
+                };
+                let _ = tx.send(Msg::Status(said));
+            });
+            return;
+        };
+        if !self.update.installs {
+            self.status = match ttuyrmsh_core::system::open_url(update::PAGE) {
+                Ok(()) => "this copy was not installed from a download: the page is in your browser".into(),
+                Err(_) => format!("get it at {}", update::PAGE),
+            };
+            return;
+        }
+        self.updating = Some("Downloading…".into());
+        self.own_settings();
+        tokio::spawn(async move {
+            let t = tx.clone();
+            let say = move |p: u8| {
+                let _ = t.send(Msg::Updating(if p < 100 { format!("Downloading… {p}%") } else { "Installing…".into() }));
+            };
+            // never sudo here: the terminal is ours, it can't ask in it
+            let res = update::install(&r, update::Ask::Desktop, false, say).await.map(|_| r.version);
+            let _ = tx.send(Msg::Updated(res));
+        });
+    }
+
     pub(super) fn on_settings(&mut self, teams: Result<TeamsSettings>, outlook: OutlookSettings, sigs: Option<Signatures>) {
         let Some(s) = self.settings.as_mut() else { return };
         let mut errors = outlook.errors.clone();
@@ -176,7 +248,8 @@ impl App {
             errors.insert(0, format!("Teams: {e:#}"));
         }
         let label = s.rows.get(s.sel).map(|r| r.label.clone());
-        s.rows = rows(teams.as_ref().ok(), &outlook, sigs.as_ref());
+        s.rows.retain(|r| r.group == OWN);
+        s.rows.extend(rows(teams.as_ref().ok(), &outlook, sigs.as_ref()));
         s.sel = label.and_then(|l| s.rows.iter().position(|r| r.label == l)).unwrap_or(0);
         s.loading = false;
         s.errors = errors;
@@ -193,6 +266,7 @@ impl App {
             s.confirm = None;
         }
         match (k.code, on) {
+            (KeyCode::Enter | KeyCode::Char(' '), Some(Where::Version)) => return self.version_key(),
             (KeyCode::Enter, Some(Where::SigNew)) => {
                 let mut values = vec![String::new(); CARD.len()];
                 values[8] = "#0a66c2".into();
@@ -274,6 +348,13 @@ impl App {
             }
             Val::Names(..) | Val::Act(_) => return,
         };
+        if let (Where::VersionAuto, Some(on)) = (&row.at, value.as_bool()) {
+            self.update.auto = on;
+            if let Err(e) = update::set_auto(on) {
+                self.status = format!("not saved: {e:#}");
+            }
+            return;
+        }
         let (at, label) = (row.at.clone(), row.label.clone());
         self.status = format!("{label}: saving…");
         let (b, tx) = (self.backend.clone(), self.tx.clone());
@@ -481,7 +562,7 @@ impl App {
         let body = h.saturating_sub(3) as usize;
         let top = at_sel.saturating_sub(body.saturating_sub(3)).min(lines.len().saturating_sub(body));
         let block = Block::bordered()
-            .title(" Settings · Teams and Outlook (saved there too) ")
+            .title(" Settings · Teams' and Outlook's are saved there too ")
             .title_bottom(Line::styled(" ↑↓ move · Space/Enter switch · ←→ choose · Esc close ", dim));
         f.render_widget(Clear, r);
         f.render_widget(Paragraph::new(lines.into_iter().skip(top).collect::<Vec<_>>()).block(block), r.inner(ratatui::layout::Margin { horizontal: 0, vertical: 0 }));

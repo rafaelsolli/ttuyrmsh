@@ -104,6 +104,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 |                                                 | Teams | TUI | GUI | MCP / CLI |
 |-------------------------------------------------|:-----:|:---:|:---:|:---------:|
 | English, Portuguese, Spanish                    | ✅ | ◐ English | ✅ | English |
+| New versions of ttuyrmsh, found and installed when you say | ✅ by itself | ✅ F5 | ✅ | ✅ `ttuyrmsh update` · `whoami` says |
 | Light and dark themes                           | ✅ | your terminal's | ✅ | — |
 | Keyboard first                                  | ◐ | ✅ | ✅ | — |
 | Mouse                                           | ✅ | ✅ | ✅ | — |

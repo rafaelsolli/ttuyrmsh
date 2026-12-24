@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use ttuyrmsh_core::chatsvc::{
     new_client_message_id, ChatClient, Conversation, ConversationKind, Message, Page, ReminderRef, SavedRef, ThreadInfo,
 };
+use ttuyrmsh_core::update;
 use ttuyrmsh_core::profiles::{fetch_short_profiles, ShortProfile};
 use ttuyrmsh_core::teams::{self, Folder, FolderKind, FolderSort, Presence};
 use ttuyrmsh_core::reactions::QUICK;
@@ -167,6 +168,11 @@ enum Msg {
     /// F5's settings, as Teams and Outlook have them; read them again
     Settings(Result<ttuyrmsh_core::teams_settings::TeamsSettings>, Box<ttuyrmsh_core::outlook_settings::OutlookSettings>, Option<ttuyrmsh_core::signatures::Signatures>),
     SettingsReload,
+    /// a new version of ttuyrmsh, or what is known of them after asking
+    Update(update::Status),
+    /// the update's words: how far it is; installed (the version) or not
+    Updating(String),
+    Updated(Result<String>),
     /// every `CLOCK`: reminders, scheduled messages, the agenda
     Clock,
     /// someone is calling us
@@ -642,6 +648,10 @@ struct App {
     chat_menu: Option<chatmenu::ChatMenu>,
     /// F5: Teams' and Outlook's settings
     settings: Option<settings::Settings>,
+    /// new versions: what is known, what an install says, the one installed
+    update: update::Status,
+    updating: Option<String>,
+    updated: Option<String>,
     /// the header's ⋯
     more_button: Option<Rect>,
     /// a person's card (a click on an author's name, a on a message)
@@ -988,6 +998,9 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         chat_filter: None,
         chat_menu: None,
         settings: None,
+        update: update::status(),
+        updating: None,
+        updated: None,
         more_button: None,
         card: None,
         cards: HashMap::new(),
@@ -1069,6 +1082,12 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     app.load_reminders();
     app.load_work();
     app.start_agenda();
+    {
+        let tx = app.tx.clone();
+        tokio::spawn(update::watch(move |s| {
+            let _ = tx.send(Msg::Update(s));
+        }));
+    }
     if app.previews.unavailable() {
         app.status = "no image previews: this terminal draws no images (kitty, WezTerm, Ghostty, foot or Konsole do) · --previews=halfblocks draws them with blocks".into();
     }
@@ -1516,6 +1535,25 @@ impl App {
             Msg::RingNews(id, v) => self.on_ring_news(id, v),
             Msg::Settings(teams, outlook, sigs) => self.on_settings(teams, *outlook, sigs),
             Msg::SettingsReload => self.reload_settings(),
+            Msg::Update(s) => {
+                self.update = s;
+                self.own_settings();
+            }
+            Msg::Updating(text) => {
+                self.updating = Some(text);
+                self.own_settings();
+            }
+            Msg::Updated(res) => {
+                self.updating = None;
+                match res {
+                    Ok(v) => {
+                        self.status = format!("ttuyrmsh {v} is installed: quit (q) and open it again");
+                        self.updated = Some(v);
+                    }
+                    Err(e) => self.status = format!("not updated: {e:#}"),
+                }
+                self.own_settings();
+            }
             Msg::Clock => {
                 self.mail_tick();
                 self.work_tick();
@@ -2166,7 +2204,7 @@ impl App {
                 }
                 Focus::MailBoard => "E-MAIL · ↑↓ pick · Enter open the folder or the thread · t the tasks · c or Esc the chats",
                 Focus::TaskBoard => "TASKS · ↑↓ pick · Enter open the list or the item · r read the lists again · e the e-mail · c or Esc the chats · (lists are made in the GUI's Settings)",
-                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J answer or join a call (Alt+N decline) · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
+                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J answer or join a call (Alt+N decline) · n new chat · o meeting/web · F5 settings and new versions · r reload · z compact · q quit",
                 Focus::Filter => "type to filter chats, groups and people (a nickname or the real name) · #tag your tags · Enter open (or start a chat with a person) · Esc clear",
                 Focus::Members => "↑↓ pick · Enter rename / add / chat with them / leave · Delete or x remove someone (twice) · n nickname · # tags (only here) · Esc close",
                 Focus::Search => "type words · ↑↓ pick · Enter open the chat at that message · Ctrl+F (later) back to these results · Esc close",
@@ -2212,6 +2250,16 @@ impl App {
                 let r = Rect::new(right, area.y, w, 1);
                 f.render_widget(Paragraph::new(s).style(Style::new().fg(Color::Black).bg(Color::Rgb(150, 150, 150))), r);
             }
+        }
+        let news = match (&self.updated, &self.update.new) {
+            (Some(v), _) => Some(format!(" {v} installed · open it again ")),
+            (None, Some(r)) => Some(format!(" ttuyrmsh {} is out · F5 ", r.version)),
+            _ => None,
+        };
+        if let Some(s) = news {
+            let w = (width_of(&s) as u16).min(right - area.x);
+            right -= w;
+            f.render_widget(Paragraph::new(s).style(Style::new().fg(Color::Black).bg(Color::Rgb(127, 133, 245))), Rect::new(right, area.y, w, 1));
         }
         if self.push_down.is_some() {
             // polling still works; this only says updates are slower
