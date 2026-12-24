@@ -141,15 +141,30 @@ MOCK = """
             body_html: "<p>No tema escuro, o formulário de login fica <b>invisível</b>: texto preto sobre fundo preto.</p><h3>Como reproduzir</h3><ol><li>Ativar o tema escuro</li><li>Sair da conta</li></ol><pre><code>body.dark .login { color: #000 }</code></pre>",
             comments: [{ who: "Caio Lima", ms: Date.now() - 2 * 86400e3, html: "<p>Reproduzi aqui também, no Chrome e no Firefox.</p>" }, { who: "Ana Souza", ms: Date.now() - 3600e3, html: "<p>Corrigindo hoje, PR em seguida.</p>" }],
             links: [{ how: "parent", key: "LUME-30", title: "Tema escuro", state: "doing", url: "" }, { how: "subtask", key: "LUME-43", title: "Ajustar cores do formulário", state: "done", url: "" }, { how: "subtask", key: "LUME-44", title: "Teste visual", state: "todo", url: "" }, { how: "is blocked by", key: "LUME-12", title: "Paleta de cores nova", state: "done", url: "" }],
-            checks: [], reviews: [], files: [] }
+            checks: [], reviews: [], files: [], avatars: [], labels: [["login", ""], ["tema", ""]], commits: [],
+            events: [{ kind: "created", who: "Bia Rocha", ms: Date.now() - 5 * 86400e3, extra: [] }, { kind: "changed", who: "Ana Souza", ms: Date.now() - 3 * 86400e3, extra: ["assignee", "", "Ana Souza"] }, { kind: "changed", who: "Ana Souza", ms: Date.now() - 2 * 3600e3, extra: ["status", "A fazer", "Em andamento"] }] }
         : { key: a.key, title: "Nova tela de agenda", url: "https://github.com/acme/app/pull/34", status: "open", state: "open", kind: "pr",
-            facts: [["author", "bia"], ["created", String(Date.now() - 2 * 86400e3)], ["updated", String(Date.now() - 2 * 3600e3)], ["labels", "ui"], ["branch", "agenda-nova → main"], ["changes", "+412 −96"], ["files", "7"]],
+            facts: [["author", "bia"], ["created", String(Date.now() - 2 * 86400e3)], ["updated", String(Date.now() - 2 * 3600e3)], ["labels", "ui"], ["branch", "agenda-nova → main"], ["changes", "+412 −96"], ["files", "3"], ["commits", "2"], ["assignee", "bia"]],
             body_html: "<p>Troca a agenda pela versão em semana, como no Teams.</p><ul><li>Semana de 5 ou 7 dias</li><li>Arrastar para mudar o horário</li></ul>",
             comments: [{ who: "caio", ms: Date.now() - 86400e3, html: "<p>Testei no Windows, tudo certo.</p>" }],
             links: [],
             checks: [{ name: "test (ubuntu)", state: "success", url: "" }, { name: "test (windows)", state: "success", url: "" }, { name: "lint", state: "failure", url: "" }, { name: "deploy preview", state: "pending", url: "" }],
             reviews: [{ who: "caio", state: "approved", ms: Date.now() - 86400e3, html: "" }, { who: "ana", state: "changes_requested", ms: Date.now() - 3 * 3600e3, html: "<p>Falta o fuso horário no cabeçalho.</p>" }, { who: "mia", state: "pending", ms: 0, html: "" }],
-            files: [{ name: "src/agenda/week.rs", status: "added", added: 230, removed: 0 }, { name: "src/agenda/mod.rs", status: "modified", added: 80, removed: 60 }, { name: "ui/agenda.js", status: "modified", added: 102, removed: 36 }] };
+            files: [{ name: "src/agenda/week.rs", status: "added", added: 3, removed: 0, patch: "@@ -0,0 +1,3 @@\\n+pub fn week(days: u8) -> Vec<Day> {\\n+    (0..days).map(Day::new).collect()\\n+}" }, { name: "src/agenda/mod.rs", status: "modified", added: 2, removed: 1, patch: "@@ -10,4 +10,5 @@ use chrono::Local;\\n pub mod day;\\n-pub mod list;\\n+pub mod week;\\n+pub mod drag;\\n pub use day::Day;" }, { name: "ui/agenda.js", status: "modified", added: 102, removed: 36, patch: "" }],
+            avatars: [], labels: [["ui", "a2eeef"], ["agenda", "d876e3"], ["bug", "d73a4a"]],
+            commits: [{ sha: "a1b2c3d", message: "Agenda em semana: 5 ou 7 dias", who: "bia", ms: Date.now() - 2 * 86400e3 }, { sha: "e4f5a6b", message: "Arrastar para mudar o horário", who: "bia", ms: Date.now() - 30 * 3600e3 }],
+            events: [
+              { kind: "committed", who: "Bia Rocha", ms: Date.now() - 2 * 86400e3 + 1, extra: ["a1b2c3d", "Agenda em semana: 5 ou 7 dias"] },
+              { kind: "labeled", who: "bia", ms: Date.now() - 2 * 86400e3 + 2, extra: ["ui", "a2eeef"] },
+              { kind: "labeled", who: "bia", ms: Date.now() - 2 * 86400e3 + 3, extra: ["agenda", "d876e3"] },
+              { kind: "review_requested", who: "bia", ms: Date.now() - 2 * 86400e3 + 4, extra: ["mia"] },
+              { kind: "assigned", who: "bia", ms: Date.now() - 2 * 86400e3 + 5, extra: ["bia"] },
+              { kind: "committed", who: "Bia Rocha", ms: Date.now() - 30 * 3600e3, extra: ["e4f5a6b", "Arrastar para mudar o horário"] },
+              { kind: "commented", who: "caio", ms: Date.now() - 86400e3, html: "<p>Testei no Windows, tudo certo.</p>" },
+              { kind: "reviewed", who: "caio", state: "approved", ms: Date.now() - 86400e3 + 1, html: "" },
+              { kind: "reviewed", who: "ana", state: "changes_requested", ms: Date.now() - 3 * 3600e3, html: "<p>Falta o fuso horário no cabeçalho.</p>" },
+              { kind: "cross-referenced", who: "ana", ms: Date.now() - 2 * 3600e3, extra: ["Agenda não mostra o fuso", "acme/app#30", "open", "issue"] },
+            ] };
       case "work_github_repos": return ["acme/app", "acme/web"];
       case "work_accounts": return { jira: [{ key: "jira:example.atlassian.net:ana@example.com", site: "https://example.atlassian.net", email: "ana@example.com" }], github: [{ login: "ana-empresa" }], claude_key: false, claude_found: true, claude_command: "claude-pessoal --model opus --effort high" };
       case "mail_ask": return ["<p>A Bia pede que revisem a parte de <b>viagens</b> do orçamento de 2027.</p>", "s1"];

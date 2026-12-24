@@ -3,6 +3,7 @@
 //! (`ttuyrmsh_core::work`). The lists and the accounts are kept in the
 //! cache's own values (the file only you can read).
 
+use base64::Engine as _;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -150,6 +151,13 @@ pub async fn work_item(h: AppHandle, id: String, key: String) -> Result<work::De
     }
     for r in &mut d.reviews {
         r.html = clean_html(&r.html, &base);
+    }
+    for e in &mut d.events {
+        e.html = clean_html(&e.html, &base);
+    }
+    // pictures through the app (it fetches them; the page fetches nothing)
+    for (_, url) in &mut d.avatars {
+        *url = format!("media://localhost/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url.as_bytes()));
     }
     Ok(d)
 }

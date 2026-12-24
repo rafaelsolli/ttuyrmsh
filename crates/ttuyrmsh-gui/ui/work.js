@@ -342,10 +342,21 @@ function workAgo(ms) {
   return span;
 }
 // a person as both pages show one: a round picture (here, their initials)
+// the pictures of the item open (name → address), and who you are
+let workFaces = new Map();
+const workMe = () => (typeof ME_NAME === "string" && ME_NAME) || t("You");
 function workFace(name, size) {
   const f = el("span", "wk-face", name ? initials(name) : "?");
   f.style.setProperty("--face", `hsl(${hash(name || "?") % 360} 45% 45%)`);
   if (size) f.style.setProperty("--size", size + "px");
+  const url = name && workFaces.get(name);
+  if (url) {
+    const img = el("img");
+    img.src = url;
+    img.alt = "";
+    img.onerror = () => img.remove();
+    f.appendChild(img);
+  }
   return f;
 }
 const workFact = (d, what) => (d.facts.find(([k]) => k === what) || [])[1] || "";
@@ -365,6 +376,7 @@ function workLinksOut(root) {
 }
 
 function drawWorkItem(d, source) {
+  workFaces = new Map(d.avatars || []);
   const page = source === "github" ? githubPage(d) : jiraPage(d);
   workLinksOut(page);
   $("panel").replaceChildren(workHead({ ...workOpen.row, title: d.title, state: d.state, kind: d.kind }, source), page);
@@ -394,114 +406,220 @@ async function workMoves() {
   return workOpen === at ? moves : null;
 }
 
-// ---- GitHub: its pull request (or issue) page ------------------------------
+// ---- GitHub: its pull request (or issue) page, as it is now -----------------
 
-const GH_STATE = { open: ["Open", "git-pull-request"], draft: ["Draft", "git-pull-request"], merged: ["Merged", "git-merge"], closed: ["Closed", "git-pull-request"] };
-const GH_ISSUE_STATE = { open: ["Open", "record"], closed: ["Closed", "check-circle"] };
 const GH_CHECK = { success: ["check", "ok"], failure: ["x", "bad"], cancelled: ["prohibit", "muted"], pending: ["circle-dashed", "wait"], skipped: ["minus", "muted"], neutral: ["minus", "muted"] };
+
+// a label in its own colour, as GitHub works it out for each theme
+function ghLabel(name, hex) {
+  const p = el("span", "gh-label", name);
+  const c = /^[0-9a-f]{6}$/i.test(hex || "") ? hex : "8b949e";
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(c.slice(i, i + 2), 16));
+  p.style.setProperty("--lr", r);
+  p.style.setProperty("--lg", g);
+  p.style.setProperty("--lb", b);
+  // light: the colour itself, the text dark or white as it reads
+  p.style.setProperty("--l-text", (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#1f2328" : "#ffffff");
+  return p;
+}
 
 function githubPage(d) {
   const pr = d.kind === "pr";
-  const n = (d.key.split("#")[1] || "");
+  const n = d.key.split("#")[1] || "";
   const author = workFact(d, "author");
   const page = el("div", "gh");
-  // title, its number; the state and what it does
   const title = el("h1", "gh-title");
-  title.append(document.createTextNode(d.title + " "), el("span", "gh-num", "#" + n));
-  const [word, ic] = (pr ? GH_STATE : GH_ISSUE_STATE)[d.state] || [d.status, "record"];
+  title.append(el("bdi", null, d.title), document.createTextNode(" "), el("span", "gh-num", "#" + n));
   const state = el("span", "gh-state st-" + d.state);
+  const [word, ic] = pr
+    ? { open: ["Open", "git-pull-request"], draft: ["Draft", "git-pull-request"], merged: ["Merged", "git-merge"], closed: ["Closed", "git-pull-request"] }[d.state] || [d.status, "git-pull-request"]
+    : { open: ["Open", "record"], closed: ["Closed", "check-circle"] }[d.state] || [d.status, "record"];
   state.append(icon(ic), el("span", null, t(word)));
   const meta = el("div", "gh-meta");
   meta.appendChild(state);
   const line = el("span", "gh-meta-text");
   const [head, base] = workFact(d, "branch").split(" → ");
   if (pr && head) {
-    line.append(el("b", null, author), document.createTextNode(" " + (d.state === "merged" ? t("merged into") : t("wants to merge into")) + " "), el("code", "gh-ref", base || ""), document.createTextNode(" " + t("from") + " "), el("code", "gh-ref", head));
+    const commits = Number(workFact(d, "commits")) || d.commits.length;
+    const copy = el("button", "gh-icon-btn");
+    copy.title = t("Copy");
+    copy.appendChild(icon("copy"));
+    copy.addEventListener("click", () => navigator.clipboard.writeText(head).then(() => toast(t("Copied"))));
+    line.append(el("b", null, author), document.createTextNode(" " + (d.state === "merged" ? t("merged {0} commits into", { 0: commits }) : t("wants to merge {0} commits into", { 0: commits })) + " "), el("code", "gh-ref", base || ""), document.createTextNode(" " + t("from") + " "), el("code", "gh-ref", head), copy);
   } else {
-    line.append(el("b", null, author || ""), document.createTextNode(" " + t("opened this") + " "), workAgo(workFact(d, "created")), document.createTextNode(" · " + t("{0} comments", { 0: d.comments.length })));
+    line.append(el("b", null, author || ""), document.createTextNode(" " + t("opened this issue") + " "), workAgo(workFact(d, "created")), document.createTextNode(" · " + t("{0} comments", { 0: d.comments.length })));
   }
   meta.appendChild(line);
   page.append(title, meta);
-  // the tabs: the conversation, the checks, the files
+  // the tabs
   const tabs = el("nav", "gh-tabs");
-  const views = {};
+  const views = {}, buttons = {};
   const tab = (key, ic, label, count) => {
     const b = el("button", "gh-tab");
     b.type = "button";
     b.append(icon(ic), el("span", null, label));
-    if (count != null) b.appendChild(el("span", "gh-count", String(count)));
+    if (count != null && count !== "") b.appendChild(el("span", "gh-count", String(count)));
     b.addEventListener("click", () => show(key));
     tabs.appendChild(b);
-    return b;
+    buttons[key] = b;
   };
-  const buttons = { conv: tab("conv", "chat-circle-text", t("Conversation"), d.comments.length + d.reviews.filter((r) => r.state !== "pending").length) };
+  tab("conv", "chat-circle-text", t("Conversation"), d.comments.length);
   if (pr) {
-    if (d.checks.length) buttons.checks = tab("checks", "check-square", t("Checks"), d.checks.length);
-    buttons.files = tab("files", "file", t("Files changed"), d.files.length || workFact(d, "files"));
+    tab("commits", "git-commit", t("Commits"), workFact(d, "commits") || d.commits.length);
+    if (d.checks.length) tab("checks", "check-square", t("Checks"), d.checks.length);
+    tab("files", "git-diff", t("Files changed"), workFact(d, "files") || d.files.length);
     const [add, del] = workFact(d, "changes").split(" ");
     const stat = el("span", "gh-diffstat");
-    stat.append(el("span", "gh-add", add || ""), el("span", "gh-del", del || ""));
+    const a = Number((add || "0").replace(/\D/g, "")), r = Number((del || "0").replace(/\D/g, ""));
+    stat.append(el("span", "gh-add", add || ""), el("span", "gh-del", (del || "").replace("−", "-")), ghSquares(a, r));
     tabs.appendChild(stat);
-    if (d.state === "open" || d.state === "draft") tabs.appendChild(githubReviewButton());
   }
   const show = (key) => {
     for (const [k, b] of Object.entries(buttons)) b.classList.toggle("on", k === key);
     for (const [k, v] of Object.entries(views)) v.hidden = k !== key;
   };
   page.appendChild(tabs);
-  // the conversation: the description first, then comments and reviews by time; the box; the side
   const layout = el("div", "gh-layout");
   const main = el("div", "gh-main");
   const timeline = el("div", "gh-timeline");
-  timeline.appendChild(githubComment(author, workFact(d, "created"), d.body_html, true, t("No description provided.")));
-  const events = [...d.comments.map((c) => ({ ms: c.ms, c })), ...d.reviews.filter((r) => r.state !== "pending").map((r) => ({ ms: r.ms || 0, r }))].sort((a, b) => a.ms - b.ms);
+  timeline.appendChild(ghComment(author, workFact(d, "created"), d.body_html, author, t("No description provided.")));
+  // the timeline as GitHub gives it; without one (an older answer), the comments and reviews
+  const events = d.events.length
+    ? d.events
+    : [...d.comments.map((c) => ({ kind: "commented", who: c.who, ms: c.ms, html: c.html })), ...d.reviews.filter((r) => r.state !== "pending").map((r) => ({ kind: "reviewed", who: r.who, ms: r.ms, html: r.html, state: r.state }))].sort((a, b) => a.ms - b.ms);
   for (const e of events) {
-    if (e.c) timeline.appendChild(githubComment(e.c.who, e.c.ms, e.c.html, e.c.who === author));
-    else timeline.appendChild(githubReview(e.r));
+    const item = ghEvent(e, author, pr);
+    if (item) timeline.appendChild(item);
   }
   main.appendChild(timeline);
   if (pr && d.state !== "merged" && d.state !== "closed") main.appendChild(githubMergeBox(d));
   main.appendChild(githubCommentForm(d));
-  layout.append(main, githubSide(d));
+  layout.append(main, githubSide(d, events));
   views.conv = layout;
   page.appendChild(layout);
-  if (buttons.checks) page.appendChild((views.checks = githubChecks(d)));
-  if (buttons.files) page.appendChild((views.files = githubFiles(d)));
+  if (pr) {
+    page.appendChild((views.commits = githubCommits(d)));
+    if (buttons.checks) page.appendChild((views.checks = githubChecks(d)));
+    page.appendChild((views.files = githubFiles(d)));
+  }
   show("conv");
   return page;
 }
 
-function githubComment(who, ms, html, isAuthor, empty) {
+function ghSquares(add, del) {
+  const sq = el("span", "gh-squares");
+  const total = add + del;
+  const green = total ? Math.round((add / total) * 5) : 0;
+  const red = total ? Math.min(5 - green, Math.round((del / total) * 5)) : 0;
+  for (let i = 0; i < 5; i++) sq.appendChild(el("i", i < green ? "a" : i < green + red ? "d" : "n"));
+  return sq;
+}
+
+function ghComment(who, ms, html, author, empty, verb) {
   const item = el("div", "gh-item");
   const box = el("div", "gh-comment");
   const head = el("div", "gh-comment-head");
-  head.append(el("b", null, who || "?"), document.createTextNode(" " + t("commented") + " "), ms ? workAgo(ms) : "");
-  if (isAuthor) head.appendChild(el("span", "gh-label-author", t("Author")));
-  box.append(head, workHtml("gh-body", html, empty));
+  const text = el("span", "gh-comment-who");
+  text.append(el("b", null, who || "?"), document.createTextNode(" " + (verb || t("commented")) + " "), ms ? workAgo(ms) : "");
+  head.appendChild(text);
+  if (who && who === author) head.appendChild(el("span", "gh-label-role", t("Author")));
+  box.append(head, workHtml("gh-body markdown", html, empty));
   item.append(workFace(who, 40), box);
   return item;
 }
 
-function githubReview(r) {
-  const item = el("div", "gh-event");
-  const [ic, cls, word] = r.state === "approved" ? ["check", "ok", t("approved these changes")] : r.state === "changes_requested" ? ["warning-circle", "bad", t("requested changes")] : ["eye", "", t("reviewed")];
-  const badge = el("span", "gh-badge " + cls);
+// a line of the timeline: its icon on the line, a small picture, who and what
+function ghLine(ic, cls, who, ...what) {
+  const row = el("div", "gh-event");
+  const badge = el("span", "gh-badge " + (cls || ""));
   badge.appendChild(icon(ic));
-  const text = el("span");
-  text.append(workFace(r.who, 20), el("b", null, r.who), document.createTextNode(" " + word + " "), r.ms ? workAgo(r.ms) : "");
-  item.append(badge, text);
-  if (!r.html) return item;
-  const wrap = el("div");
-  const box = el("div", "gh-item gh-review-body");
-  const c = el("div", "gh-comment");
-  c.appendChild(workHtml("gh-body", r.html));
-  box.append(el("span", "gh-face-gap"), c);
-  wrap.append(item, box);
-  return wrap;
+  const text = el("div", "gh-event-text");
+  if (who) text.append(workFace(who, 20), el("b", null, who), document.createTextNode(" "));
+  for (const w of what) text.append(typeof w === "string" ? document.createTextNode(w + " ") : w, document.createTextNode(" "));
+  row.append(badge, text);
+  return row;
 }
 
-// as GitHub's box above the comment form: the reviews, then the checks
+function ghEvent(e, author, pr) {
+  const x = e.extra || [];
+  const ago = () => (e.ms ? workAgo(e.ms) : "");
+  switch (e.kind) {
+    case "commented":
+      return ghComment(e.who, e.ms, e.html, author);
+    case "reviewed": {
+      const [ic, cls, word] = e.state === "approved" ? ["check", "ok", t("approved these changes")] : e.state === "changes_requested" ? ["git-diff", "bad", t("requested changes")] : ["eye", "", t("reviewed")];
+      const wrap = el("div", "gh-review");
+      const line = ghLine(ic, cls, null);
+      line.classList.add("gh-event-big");
+      line.querySelector(".gh-event-text").append(el("b", null, e.who), document.createTextNode(" " + word + " "), ago());
+      line.insertBefore(workFace(e.who, 40), line.firstChild);
+      wrap.appendChild(line);
+      if (e.html) {
+        const c = ghComment(e.who, 0, e.html, author, null, t("left a comment"));
+        c.classList.add("gh-review-body");
+        c.querySelector(".wk-face").style.visibility = "hidden";
+        wrap.appendChild(c);
+      }
+      return wrap;
+    }
+    case "committed": {
+      const row = ghLine("git-commit", "", e.who);
+      const msg = el("code", "gh-commit-msg", x[1] || "");
+      row.querySelector(".gh-event-text").appendChild(msg);
+      row.appendChild(el("code", "gh-sha", x[0] || ""));
+      return row;
+    }
+    case "labeled":
+    case "unlabeled":
+      return ghLine("tag", "", e.who, e.kind === "labeled" ? t("added") : t("removed"), ghLabel(x[0], x[1]), t("label"), ago());
+    case "assigned":
+    case "unassigned":
+      return x[0] === e.who ? ghLine("user", "", e.who, e.kind === "assigned" ? t("self-assigned this") : t("removed their assignment"), ago()) : ghLine("user", "", e.who, e.kind === "assigned" ? t("assigned") : t("unassigned"), el("b", null, x[0] || ""), ago());
+    case "review_requested":
+      return ghLine("eye", "", e.who, t("requested a review from"), el("b", null, x[0] || ""), ago());
+    case "review_request_removed":
+      return ghLine("eye", "", e.who, t("removed the request for review from"), el("b", null, x[0] || ""), ago());
+    case "renamed": {
+      const from = el("del", null, x[0] || ""), to = el("ins", null, x[1] || "");
+      return ghLine("pencil-simple", "", e.who, t("changed the title"), from, to, ago());
+    }
+    case "milestoned":
+      return ghLine("flag", "", e.who, t("added this to the"), el("b", null, x[0] || ""), t("milestone"), ago());
+    case "demilestoned":
+      return ghLine("flag", "", e.who, t("removed this from the"), el("b", null, x[0] || ""), t("milestone"), ago());
+    case "closed":
+      return ghLine(pr ? "git-pull-request" : "check-circle", pr ? "bad" : "done", e.who, pr ? t("closed this") : t("closed this as completed"), ago());
+    case "reopened":
+      return ghLine(pr ? "git-pull-request" : "record", "ok", e.who, t("reopened this"), ago());
+    case "merged":
+      return ghLine("git-merge", "merged", e.who, t("merged this"), ago());
+    case "ready_for_review":
+      return ghLine("eye", "", e.who, t("marked this pull request as ready for review"), ago());
+    case "convert_to_draft":
+      return ghLine("git-pull-request", "", e.who, t("marked this pull request as draft"), ago());
+    case "head_ref_force_pushed":
+      return ghLine("git-branch", "", e.who, t("force-pushed the branch"), ago());
+    case "head_ref_deleted":
+      return ghLine("git-branch", "", e.who, t("deleted the branch"), ago());
+    case "cross-referenced": {
+      const row = ghLine("link-simple", "", e.who, pr ? t("mentioned this pull request") : t("mentioned this issue"), ago());
+      const ref = el("div", "gh-ref-card");
+      ref.append(el("b", null, x[0] || ""), el("span", "wk-muted", " " + (x[1] || "").replace(/^.*#/, "#")));
+      const st = el("span", "gh-state small st-" + (x[2] === "closed" ? "closed" : "open"));
+      st.append(icon(x[3] === "pr" ? "git-pull-request" : "record"), el("span", null, t(x[2] === "closed" ? "Closed" : "Open")));
+      ref.appendChild(st);
+      row.querySelector(".gh-event-text").appendChild(ref);
+      return row;
+    }
+  }
+  return null;
+}
+
+// the box above the comment form, as GitHub's: the reviews, then the checks
 function githubMergeBox(d) {
+  const wrap = el("div", "gh-item gh-merge-item");
+  const mark = el("span", "gh-merge-mark st-" + d.state);
+  mark.appendChild(icon(d.state === "draft" ? "git-pull-request" : "git-merge"));
   const box = el("div", "gh-merge");
   const row = (ic, cls, title, sub, more) => {
     const r = el("div", "gh-merge-row");
@@ -512,29 +630,39 @@ function githubMergeBox(d) {
     if (sub) txt.appendChild(el("span", "wk-muted", sub));
     r.append(b, txt);
     box.appendChild(r);
-    if (more) box.appendChild(more);
+    if (more) {
+      const caret = icon("caret-down");
+      caret.classList.add("gh-caret");
+      r.appendChild(caret);
+      r.classList.add("gh-click");
+      r.addEventListener("click", () => {
+        more.hidden = !more.hidden;
+        r.classList.toggle("open", !more.hidden);
+      });
+      box.appendChild(more);
+    }
+    return r;
   };
   const changes = d.reviews.filter((r) => r.state === "changes_requested").length;
   const ok = d.reviews.filter((r) => r.state === "approved").length;
   const asked = d.reviews.filter((r) => r.state === "pending").length;
-  if (changes) row("warning-circle", "bad", t("Changes requested"), t("{0} review requesting changes", { 0: changes }));
+  if (changes) row("git-diff", "bad", t("Changes requested"), t("{0} review requesting changes", { 0: changes }));
   else if (ok) row("check", "ok", t("Changes approved"), t("{0} approving review", { 0: ok }));
-  else row("eye", "muted", t("Review required"), asked ? t("{0} review requested", { 0: asked }) : t("At least one approving review is required by reviewers with write access."));
+  else row("eye", "warn", t("Review required"), asked ? t("{0} review requested", { 0: asked }) : t("At least 1 approving review is required to merge this pull request."));
   if (d.checks.length) {
     const bad = d.checks.filter((c) => c.state === "failure" || c.state === "cancelled").length;
     const wait = d.checks.filter((c) => c.state === "pending").length;
     const good = d.checks.filter((c) => c.state === "success").length;
-    const parts = [bad && t("{0} failing", { 0: bad }), wait && t("{0} in progress", { 0: wait }), good && t("{0} successful", { 0: good })].filter(Boolean).join(", ");
+    const skip = d.checks.length - bad - wait - good;
+    const parts = [bad && t("{0} failing", { 0: bad }), wait && t("{0} in progress", { 0: wait }), skip && t("{0} skipped", { 0: skip }), good && t("{0} successful", { 0: good })].filter(Boolean).join(", ");
     const list = githubCheckList(d.checks);
     list.hidden = !bad;
     const r = bad ? ["x", "bad", t("Some checks were not successful")] : wait ? ["circle-dashed", "wait", t("Some checks haven't completed yet")] : ["check", "ok", t("All checks have passed")];
-    row(r[0], r[1], r[2], parts, list);
-    const last = box.querySelectorAll(".gh-merge-row");
-    last[last.length - 1].classList.add("gh-click");
-    last[last.length - 1].addEventListener("click", () => (list.hidden = !list.hidden));
+    row(r[0], r[1], r[2], parts, list).classList.toggle("open", !!bad);
   }
   if (d.state === "draft") row("git-pull-request", "muted", t("This pull request is still a work in progress"), t("Draft pull requests cannot be merged."));
-  return box;
+  wrap.append(mark, box);
+  return wrap;
 }
 
 function githubCheckList(checks) {
@@ -556,27 +684,84 @@ function githubCheckList(checks) {
 }
 
 function githubChecks(d) {
-  const box = el("div", "gh-box gh-pad");
-  box.appendChild(githubCheckList(d.checks));
+  const box = el("div", "gh-box");
+  const head = el("div", "gh-box-head", t("{0} checks", { 0: d.checks.length }));
+  box.append(head, githubCheckList(d.checks));
   return box;
 }
 
-function githubFiles(d) {
-  const box = el("div", "gh-files");
-  for (const f of d.files) {
-    const row = el("div", "gh-file");
-    const total = f.added + f.removed || 1;
-    const squares = el("span", "gh-squares");
-    const green = Math.round((f.added / total) * 5);
-    for (let i = 0; i < 5; i++) squares.appendChild(el("i", i < green ? "a" : f.removed ? "d" : "n"));
-    row.append(el("span", "gh-file-name", f.name), el("span", "gh-add", "+" + f.added), el("span", "gh-del", "−" + f.removed), squares);
-    box.appendChild(row);
+// the commits, by day, as the Commits tab
+function githubCommits(d) {
+  const view = el("div", "gh-commits");
+  let day = "", list = null;
+  for (const c of d.commits) {
+    const dd = new Date(c.ms).toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" });
+    if (dd !== day) {
+      day = dd;
+      const h = el("div", "gh-day");
+      h.append(icon("git-commit"), el("span", null, t("Commits on {0}", { 0: dd })));
+      list = el("div", "gh-box");
+      view.append(h, list);
+    }
+    const row = el("div", "gh-commit");
+    const left = el("div", "gh-commit-main");
+    const by = el("div", "gh-commit-by");
+    by.append(workFace(c.who, 16), el("b", null, c.who), document.createTextNode(" " + t("committed") + " "), workAgo(c.ms));
+    left.append(el("div", "gh-commit-title", c.message), by);
+    row.append(left, el("code", "gh-sha", c.sha));
+    list.appendChild(row);
   }
-  if (!d.files.length) box.appendChild(el("p", "wk-muted gh-pad", t("No files.")));
-  return box;
+  if (!d.commits.length) view.appendChild(el("p", "wk-muted gh-pad", t("No commits.")));
+  return view;
 }
 
-function githubSide(d) {
+// the files with their diffs, as Files changed shows them; the review at its top
+function githubFiles(d) {
+  const view = el("div", "gh-files-view");
+  const bar = el("div", "gh-files-bar");
+  bar.appendChild(el("span", "wk-muted", t("{0} files changed", { 0: d.files.length })));
+  if (d.state === "open" || d.state === "draft") bar.appendChild(githubReviewButton());
+  view.appendChild(bar);
+  for (const f of d.files) {
+    const box = el("details", "gh-file-box");
+    box.open = f.added + f.removed <= 400;
+    const head = el("summary", "gh-file-head");
+    head.append(icon("caret-down"), el("span", "gh-add", "+" + f.added), el("span", "gh-del", "-" + f.removed), ghSquares(f.added, f.removed), el("span", "gh-file-name", f.name));
+    box.appendChild(head);
+    box.appendChild(f.patch ? ghDiff(f.patch) : el("p", "wk-muted gh-pad", f.status === "removed" ? t("This file was deleted.") : t("Large diffs are not rendered by default.")));
+    view.appendChild(box);
+  }
+  return view;
+}
+
+function ghDiff(patch) {
+  const table = el("table", "gh-diff");
+  let a = 0, b = 0;
+  for (const line of patch.split("\n")) {
+    const tr = el("tr");
+    const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (m) {
+      a = Number(m[1]);
+      b = Number(m[2]);
+      tr.className = "hunk";
+      tr.append(el("td", "num", "…"), el("td", "num", "…"), el("td", "code", line));
+    } else if (line.startsWith("+")) {
+      tr.className = "add";
+      tr.append(el("td", "num", ""), el("td", "num", String(b++)), el("td", "code", line));
+    } else if (line.startsWith("-")) {
+      tr.className = "del";
+      tr.append(el("td", "num", String(a++)), el("td", "num", ""), el("td", "code", line));
+    } else if (line.startsWith("\\")) {
+      tr.append(el("td", "num", ""), el("td", "num", ""), el("td", "code wk-muted", line));
+    } else {
+      tr.append(el("td", "num", String(a++)), el("td", "num", String(b++)), el("td", "code", line));
+    }
+    table.appendChild(tr);
+  }
+  return table;
+}
+
+function githubSide(d, events) {
   const side = el("aside", "gh-side");
   const part = (title, ...content) => {
     const p = el("div", "gh-side-part");
@@ -585,48 +770,56 @@ function githubSide(d) {
   };
   if (d.kind === "pr") {
     const revs = el("div", "gh-people");
-    const seen = new Map();
-    for (const r of d.reviews) seen.set(r.who, r.state);
-    for (const [who, st] of seen) {
+    for (const r of d.reviews) {
       const row = el("div", "gh-person");
-      const mark = el("span", "gh-rev " + st);
-      mark.appendChild(icon(st === "approved" ? "check" : st === "changes_requested" ? "warning-circle" : st === "pending" ? "dot-outline" : "chat-circle-text"));
-      row.append(workFace(who, 20), el("span", null, who), mark);
+      const mark = el("span", "gh-rev " + r.state);
+      mark.title = t({ approved: "Approved", changes_requested: "Changes requested", commented: "Commented", pending: "Awaiting review" }[r.state] || r.state);
+      mark.appendChild(r.state === "pending" ? el("i", "gh-dot") : icon(r.state === "approved" ? "check" : r.state === "changes_requested" ? "git-diff" : "chat-circle-text"));
+      row.append(workFace(r.who, 20), el("b", null, r.who), mark);
       revs.appendChild(row);
     }
-    part(t("Reviewers"), seen.size ? revs : el("span", "wk-muted", t("No reviews")));
+    if (d.reviews.some((r) => r.state === "changes_requested")) revs.appendChild(el("p", "wk-muted gh-side-note", t("Requested changes must be addressed to merge this pull request.")));
+    part(t("Reviewers"), d.reviews.length ? revs : el("span", "wk-muted", t("No reviews")));
   }
-  const who = workFact(d, "assignee");
+  const who = workFact(d, "assignee").split(", ").filter(Boolean);
   const ppl = el("div", "gh-people");
-  for (const a of who.split(", ").filter(Boolean)) {
+  for (const a of who) {
     const row = el("div", "gh-person");
-    row.append(workFace(a, 20), el("span", null, a));
+    row.append(workFace(a, 20), el("b", null, a));
     ppl.appendChild(row);
   }
-  part(t("Assignees"), who ? ppl : el("span", "wk-muted", t("No one assigned")));
-  const labels = workFact(d, "labels").split(", ").filter(Boolean);
+  part(t("Assignees"), who.length ? ppl : el("span", "wk-muted", t("No one assigned")));
   const lb = el("div", "gh-labels");
-  for (const l of labels) {
-    const p = el("span", "gh-label", l);
-    p.style.setProperty("--label", `hsl(${hash(l) % 360} 60% 50%)`);
-    lb.appendChild(p);
+  for (const [name, color] of d.labels) lb.appendChild(ghLabel(name, color));
+  part(t("Labels"), d.labels.length ? lb : el("span", "wk-muted", t("None yet")));
+  const ms = workFact(d, "milestone");
+  if (ms) part(t("Milestone"), el("b", "gh-milestone", ms));
+  // everyone in it
+  const names = [...new Set([workFact(d, "author"), ...events.map((e) => e.who), ...d.comments.map((c) => c.who)].filter((x) => x && workFaces.has(x)))];
+  if (names.length) {
+    const faces = el("div", "gh-participants");
+    for (const x of names.slice(0, 20)) {
+      const f = workFace(x, 26);
+      f.title = x;
+      faces.appendChild(f);
+    }
+    part(t("{0} participants", { 0: names.length }), faces);
   }
-  part(t("Labels"), labels.length ? lb : el("span", "wk-muted", t("None yet")));
   return side;
 }
 
 function githubCommentForm(d) {
   const item = el("div", "gh-item gh-form");
   const box = el("div", "gh-comment");
-  const head = el("div", "gh-form-tabs");
-  head.appendChild(el("span", "gh-form-tab on", t("Write")));
+  box.appendChild(el("div", "gh-form-title", t("Add a comment")));
   const say = el("textarea", "gh-textarea");
   say.id = "wk-say";
-  say.rows = 4;
-  say.placeholder = t("Leave a comment");
+  say.rows = 5;
+  say.placeholder = t("Use Markdown to format your comment");
   const foot = el("div", "gh-form-foot");
   const md = el("span", "wk-muted gh-md");
   md.append(icon("text-aa"), el("span", null, t("Markdown is supported")));
+  foot.appendChild(md);
   const send = el("button", "gh-btn primary", t("Comment"));
   const go = async () => {
     const text = say.value.trim();
@@ -637,18 +830,21 @@ function githubCommentForm(d) {
   };
   send.addEventListener("click", go);
   say.addEventListener("keydown", (e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), go()));
-  foot.appendChild(md);
-  // close or reopen, beside it, as GitHub has them
   if (d.state !== "merged") {
     const open = d.state === "open" || d.state === "draft";
     const mv = el("button", "gh-btn");
-    mv.append(icon(open ? (d.kind === "pr" ? "git-pull-request" : "check-circle") : "record"), el("span", null, open ? (d.kind === "pr" ? t("Close pull request") : t("Close issue")) : d.kind === "pr" ? t("Reopen pull request") : t("Reopen issue")));
+    mv.append(icon(open ? (d.kind === "pr" ? "git-pull-request" : "check-circle") : d.kind === "pr" ? "git-pull-request" : "record"), el("span", null, open ? (d.kind === "pr" ? t("Close pull request") : t("Close issue")) : d.kind === "pr" ? t("Reopen pull request") : t("Reopen issue")));
+    if (open) mv.classList.add("danger-icon");
     mv.addEventListener("click", async () => {
       mv.disabled = true;
       try {
         const moves = await workMoves();
         const m = moves && moves[0];
-        if (m) await workDo("move", m.id, say.value.trim() ? null : null, open ? t("Closed") : t("Reopened"));
+        // GitHub sends the comment written first, then closes
+        if (m) {
+          if (say.value.trim()) await workDo("comment", null, say.value.trim(), t("Commented"));
+          await workDo("move", m.id, null, open ? t("Closed") : t("Reopened"));
+        }
       } catch (e) {
         toast(t("Couldn't do it: {0}", { 0: String(e) }));
       }
@@ -657,17 +853,20 @@ function githubCommentForm(d) {
     foot.appendChild(mv);
   }
   foot.appendChild(send);
-  box.append(head, say, foot);
-  item.append(workFace(t("You"), 40), box);
+  box.append(say, foot);
+  item.append(workFace(workMe(), 40), box);
   return item;
 }
 
-// GitHub's "Review changes": a comment, and approve or request changes
+// GitHub's review of the whole: a comment, and approve or request changes
 function githubReviewButton() {
+  const holder = el("span", "gh-pop-holder");
   const b = el("button", "gh-btn primary small");
-  b.append(el("span", null, t("Review changes")), icon("caret-down"));
+  b.append(el("span", null, t("Submit review")), icon("caret-down"));
+  holder.appendChild(b);
   b.addEventListener("click", () => {
-    if (document.querySelector(".gh-pop")) return document.querySelector(".gh-pop").remove();
+    const had = holder.querySelector(".gh-pop");
+    if (had) return had.remove();
     const pop = el("div", "gh-pop");
     pop.appendChild(el("b", null, t("Finish your review")));
     const say = el("textarea", "gh-textarea");
@@ -675,8 +874,7 @@ function githubReviewButton() {
     say.placeholder = t("Leave a comment");
     pop.appendChild(say);
     let event = "COMMENT";
-    const opts = [["COMMENT", t("Comment"), t("Submit general feedback without explicit approval.")], ["APPROVE", t("Approve"), t("Give your approval to merge these changes.")], ["REQUEST_CHANGES", t("Request changes"), t("Submit feedback that must be addressed before merging.")]];
-    for (const [v, l, h] of opts) {
+    for (const [v, l, h] of [["COMMENT", t("Comment"), t("Submit general feedback without explicit approval.")], ["APPROVE", t("Approve"), t("Give your approval to merge these changes.")], ["REQUEST_CHANGES", t("Request changes"), t("Submit feedback that must be addressed before merging.")]]) {
       const row = el("label", "gh-radio");
       const r = el("input");
       r.type = "radio";
@@ -688,6 +886,9 @@ function githubReviewButton() {
       row.append(r, txt);
       pop.appendChild(row);
     }
+    const acts = el("div", "gh-pop-acts");
+    const cancel = el("button", "gh-btn", t("Cancel"));
+    cancel.addEventListener("click", () => pop.remove());
     const go = el("button", "gh-btn primary", t("Submit review"));
     go.addEventListener("click", async () => {
       const text = say.value.trim();
@@ -696,17 +897,15 @@ function githubReviewButton() {
       if (await workDo("review", event, text, event === "APPROVE" ? t("Approved") : event === "REQUEST_CHANGES" ? t("Changes requested") : t("Commented"))) pop.remove();
       go.disabled = false;
     });
-    pop.appendChild(go);
-    // under the tabs, at the page's right, as GitHub opens it
-    const tabs = b.closest(".gh-tabs");
-    pop.style.top = tabs.offsetTop + tabs.offsetHeight + 4 + "px";
-    tabs.parentElement.appendChild(pop);
+    acts.append(cancel, go);
+    pop.appendChild(acts);
+    holder.appendChild(pop);
     setTimeout(() => say.focus());
   });
-  return b;
+  return holder;
 }
 
-// ---- Jira: its issue view ---------------------------------------------------
+// ---- Jira: its work item view, as it is now ----------------------------------
 
 const JIRA_TYPE = { bug: ["bug", "#E2483D"], story: ["bookmark-simple", "#63BA3C"], história: ["bookmark-simple", "#63BA3C"], epic: ["lightning", "#904EE2"], épico: ["lightning", "#904EE2"], subtarefa: ["check-square", "#4BADE8"], "sub-task": ["check-square", "#4BADE8"], subtask: ["check-square", "#4BADE8"] };
 function jiraType(kind) {
@@ -717,33 +916,38 @@ function jiraType(kind) {
   b.appendChild(icon(ic));
   return b;
 }
-const JIRA_PRIORITY = { highest: ["arrow-up", "#C9372C"], alta: ["arrow-up", "#E2483D"], high: ["arrow-up", "#E2483D"], altíssima: ["arrow-up", "#C9372C"], média: ["equals", "#E2B203"], medium: ["equals", "#E2B203"], baixa: ["arrow-down", "#1D7AFC"], low: ["arrow-down", "#1D7AFC"], lowest: ["arrow-down", "#388BFF"] };
+const JIRA_PRIORITY = { highest: ["caret-double-up", "#C9372C"], altíssima: ["caret-double-up", "#C9372C"], crítica: ["caret-double-up", "#C9372C"], high: ["caret-double-up", "#E2483D"], alta: ["caret-double-up", "#E2483D"], medium: ["equals", "#E2B203"], média: ["equals", "#E2B203"], low: ["caret-down", "#1D7AFC"], baixa: ["caret-down", "#1D7AFC"], lowest: ["caret-double-down", "#1D7AFC"], "muito baixa": ["caret-double-down", "#1D7AFC"] };
 const jiraLozenge = (word, state) => el("span", "jr-lozenge st-" + (state || "todo"), word);
+
+// a part of the page that folds by its title, as Jira's
+function jiraSection(title, ...content) {
+  const s = el("details", "jr-section");
+  s.open = true;
+  const sum = el("summary");
+  sum.append(icon("caret-down"), el("h2", null, title));
+  s.append(sum, ...content);
+  return s;
+}
 
 function jiraPage(d) {
   const page = el("div", "jr");
   const top = el("div", "jr-top");
   const main = el("div", "jr-main");
   const side = el("div", "jr-side");
-  top.appendChild(el("h1", "jr-title", d.title));
   const parent = d.links.find((k) => k.how === "parent");
+  const openLink = (k) => openWorkItem(workOpen.listId, { key: k.key, title: k.title, url: k.url, state: k.state, kind: "" });
   if (parent) {
     const p = el("button", "jr-parent");
     p.append(jiraType(""), el("span", null, parent.key), el("span", "wk-muted", parent.title));
-    p.addEventListener("click", () => openWorkItem(workOpen.listId, { key: parent.key, title: parent.title, url: parent.url, state: parent.state, kind: "" }));
-    top.insertBefore(p, top.firstChild);
+    p.addEventListener("click", () => openLink(parent));
+    top.appendChild(p);
   }
-  const section = (title, ...content) => {
-    const s = el("section", "jr-section");
-    s.append(el("h2", null, title), ...content);
-    main.appendChild(s);
-    return s;
-  };
-  section(t("Description"), workHtml("jr-desc", d.body_html, t("Add a description…")));
+  top.appendChild(el("h1", "jr-title", d.title));
+  main.appendChild(jiraSection(t("Description"), workHtml("jr-desc", d.body_html, t("Add a description…"))));
   const linkRow = (k) => {
     const row = el("button", "jr-link-row");
     row.append(jiraType(""), el("span", "jr-link-key" + (k.state === "done" ? " done" : ""), k.key), el("span", "jr-link-title", k.title), jiraLozenge(k.state === "done" ? t("Done") : k.state === "doing" ? t("In progress") : t("To do"), k.state));
-    row.addEventListener("click", () => openWorkItem(workOpen.listId, { key: k.key, title: k.title, url: k.url, state: k.state, kind: "" }));
+    row.addEventListener("click", () => openLink(k));
     return row;
   };
   const subs = d.links.filter((k) => k.how === "subtask");
@@ -753,36 +957,25 @@ function jiraPage(d) {
     const fill = el("i");
     fill.style.width = (100 * done) / subs.length + "%";
     bar.appendChild(fill);
+    const head = el("div", "jr-progress-row");
+    head.append(bar, el("span", "wk-muted", t("{0}% done", { 0: Math.round((100 * done) / subs.length) })));
     const list = el("div", "jr-links");
     list.append(...subs.map(linkRow));
-    const s = section(t("Child work items"), bar, list);
-    s.querySelector("h2").appendChild(el("span", "wk-muted jr-done", t("{0}% done", { 0: Math.round((100 * done) / subs.length) })));
+    main.appendChild(jiraSection(t("Child work items"), head, list));
   }
   const others = d.links.filter((k) => k.how !== "subtask" && k.how !== "parent");
   if (others.length) {
-    const box = el("div", "jr-links");
-    const hows = [...new Set(others.map((k) => k.how))];
-    for (const h of hows) {
+    const box = el("div", "jr-linked");
+    for (const h of [...new Set(others.map((k) => k.how))]) {
       box.appendChild(el("div", "jr-how", t(h)));
-      box.append(...others.filter((k) => k.how === h).map(linkRow));
+      const list = el("div", "jr-links");
+      list.append(...others.filter((k) => k.how === h).map(linkRow));
+      box.appendChild(list);
     }
-    section(t("Linked work items"), box);
+    main.appendChild(jiraSection(t("Linked work items"), box));
   }
-  // activity: the comment box on top, as Jira has it, then the comments
-  const show = el("div", "jr-show");
-  show.append(el("span", "wk-muted", t("Show:")), el("span", "jr-chip", t("All")), el("span", "jr-chip on", t("Comments")));
-  const list = el("div", "jr-comments");
-  for (const c of d.comments) {
-    const row = el("div", "jr-comment");
-    const body = el("div", "jr-comment-body");
-    const who = el("div", "jr-who");
-    who.append(el("b", null, c.who), c.ms ? workAgo(c.ms) : "");
-    body.append(who, workHtml("jr-text", c.html));
-    row.append(workFace(c.who, 32), body);
-    list.appendChild(row);
-  }
-  section(t("Activity"), show, jiraCommentBox(), list);
-  // the side: the status (its button moves it), then the details
+  main.appendChild(jiraActivity(d));
+  // the side: the status (its button moves it), then the fields, then when
   const status = el("button", "jr-status st-" + d.state);
   status.append(el("span", null, d.status), icon("caret-down"));
   status.addEventListener("click", async () => {
@@ -801,44 +994,135 @@ function jiraPage(d) {
   side.appendChild(status);
   const det = el("details", "jr-details");
   det.open = true;
-  det.appendChild(el("summary", null, t("Details")));
-  const grid = el("div", "jr-grid");
+  const sum = el("summary");
+  sum.append(icon("caret-down"), el("span", null, t("Details")));
+  det.appendChild(sum);
+  const fields = el("div", "jr-fields");
+  const field = (label, value) => {
+    const f = el("div", "jr-field");
+    f.append(el("div", "jr-label", label), value);
+    fields.appendChild(f);
+  };
   const person = (name, empty) => {
-    const v = el("span", "jr-person");
+    const v = el("div", "jr-person");
     if (name) v.append(workFace(name, 24), el("span", null, name));
-    else v.append(workFace("", 24), el("span", "wk-muted", empty));
+    else {
+      const none = el("span", "jr-nobody");
+      none.appendChild(icon("user"));
+      v.append(none, el("span", "wk-muted", empty));
+    }
     return v;
   };
-  const rowOf = (label, value) => grid.append(el("span", "jr-label", label), value);
-  rowOf(t("Assignee"), person(workFact(d, "assignee"), t("Unassigned")));
-  rowOf(t("Reporter"), person(workFact(d, "reporter"), t("None")));
-  const labels = workFact(d, "labels").split(", ").filter(Boolean);
-  const lb = el("span", "jr-labels");
-  if (labels.length) lb.append(...labels.map((l) => el("span", "jr-label-chip", l)));
-  else lb.appendChild(el("span", "wk-muted", t("None")));
-  rowOf(t("Labels"), lb);
+  field(t("Assignee"), person(workFact(d, "assignee"), t("Unassigned")));
+  field(t("Reporter"), person(workFact(d, "reporter"), t("None")));
+  const chips = (list) => {
+    const v = el("div", "jr-chips");
+    if (list.length) v.append(...list.map((l) => el("span", "jr-chip-box", l)));
+    else v.appendChild(el("span", "wk-muted", t("None")));
+    return v;
+  };
+  const comps = workFact(d, "components").split(", ").filter(Boolean);
+  if (comps.length) field(t("Components"), chips(comps));
+  field(t("Labels"), chips(d.labels.map(([n]) => n)));
   const pr = workFact(d, "priority");
   if (pr) {
     const [ic, color] = JIRA_PRIORITY[pr.toLowerCase()] || ["equals", "#E2B203"];
-    const v = el("span", "jr-priority");
+    const v = el("div", "jr-priority");
     const i = icon(ic);
     i.style.color = color;
     v.append(i, el("span", null, pr));
-    rowOf(t("Priority"), v);
+    field(t("Priority"), v);
   }
   const due = workFact(d, "due");
-  if (due) rowOf(t("Due date"), el("span", null, new Date(due + "T12:00").toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" })));
-  if (parent) rowOf(t("Parent"), el("span", null, parent.key));
-  det.appendChild(grid);
+  if (due) field(t("Due date"), el("div", null, new Date(due + "T12:00").toLocaleDateString(LANG, { day: "numeric", month: "short", year: "numeric" })));
+  if (parent) field(t("Parent"), el("div", null, parent.key + " " + parent.title));
+  det.appendChild(fields);
   side.appendChild(det);
-  const when = el("div", "jr-when wk-muted");
+  const when = el("div", "jr-when");
   const c = workFact(d, "created"), u = workFact(d, "updated");
-  if (c) when.append(el("div", null, t("Created") + " "), workAgo(c));
-  if (u) when.append(el("div", null, t("Updated") + " "), workAgo(u));
+  for (const [word, ms] of [[t("Created"), c], [t("Updated"), u]]) {
+    if (!ms) continue;
+    const line = el("div");
+    line.append(word + " ", workAgo(ms));
+    when.appendChild(line);
+  }
   side.appendChild(when);
   page.append(top, side, main);
   return page;
 }
+
+// Activity: All, Comments or History, newest or oldest first; the comment box on top
+function jiraActivity(d) {
+  const box = el("section", "jr-activity");
+  const head = el("div", "jr-activity-head");
+  head.appendChild(el("h2", null, t("Activity")));
+  const seg = el("div", "jr-seg");
+  let show = "all", newest = false;
+  const list = el("div", "jr-feed");
+  const draw = () => {
+    for (const b of seg.children) b.classList.toggle("on", b.dataset.v === show);
+    const items = [];
+    if (show !== "history") for (const c of d.comments) items.push({ ms: c.ms, node: () => jiraComment(c) });
+    if (show !== "comments") for (const e of d.events) items.push({ ms: e.ms, node: () => jiraHistory(e, d) });
+    items.sort((a, b) => (newest ? b.ms - a.ms : a.ms - b.ms));
+    list.replaceChildren(...items.map((i) => i.node()));
+    if (!items.length) list.appendChild(el("p", "wk-muted", show === "history" ? t("No history.") : t("No comments.")));
+  };
+  for (const [v, l] of [["all", t("All")], ["comments", t("Comments")], ["history", t("History")]]) {
+    const b = el("button", null, l);
+    b.dataset.v = v;
+    b.addEventListener("click", () => ((show = v), draw()));
+    seg.appendChild(b);
+  }
+  const sort = el("button", "jr-sort");
+  sort.title = t("Newest first");
+  sort.appendChild(icon("sort-ascending"));
+  sort.addEventListener("click", () => {
+    newest = !newest;
+    sort.replaceChildren(icon(newest ? "sort-descending" : "sort-ascending"));
+    sort.title = newest ? t("Oldest first") : t("Newest first");
+    draw();
+  });
+  const bar = el("div", "jr-activity-bar");
+  bar.append(seg, sort);
+  box.append(head, bar, jiraCommentBox(), list);
+  draw();
+  return box;
+}
+
+function jiraComment(c) {
+  const row = el("div", "jr-entry");
+  const body = el("div", "jr-entry-body");
+  const who = el("div", "jr-who");
+  who.append(el("b", null, c.who), c.ms ? workAgo(c.ms) : "");
+  body.append(who, workHtml("jr-text", c.html));
+  row.append(workFace(c.who, 32), body);
+  return row;
+}
+
+function jiraHistory(e, d) {
+  const row = el("div", "jr-entry");
+  const body = el("div", "jr-entry-body");
+  const who = el("div", "jr-who-line");
+  const [field, from, to] = e.extra || [];
+  if (e.kind === "created") who.append(el("b", null, e.who), document.createTextNode(" " + t("created the work item")));
+  else who.append(el("b", null, e.who), document.createTextNode(" " + t("changed the") + " "), el("b", null, jiraField(field)));
+  const when = el("div", "jr-ago");
+  if (e.ms) when.appendChild(workAgo(e.ms));
+  body.append(who, when);
+  if (e.kind === "changed") {
+    const ch = el("div", "jr-change");
+    const val = (v, last) => (/^status$/i.test(field || "") ? jiraLozenge(v || t("None"), last && v === d.status ? d.state : "todo") : el("span", v ? null : "wk-muted", v || t("None")));
+    ch.append(val(from, false), el("span", "wk-muted", "→"), val(to, true));
+    body.appendChild(ch);
+  }
+  row.append(workFace(e.who, 32), body);
+  return row;
+}
+
+// Jira's history names its own fields by id; the page names them as Jira's does
+const JIRA_FIELDS = { status: "Status", assignee: "Assignee", reporter: "Reporter", priority: "Priority", labels: "Labels", summary: "Summary", description: "Description", resolution: "Resolution", duedate: "Due date", component: "Components", "fix version": "Fix versions", sprint: "Sprint", parent: "Parent", link: "Link", issuetype: "Work type", attachment: "Attachment", rank: "Rank" };
+const jiraField = (f) => (JIRA_FIELDS[(f || "").toLowerCase()] ? t(JIRA_FIELDS[(f || "").toLowerCase()]) : f || "");
 
 function jiraCommentBox() {
   const row = el("div", "jr-add");
@@ -850,7 +1134,7 @@ function jiraCommentBox() {
   const acts = el("div", "jr-add-acts");
   acts.hidden = true;
   const save = el("button", "jr-btn primary", t("Save"));
-  const cancel = el("button", "jr-btn", t("Cancel"));
+  const cancel = el("button", "jr-btn subtle", t("Cancel"));
   acts.append(save, cancel);
   say.addEventListener("focus", () => ((acts.hidden = false), (say.rows = 4), box.classList.add("on")));
   cancel.addEventListener("click", () => ((say.value = ""), (acts.hidden = true), (say.rows = 1), box.classList.remove("on")));
@@ -864,7 +1148,7 @@ function jiraCommentBox() {
   save.addEventListener("click", go);
   say.addEventListener("keydown", (e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), go()));
   box.append(say, acts);
-  row.append(workFace(t("You"), 32), box);
+  row.append(workFace(workMe(), 32), box);
   return row;
 }
 
