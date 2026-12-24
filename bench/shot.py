@@ -423,6 +423,29 @@ SCENES = {
 """.replace("QR", "1111111001011100100100111111110000010110100111111001000001101110100010111010110010111011011101000011111000100101110110111010101100100111001011101100000100010010000111010000011111111010101010101010111111100000000011111101100100000000101010100001001111011000100101101000010100011010011100100110111111111101000110010110111000011000101100111100111100101100101011100000110000100101110101101101001001000111001001100000100010101001000101010110001100000100110011011100101001100111101110101101111001011011001010011101010001110011011001001011110100000011010001101001001011110010110000011010100101100110000111101111100000000000010101100100010001011111111110011110101101101011011100000100010011011101000110111011101011110010010011111000110111010000001101100100110111101110101110101000001001110011000001001110101110111110001011111110100101001101111100011"),
     # a meeting's call started: the bar across the top
     "meetbar": 'meetingsOn.set("19:meeting_w@thread.v2", { conv: "19:meeting_w@thread.v2", title: "Weekly sync", at: Date.now() - 120e3, on: true }); drawMeetbar()',
+    # a meeting in the call pane: eleven people, ten cameras (nine come in), made up
+    "call": """
+(async () => {
+  callOn = { title: "Weekly sync", since: Date.now() - 754e3, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: "" };
+  const names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga"];
+  const people = names.map((name, i) => ({ mri: "8:orgid:p" + i, name, camera: i < 10, line: i < 9 ? String(i + 2) : null, screen: null }));
+  window.__emit("call", { type: "people", people });
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [360, 202];
+  const g = c.getContext("2d");
+  for (let i = 0; i < 9; i++) {
+    const sky = g.createLinearGradient(0, 0, 0, 202);
+    sky.addColorStop(0, `hsl(${i * 40},45%,62%)`); sky.addColorStop(1, `hsl(${i * 40 + 30},40%,30%)`);
+    g.fillStyle = sky; g.fillRect(0, 0, 360, 202);
+    g.fillStyle = `hsl(${20 + i * 3},45%,${35 + i * 4}%)`;
+    g.beginPath(); g.arc(180, 85, 42, 0, 7); g.fill();
+    g.beginPath(); g.ellipse(180, 210, 90, 72, 0, 0, 7); g.fill();
+    window.__emit("call", { type: "picture", line: String(i + 2), jpeg: c.toDataURL("image/jpeg").split(",")[1] });
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""",
     # a group's picture: Teams' "Change avatar"
     "grouppic": 'groupPicture(current)',
     # a poll, made by hand as Polls' dialog

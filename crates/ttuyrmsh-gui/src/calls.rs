@@ -2,7 +2,7 @@
 //! --meeting <link> --events`), a process of its own, so the media stack
 //! (WebRTC) is loaded only while a call runs and never in the GUI. Its
 //! news come as JSON lines, emitted to the page as `call`; the page's asks
-//! go back as words (mute, camera, screen, admit, hangup). The GUI closing closes its
+//! go back as words (mute, camera, screen, admit, look, hangup). The GUI closing closes its
 //! input: the call hangs up.
 
 use std::io::{BufRead, Write};
@@ -62,10 +62,12 @@ pub fn call_join(h: AppHandle, url: String, mic: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// An ask of the running call: "mute", "camera", "screen" (on/off), "admit", "hangup".
+/// An ask of the running call: "mute", "camera", "screen" (on/off), "admit",
+/// "look <mri>" (whose camera is shown big; alone, nobody's), "hangup".
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
-    if !["mute", "camera", "screen", "admit", "hangup"].contains(&what.as_str()) {
+    let look = what == "look" || (what.starts_with("look ") && !what.contains(['\n', '\r']));
+    if !look && !["mute", "camera", "screen", "admit", "hangup"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }
     let mut running = RUNNING.lock().map_err(|e| e.to_string())?;

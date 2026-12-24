@@ -2289,7 +2289,12 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-stage { padding: 4px 12px; display: flex; justify-content: center; }
 .call-stage .call-tile { width: min(100cqw - 24px, (100cqh - 8px) * 16 / 9); aspect-ratio: 16 / 9; flex: none; }
 .call-stage[hidden] { display: none; }
+/* the others' cameras, nine at most: call.js picks the columns (fitCams) */
+.call-cams { display: grid; gap: 6px; padding: 6px 12px 0; justify-content: center; }
+.call-cams[hidden] { display: none; }
+.call-name .ico { width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
 .call-grid { display: grid; gap: 6px; padding: 6px 12px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); }
+.call-grid.below { grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr)); }
 .call-grid:empty { display: none; }
 .call-tile { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; clip-path: inset(0 round 8px); background: #1b1a24; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-tile:hover { outline: 2px solid var(--brand); outline-offset: -2px; }

@@ -1,9 +1,9 @@
 "use strict";
 // A meeting's call in the app, our camera too: the TUI's program runs it
 // (calls.rs). It shows in the right column, in the calendar's place (Tasks
-// stay below; the column's edge drags it wider): everyone a small tile,
-// their picture when their camera is on, the one you click big above the
-// others; who waits in the lobby (let them in); the camera, the microphone
+// stay below; the column's edge drags it wider): the others' cameras (nine
+// at most) in a grid as big as the pane fits, everyone else small tiles
+// below; the one you click big above the others; who waits in the lobby (let them in); the camera, the microphone
 // and Leave at the bottom. Joining opens the browser instead when the
 // program can't run calls, or Settings ▸ Calendar says so.
 
@@ -56,6 +56,13 @@ listen("call", ({ payload: e }) => {
   } else if (e.type === "people") {
     const had = new Set(callOn.people.filter((p) => p.screen).map((p) => p.mri));
     callOn.people = e.people;
+    // a line that changed hands: not the last person's picture on the next one
+    for (const p of e.people)
+      for (const line of [p.line, p.screen]) {
+        if (!line || callOwners.get(line) === p.mri) continue;
+        callOwners.set(line, p.mri);
+        callPictures.delete(line);
+      }
     const keys = new Set(["me", ...e.people.map((p) => p.mri), ...e.people.filter((p) => p.screen).map((p) => "screen:" + p.mri)]);
     if (callOn.focus && !keys.has(callOn.focus)) callOn.focus = null;
     // a screen just shared goes big, as in Teams
@@ -67,6 +74,8 @@ listen("call", ({ payload: e }) => {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
     callPictures.clear();
+    callOwners.clear();
+    callLooked = "";
     toast(why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
   drawCall();
@@ -97,7 +106,7 @@ function drawCall() {
 
 // a tile: the picture over the person's photo or initials, the name below;
 // a click makes it the big one, again puts it back
-function callTile(key, name, who, line, video, screen) {
+function callTile(key, name, who, line, video, screen, waits) {
   const tile = el("div", "call-tile" + (screen ? " screen" : ""));
   tile.dataset.line = line;
   tile.title = callOn.focus === key ? t("Back with the others") : t("Show bigger");
@@ -110,7 +119,10 @@ function callTile(key, name, who, line, video, screen) {
   const last = video && callPictures.get(line);
   img.hidden = !last;
   if (last) img.src = last;
-  tile.append(a, img, el("span", "call-name", name));
+  const label = el("span", "call-name", name);
+  // their camera is on, but nine others' are shown: a click brings it
+  if (waits) label.prepend(icon("video-camera"));
+  tile.append(a, img, label);
   tile.classList.toggle("video", video);
   tile.addEventListener("click", () => {
     callOn.focus = callOn.focus === key ? null : key;
@@ -121,20 +133,58 @@ function callTile(key, name, who, line, video, screen) {
 
 function drawCallTiles() {
   if (!callOn) return;
+  const cams = new Set(); // the others' cameras that come in
   const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera)]];
   if (callOn.sharing) all.push(["screen:me", callTile("screen:me", t("Your screen"), null, "screen", true, true)]);
   for (const p of callOn.people) {
     const name = p.name || t("A guest");
     if (p.screen) all.unshift(["screen:" + p.mri, callTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
-    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line)]);
+    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line, false, p.camera && !p.line)]);
+    if (p.line) cams.add(p.mri);
   }
   const big = all.find(([k]) => k === callOn.focus);
   $("call-stage").hidden = !big;
   $("call-stage").replaceChildren(...(big ? [big[1]] : []));
-  $("call-grid").replaceChildren(...all.filter((x) => x !== big).map(([, tile]) => tile));
+  // nobody picked: the cameras fill the pane; else they line up with the others
+  const inGrid = big ? [] : all.filter(([k]) => cams.has(k));
+  const rest = all.filter((x) => x !== big && !inGrid.includes(x)).sort((a, b) => cams.has(b[0]) - cams.has(a[0]));
+  $("call-cams").replaceChildren(...inGrid.map(([, tile]) => tile));
+  $("call-grid").replaceChildren(...rest.map(([, tile]) => tile));
+  fitCams();
+  // whose camera is big: it comes sharper, and always has a line
+  const look = callOn.people.some((p) => p.mri === callOn.focus) ? callOn.focus : "";
+  if (look !== callLooked && callOn.since) {
+    callLooked = look;
+    callSend(look ? "look " + look : "look");
+  }
 }
 
+// the cameras' grid: the columns that make its 16:9 tiles biggest with all
+// of them in sight, a row of the others showing below
+function fitCams() {
+  const grid = $("call-cams"), n = grid.children.length;
+  grid.hidden = !n;
+  $("call-grid").classList.toggle("below", !!n);
+  if (!n) return;
+  const gap = 6, pane = $("call-scroll");
+  const w = pane.clientWidth - 24;
+  const h = pane.clientHeight - 12 - Math.min($("call-grid").offsetHeight, 96);
+  let best = { cols: 1, tile: 0 };
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols);
+    const tile = Math.min((w - gap * (cols - 1)) / cols, (((h - gap * (rows - 1)) / rows) * 16) / 9);
+    if (tile > best.tile) best = { cols, tile };
+  }
+  // a pane too short: tiles still worth looking at, and it scrolls
+  const tile = Math.max(Math.floor(best.tile), Math.min(96, w));
+  const cols = tile > best.tile ? Math.max(1, Math.floor((w + gap) / (tile + gap))) : best.cols;
+  grid.style.gridTemplateColumns = `repeat(${cols}, ${tile}px)`;
+}
+new ResizeObserver(() => callOn && fitCams()).observe($("call-scroll"));
+
 const callPictures = new Map(); // line → its last picture (a data: URL)
+const callOwners = new Map(); // line → whose picture it carries (mri)
+let callLooked = ""; // whose camera we last asked to come sharp
 
 function showPicture(line, jpeg) {
   callPictures.set(line, "data:image/jpeg;base64," + jpeg);
