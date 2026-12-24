@@ -152,6 +152,8 @@ pub struct IncomingCall {
     pub group: bool,
     /// asks for video
     pub video: bool,
+    /// what came, whole: answering needs its links
+    pub payload: Value,
 }
 
 /// An incoming call, from a pushed event's body (`evt` 107: a Teams call,
@@ -186,7 +188,24 @@ pub fn incoming_call(body: &Value) -> Option<IncomingCall> {
         name: n["from"]["displayName"].as_str().unwrap_or_default().to_string(),
         group: payload["conversationInvitation"]["isMultiParty"].as_bool().unwrap_or(false),
         video,
+        payload,
     })
+}
+
+/// Whether this ring is news: Teams can push the same call twice.
+pub fn first_ring(call: &IncomingCall) -> bool {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let p = &call.payload;
+    let Some(id) = p["debugContent"]["callId"].as_str().or_else(|| p["callNotification"]["links"]["attach"].as_str()) else { return true };
+    let Ok(mut seen) = SEEN.lock() else { return true };
+    if seen.iter().any(|s| s == id) {
+        return false;
+    }
+    if seen.len() > 20 {
+        seen.remove(0);
+    }
+    seen.push(id.to_string());
+    true
 }
 
 /// A new endpoint id (a random UUID v4), to keep for the installation.
@@ -565,11 +584,14 @@ mod tests {
         });
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         let plain = json!({ "evt": 107, "gp": b64(details.to_string().as_bytes()) });
-        assert_eq!(incoming_call(&plain), Some(IncomingCall { from: "8:orgid:ana".into(), name: "Ana".into(), group: false, video: false }));
+        assert_eq!(incoming_call(&plain), Some(IncomingCall { from: "8:orgid:ana".into(), name: "Ana".into(), group: false, video: false, payload: details.clone() }));
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(details.to_string().as_bytes()).unwrap();
         let packed = json!({ "evt": 109, "cp": b64(&z.finish().unwrap()) });
         assert!(incoming_call(&packed).is_some_and(|c| c.video && c.name == "Ana"));
+        // pushed twice, it rings once
+        let c = incoming_call(&plain).unwrap();
+        assert!(first_ring(&c) && !first_ring(&c));
         // other events, chat ones included, are not calls
         assert_eq!(incoming_call(&json!({ "evt": 1, "gp": "" })), None);
         assert_eq!(incoming_call(&json!({ "resource": {} })), None);

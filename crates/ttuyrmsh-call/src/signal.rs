@@ -94,7 +94,7 @@ impl CallbackLinks {
 
 /// A conversation the service made: who controls it, and its links
 /// (`addParticipantAndModality`, `leave`…).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Conversation {
     pub controller: String,
     pub links: BTreeMap<String, String>,
@@ -152,21 +152,22 @@ impl Meeting {
 /// What we call: Teams' test bot, people, or a meeting we join.
 pub enum Target<'a> {
     Echo,
-    /// a 1:1 (or group) call: (MRI, name) of each, and the chat's id
-    People { callees: &'a [(String, String)], thread: &'a str },
+    /// a 1:1 call: their MRI and name. From computer to computer, as Teams'
+    /// own: no chat is named, and the offer says where to reach us
+    Person(&'a (String, String)),
     Meeting(&'a Meeting),
 }
 
-/// The body that starts a call (`POST epconv`).
 /// What a call carries, as Teams names it: our camera adds Video; without
 /// a share of our own we view others' (as the web client).
 pub fn modalities(video: bool) -> Vec<&'static str> {
     if video { vec!["Audio", "Video", "ScreenViewer"] } else { vec!["Audio"] }
 }
 
+/// The body that starts a call (`POST epconv`).
 pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Target, offer_sdp: &str, media_leg_id: &str, video: bool) -> Value {
     let to: Vec<Value> = match target {
-        Target::People { callees, .. } => callees.iter().map(|(id, name)| json!({ "id": id, "displayName": name })).collect(),
+        Target::Person((id, name)) => vec![json!({ "id": id, "displayName": name })],
         Target::Echo | Target::Meeting(_) => Vec::new(),
     };
     let mut request = json!({
@@ -186,14 +187,24 @@ pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Targe
         request["scenario"] = json!("UserInitiatedTestCall");
     }
     let group_chat = match target {
-        Target::People { thread, .. } => json!({ "threadId": thread, "messageId": null }),
         Target::Meeting(m) => m.chat(),
-        Target::Echo => Value::Null,
+        Target::Echo | Target::Person(_) => Value::Null,
     };
     let meeting_info = match target {
         Target::Meeting(m) => m.info(),
         _ => Value::Null,
     };
+    let mut media_content = json!({
+        "contentType": SDP_CONTENT_TYPE,
+        "blob": offer_sdp,
+        "clientLocation": "BR",
+        "mediaLegId": media_leg_id,
+    });
+    if matches!(target, Target::Person(_)) {
+        media_content["requiredFeatures"] = json!("nonByPass");
+    } else {
+        media_content["mediaDescriptions"] = json!({ "descriptions": [], "requestId": 1 });
+    }
     json!({
         "conversationRequest": request,
         "contentSharing": null,
@@ -223,13 +234,7 @@ pub fn epconv_body(from: &Participant, callbacks: &CallbackLinks, target: &Targe
             },
             "pstnContent": { "emergencyCallCountry": "", "platformName": PLATFORM_NAME, "publicApiCall": false },
             "emergencyContent": null,
-            "mediaContent": {
-                "contentType": SDP_CONTENT_TYPE,
-                "blob": offer_sdp,
-                "clientLocation": "BR",
-                "mediaLegId": media_leg_id,
-                "mediaDescriptions": { "descriptions": [], "requestId": 1 },
-            },
+            "mediaContent": media_content,
         },
     })
 }
@@ -420,6 +425,147 @@ pub fn leave_body(from: &Participant) -> Value {
     })
 }
 
+/// Giving up on a call nobody took yet: it stops ringing there.
+pub fn cancel_body(from: &Participant) -> Value {
+    json!({
+        "participants": { "from": from.wire() },
+        "conversationTransactionEnd": { "reason": "noError", "code": 0, "phrase": "ConversationEndNoModalityConnected" },
+        "callTransactionEnd": { "code": 487, "subCode": 0, "phrase": "CallEndReasonLocalUserInitiated" },
+    })
+}
+
+/// Someone calling us, as the push says it (`trouter::IncomingCall`'s
+/// payload), and how to take the call (as rusty-teams found it, MIT).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    pub mri: String,
+    pub name: String,
+    pub video: bool,
+    attach: String,
+    controller: Option<String>,
+    /// who we are in this call, when Teams says
+    participant_id: Option<String>,
+    offer: Option<String>,
+}
+
+impl Notification {
+    pub fn from_payload(p: &Value) -> Option<Notification> {
+        let n = &p["callNotification"];
+        let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        Some(Notification {
+            mri: text(&n["from"]["id"])?,
+            name: n["from"]["displayName"].as_str().unwrap_or_default().to_string(),
+            video: n["callModalities"].as_array().is_some_and(|m| m.iter().any(|x| x == "Video")),
+            attach: text(&n["links"]["attach"])?,
+            controller: text(&p["conversationInvitation"]["conversationController"]),
+            participant_id: text(&p["debugContent"]["participantId"]).or_else(|| text(&n["to"]["participantId"])),
+            offer: text(&n["mediaContent"]["blob"]),
+        })
+    }
+
+    pub fn participant_id(&self) -> String {
+        self.participant_id.clone().unwrap_or_else(crate::uuid)
+    }
+
+    fn attach_body(&self, from: &Participant, callbacks: &CallbackLinks) -> Value {
+        let mut body = json!({
+            "attach": { "requireMediaContent": self.offer.is_none(), "links": { "end": callbacks.call("end") } },
+            "capabilities": null,
+            "endpointCapabilities": ENDPOINT_CAPABILITIES,
+        });
+        if let Some(controller) = &self.controller {
+            body["additionalActions"] = json!([{
+                "name": "join",
+                "url": controller,
+                "waitForResponse": true,
+                "input": {
+                    "conversationRequest": {
+                        "roster": { "type": "Delta", "rosterUpdate": callbacks.conversation("rosterUpdate") },
+                        "links": link_map(&SUBSCRIBE_LINKS, |n| callbacks.conversation(n)),
+                    },
+                    "participants": { "from": from.wire() },
+                    "endpointMetadata": { "holographicCapabilities": 3 },
+                    "endpointCapabilities": ENDPOINT_CAPABILITIES,
+                },
+            }]);
+        }
+        body
+    }
+}
+
+/// A call that rings here: its offer, and its links (`acceptance`,
+/// `progress`, `callLeg`).
+pub struct Attached {
+    pub offer: String,
+    /// Teams' mixer talks to us; else the caller's own computer
+    pub from_mixer: bool,
+    pub links: BTreeMap<String, String>,
+    pub conversation: Option<Conversation>,
+}
+
+fn attached_of(v: &Value, pushed: Option<&str>) -> Result<Attached> {
+    let i = &v["callInvitation"];
+    let media = &i["mediaContent"];
+    Ok(Attached {
+        offer: media["blob"].as_str().or(pushed).ok_or_else(|| anyhow!("call: it rang without an offer"))?.to_string(),
+        from_mixer: media["fromMixer"].as_bool().unwrap_or(false),
+        links: string_links(&i["links"]),
+        conversation: conversation_of(&v["additionalActionResponses"][0]["output"]).ok(),
+    })
+}
+
+/// It rings here: the caller hears it.
+pub fn ringing_body(from: &Participant) -> Value {
+    json!({ "callProgress": { "sender": from.wire(), "status": "ringing", "phrase": "ringing" } })
+}
+
+/// We take the call, with our answer to its offer.
+pub fn accept_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str) -> Value {
+    json!({
+        "callAcceptance": {
+            "acceptedBy": from.wire(),
+            "acceptedCallModalities": modalities(false),
+            "endpointCapabilities": ENDPOINT_CAPABILITIES,
+            "clientEndpointCapabilities": CLIENT_ENDPOINT_CAPABILITIES,
+            "links": acceptance_reply(callbacks)["callAcceptanceAcknowledgement"]["links"],
+            "clientContentForMediaController": {
+                "controlVideoStreaming": callbacks.call("controlVideoStreaming"),
+                "csrcInfo": callbacks.call("csrcInfo"),
+            },
+            "mediaContent": { "contentType": SDP_CONTENT_TYPE, "blob": answer_sdp, "clientLocation": "BR", "mediaLegId": media_leg_id },
+            "pstnContent": { "emergencyCallCountry": "", "platformName": PLATFORM_NAME, "publicApiCall": false },
+            "callKeepAliveInterval": null,
+        },
+    })
+}
+
+/// The links Teams answers when we take a call.
+pub fn acknowledged_links(v: &Value) -> BTreeMap<String, String> {
+    string_links(&v["callAcceptanceAcknowledgement"]["links"])
+}
+
+/// Ends our leg of a call: declined (it was ringing), or hung up.
+pub fn leg_end_body(declined: bool) -> Value {
+    json!({ "callEnd": { "code": if declined { 603 } else { 0 }, "subCode": 0, "phrase": "CallEndReasonLocalUserInitiated", "resultCategories": ["Success"] } })
+}
+
+/// Why a call ended, in words, from a `call/end` or a failed invitation.
+pub fn end_words(body: &Value) -> String {
+    let end = [&body["callEnd"], &body["callTransactionEnd"]].into_iter().find(|e| e.is_object());
+    let (code, sub) = end.map_or((None, 0), |e| (e["code"].as_i64(), e["subCode"].as_i64().unwrap_or(0)));
+    match (code, sub) {
+        (Some(603), _) | (_, 10603) => "declined",
+        (Some(408), _) | (_, 10408 | 10486) => "no answer",
+        (Some(480), _) => "not available",
+        (Some(487), _) => "cancelled",
+        (Some(450), _) => "answered elsewhere",
+        (Some(451 | 452), _) => "forwarded",
+        (Some(0), _) => "they hung up",
+        _ => end.and_then(|e| e["phrase"].as_str()).or_else(|| body.pointer("/conversationEnd/reason")?.as_str()).unwrap_or("ended by Teams"),
+    }
+    .to_string()
+}
+
 /// Our answer to the service's acceptance callback: where to send what
 /// comes later in the call.
 pub fn acceptance_reply(callbacks: &CallbackLinks) -> Value {
@@ -494,6 +640,18 @@ impl Signaling {
             bail!("call: {what}: HTTP {status}: {short}");
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// Takes hold of a call that rings: its offer and links.
+    pub async fn attach(&self, n: &Notification, from: &Participant, callbacks: &CallbackLinks) -> Result<Attached> {
+        attached_of(&self.post("taking hold of the call", &n.attach, Some(&n.attach_body(from, callbacks))).await?, n.offer.as_deref())
+    }
+
+    /// Ends our leg of a call ([`leg_end_body`]).
+    pub async fn end_leg(&self, url: &str, declined: bool) -> Result<()> {
+        let resp = self.request(reqwest::Method::DELETE, url)?.json(&leg_end_body(declined)).send().await.context("call: ending it")?;
+        self.log.line(&format!("-> ending our leg: HTTP {}", resp.status().as_u16()));
+        Ok(())
     }
 
     /// Starts the conversation; the answer has its controller and links.
@@ -571,6 +729,56 @@ mod tests {
         assert!(accept.starts_with("https://trouter.example/v4/f/abc/callAgent/call1/") && accept.ends_with("/call/acceptance/"));
         assert_eq!(b["callInvitation"]["mediaContent"]["blob"], "v=0");
         assert_eq!(echo_bot_body(&me(), Some("19:a_b@unq.gbl.spaces"), &cb)["participants"]["to"][0]["id"], ECHO_BOT_MRI);
+    }
+
+    #[test]
+    fn a_call_to_someone_rings_them() {
+        let callbacks = CallbackLinks::new("https://push.example/v4/f/x/", "c1");
+        let from = Participant { mri: "8:orgid:me".into(), display_name: "Me".into(), endpoint_id: "e".into(), participant_id: "p".into() };
+        let ana = ("8:orgid:ana".to_string(), "Ana".to_string());
+        let b = epconv_body(&from, &callbacks, &Target::Person(&ana), "v=0", "leg", false);
+        assert_eq!(b["participants"]["to"], json!([{ "id": "8:orgid:ana", "displayName": "Ana" }]));
+        assert_eq!(b["conversationRequest"]["suppressDialout"], false);
+        assert_eq!(b["groupChat"], Value::Null);
+        assert_eq!(b["callInvitation"]["mediaContent"]["requiredFeatures"], "nonByPass");
+        assert!(b["callInvitation"]["mediaContent"].get("mediaDescriptions").is_none());
+        assert_eq!(cancel_body(&from)["callTransactionEnd"]["code"], 487);
+    }
+
+    #[test]
+    fn a_ring_is_read_and_taken() {
+        let payload = json!({
+            "callNotification": { "from": { "id": "8:orgid:ana", "displayName": "Ana" }, "links": { "attach": "https://x.teams.microsoft.com/attach" }, "callModalities": ["Audio", "Video"] },
+            "conversationInvitation": { "conversationController": "https://x.teams.microsoft.com/conv" },
+            "debugContent": { "participantId": "p-1" },
+        });
+        let n = Notification::from_payload(&payload).unwrap();
+        assert_eq!((n.mri.as_str(), n.name.as_str(), n.video, n.participant_id().as_str()), ("8:orgid:ana", "Ana", true, "p-1"));
+        let callbacks = CallbackLinks::new("https://push.example/v4/f/x/", "c1");
+        let from = Participant { mri: "8:orgid:me".into(), display_name: "Me".into(), endpoint_id: "e".into(), participant_id: n.participant_id() };
+        let b = n.attach_body(&from, &callbacks);
+        assert_eq!(b["attach"]["requireMediaContent"], true);
+        assert_eq!(b["additionalActions"][0]["url"], "https://x.teams.microsoft.com/conv");
+        // attached: the offer, the caller's own computer, no conversation said
+        let a = attached_of(&json!({ "callInvitation": { "mediaContent": { "blob": "v=0" }, "links": { "acceptance": "https://x/a", "callLeg": "https://x/l" } } }), None).unwrap();
+        assert_eq!((a.offer.as_str(), a.from_mixer, a.conversation.is_none()), ("v=0", false, true));
+        assert_eq!(a.links["callLeg"], "https://x/l");
+        assert!(attached_of(&json!({}), None).is_err());
+        // without a way to take it, it is not a ring for us
+        assert_eq!(Notification::from_payload(&json!({ "callNotification": { "from": { "id": "8:orgid:ana" } } })), None);
+        let accepted = accept_body(&from, &callbacks, "v=0", "leg");
+        assert_eq!(accepted["callAcceptance"]["acceptedCallModalities"], json!(["Audio"]));
+        assert!(accepted["callAcceptance"]["links"]["mediaRenegotiation"].is_string());
+    }
+
+    #[test]
+    fn why_a_call_ended() {
+        assert_eq!(end_words(&json!({ "callEnd": { "code": 603, "subCode": 0 } })), "declined");
+        assert_eq!(end_words(&json!({ "callEnd": { "code": 0, "subCode": 0, "phrase": "x" } })), "they hung up");
+        assert_eq!(end_words(&json!({ "callEnd": { "code": 500, "subCode": 10408 } })), "no answer");
+        assert_eq!(end_words(&json!({ "callEnd": { "code": 500, "phrase": "Oops" } })), "Oops");
+        assert_eq!(end_words(&json!({ "conversationEnd": { "reason": "noError" } })), "noError");
+        assert_eq!(end_words(&json!({})), "ended by Teams");
     }
 
     #[test]

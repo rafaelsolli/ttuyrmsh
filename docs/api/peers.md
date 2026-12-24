@@ -138,6 +138,26 @@ only need the decode. We don't need the call legs. Sources: rusty
 `crates/chatsvc/src/realtime/native.rs` (`registration_body`) and
 `crates/calling/src/push.rs` (MIT).
 
+**Answering it here** (from rusty-teams' code, built in
+`crates/ttuyrmsh-call`, not yet tried with a real call):
+
+1. `POST` the notification's `links.attach`, with our `call/end` callback
+   and a `join` of `conversationInvitation.conversationController`: it
+   answers `callInvitation` (the offer in `mediaContent.blob`, unless the
+   push had it; `links.progress`, `acceptance`, `callLeg`).
+2. `POST progress` `{callProgress: {status: "ringing"}}`: they hear it ring.
+3. Answer: `POST acceptance` with our SDP. Decline: `DELETE callLeg` with
+   `callEnd.code` 603. Doing neither lets the other Teams ring on.
+4. `call/end` comes when it stops: 487 they gave up, 450 answered on
+   another device, 408 nobody answered.
+
+**Calling someone:** `POST epconv` with them in `participants.to`, no chat
+named, `mediaContent.requiredFeatures: "nonByPass"`. The media goes from
+computer to computer, so the SDP carries our real candidates (with Teams'
+mixer it has a placeholder). `call/progress` says it rings;
+`call/acceptance` brings the answer. Giving up is `leave` with
+`callTransactionEnd.code` 487.
+
 ### A message blocked by policy (DLP)
 
 Neither project knows its shape. It stays open.

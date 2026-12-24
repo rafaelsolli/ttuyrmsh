@@ -132,7 +132,6 @@ pub fn rgb_to_i420(rgb: &[u8], w: u32, h: u32, stride: u32) -> I420Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use libwebrtc::video_frame::VideoBuffer as _;
 
     #[test]
     fn white_and_black_in_studio_range() {

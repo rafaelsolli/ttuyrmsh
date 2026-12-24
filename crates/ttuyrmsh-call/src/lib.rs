@@ -4,6 +4,7 @@
 mod error;
 pub mod log;
 pub mod camera;
+mod candidates;
 mod screen;
 mod media;
 pub mod sdp;
@@ -84,6 +85,10 @@ pub enum Command {
     HangUp,
     /// let in everyone waiting in the lobby (as the organizer)
     AdmitLobby,
+    /// take the call that rings here
+    Answer,
+    /// refuse it: it stops ringing everywhere
+    Decline,
     /// our camera on or off (a call with video in, and a camera to send)
     ToggleCamera,
     /// our screen shared or not (the system's picker asks which)
@@ -186,7 +191,7 @@ pub async fn test_call(
     log: Log,
     tell: impl Fn(Update),
 ) -> Result<()> {
-    place(http, me, None, source, false, None, length, commands, log, tell).await
+    place(http, me, Goal::Bot, source, false, None, length, commands, log, tell).await
 }
 
 /// Joins a meeting's call. `muted`: we only listen; `video`: we take the
@@ -204,15 +209,158 @@ pub async fn join_meeting(
     log: Log,
     tell: impl Fn(Update),
 ) -> Result<()> {
-    place(http, me, Some(meeting), source, muted, video, length, commands, log, tell).await
+    place(http, me, Goal::Meeting(meeting), source, muted, video, length, commands, log, tell).await
 }
 
-/// A call to the test bot, or into `meeting`.
+/// Calls someone (their MRI and name): it rings on their Teams. Sound only.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_person(
+    http: reqwest::Client,
+    me: Me,
+    who: &(String, String),
+    source: Source,
+    length: Duration,
+    commands: Commands,
+    log: Log,
+    tell: impl Fn(Update),
+) -> Result<()> {
+    place(http, me, Goal::Person(who), source, false, None, length, commands, log, tell).await
+}
+
+/// How long a call rings here, if Teams never says it stopped.
+const RING_FOR: Duration = Duration::from_secs(60);
+
+/// Someone calls us (`payload`: what the push brought, `IncomingCall`'s):
+/// takes hold of the call, so they hear it ring, and waits for
+/// [`Command::Answer`] or [`Command::Decline`]. HangUp while it rings only
+/// stops it here (this program closed): the user's other Teams ring on.
+/// Sound only; answered, it goes on as any call.
+#[allow(clippy::too_many_arguments)]
+pub async fn ring(
+    http: reqwest::Client,
+    me: Me,
+    payload: &Value,
+    source: Source,
+    length: Duration,
+    mut commands: Commands,
+    log: Log,
+    tell: impl Fn(Update),
+) -> Result<()> {
+    let outcome = ring_and_talk(http, me, payload, source, length, &mut commands, &log, &tell).await;
+    log.line(if outcome.is_ok() { "ended" } else { "ended by an error" });
+    tell(Update::Ended(match &outcome {
+        Ok(why) => why.clone(),
+        Err(e) => format!("{e:#}"),
+    }));
+    outcome.map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ring_and_talk(
+    http: reqwest::Client,
+    me: Me,
+    payload: &Value,
+    source: Source,
+    length: Duration,
+    commands: &mut Commands,
+    log: &Log,
+    tell: &impl Fn(Update),
+) -> Result<String> {
+    let call = signal::Notification::from_payload(payload).ok_or_else(|| anyhow!("call: this one can only be answered in Teams"))?;
+    let epid = trouter::new_endpoint_id();
+    let mut push = Connection::open(&http, &me.skype_token, &me.ic3_token, &epid).await.context("call: the push socket")?;
+    let from = Participant { mri: me.mri.clone(), display_name: me.display_name.clone(), endpoint_id: epid, participant_id: call.participant_id() };
+    let callbacks = CallbackLinks::new(&push.surl, &uuid());
+    let signaling = Signaling::new(http.clone(), me.ic3_token.clone(), log.clone());
+    let attached = signaling.attach(&call, &from, &callbacks).await?;
+    if let Some(url) = attached.links.get("progress") {
+        // they hear it ring; without it the call still can be taken
+        let _ = signaling.post("ringing", url, Some(&signal::ringing_body(&from))).await;
+    }
+    tell(Update::Step("ringing".into()));
+    let until = tokio::time::Instant::now() + RING_FOR;
+    loop {
+        tokio::select! {
+            command = commands.recv() => match command {
+                // Enter in a terminal: the microphone's key, and there is none yet
+                Some(Command::Answer | Command::ToggleMute) => break,
+                Some(Command::Decline) => {
+                    let leg = attached.links.get("callLeg").ok_or_else(|| anyhow!("call: Teams gave no way to decline it"))?;
+                    signaling.end_leg(leg, true).await?;
+                    return Ok("declined".into());
+                }
+                Some(Command::HangUp) | None => return Ok("hung up".into()),
+                Some(_) => {}
+            },
+            () = tokio::time::sleep_until(until) => return Ok("no answer".into()),
+            req = push.next_request() => {
+                let req = req?;
+                let ended = req.callback_path().filter(|p| p.contains(&callbacks.call_id)).and_then(callback_event).is_some_and(|e| matches!(e, ("call", "end") | ("conversation", "conversationEnd")));
+                push.reply(&req, 200, "").await?;
+                if ended {
+                    let body: Value = serde_json::from_str(&req.text()?).unwrap_or(Value::Null);
+                    log.body("<- it stopped ringing", &body);
+                    return Ok(signal::end_words(&body));
+                }
+            }
+        }
+    }
+    tell(Update::Step("answering".into()));
+    let relay = Relay::fetch(&http, &me.ic3_token).await?;
+    let mut media = media::Media::new(&relay, source)?;
+    log.sdp("their offer", &attached.offer);
+    let sdp = media.take(&attached.offer, attached.from_mixer).await?;
+    log.sdp("our answer", &sdp);
+    let media_leg_id = uuid();
+    let url = attached.links.get("acceptance").ok_or_else(|| anyhow!("call: Teams gave no way to answer it"))?;
+    let accepted = signaling.post("answering", url, Some(&signal::accept_body(&from, &callbacks, &sdp, &media_leg_id))).await?;
+    let mut links = attached.links;
+    links.extend(signal::acknowledged_links(&accepted));
+    let conversation = attached.conversation.unwrap_or_default();
+    let polling = tokio::spawn(keep_polling(signaling.clone(), conversation.links.get("subscribe").cloned()));
+    let who = (call.mri.clone(), call.name.clone());
+    let mut live = Live { connected: true, leg: links.get("callLeg").cloned() };
+    let outcome = run(&mut push, &signaling, &conversation, &from, &callbacks, &mut media, None, OnAnswer::Talk { who: &who, taken: Some(&links) }, length, commands, log, &media_leg_id, tell, &mut live).await;
+    polling.abort();
+    leave(&signaling, &conversation, &from, &live, true).await;
+    outcome
+}
+
+/// How far a call went, for leaving it.
+#[derive(Default)]
+struct Live {
+    connected: bool,
+    /// our leg of it
+    leg: Option<String>,
+}
+
+/// Whatever happened, we leave the call: the conversation, and our leg of a
+/// 1:1 (`person`). One nobody took yet stops ringing there.
+async fn leave(signaling: &Signaling, conversation: &Conversation, from: &Participant, live: &Live, person: bool) {
+    if let Ok(url) = conversation.link("leave") {
+        let body = if person && !live.connected { signal::cancel_body(from) } else { signal::leave_body(from) };
+        let _ = signaling.post("hanging up", url, Some(&body)).await;
+    }
+    if let (true, Some(leg)) = (person, &live.leg) {
+        let _ = signaling.end_leg(leg, false).await;
+    }
+}
+
+/// What a call we start is to.
+#[derive(Clone, Copy)]
+enum Goal<'a> {
+    Bot,
+    Meeting(&'a Meeting),
+    /// their MRI and name
+    Person(&'a (String, String)),
+}
+
+/// A call to the test bot, into a meeting, or to someone.
 #[allow(clippy::too_many_arguments)]
 async fn place(
     http: reqwest::Client,
     me: Me,
-    meeting: Option<&Meeting>,
+    goal: Goal<'_>,
     source: Source,
     muted: bool,
     video: Option<VideoIn>,
@@ -237,21 +385,32 @@ async fn place(
     }
     let camera_out = video.as_ref().and_then(|v| v.send.clone());
     let takes_video = media.takes_video();
-    let offer_sdp = media.offer().await?.signaled.sdp.clone();
+    let offer_sdp = match goal {
+        Goal::Person(_) => media.offer_direct().await?,
+        _ => media.offer().await?.signaled.sdp.clone(),
+    };
 
     let from = Participant { mri: me.mri.clone(), display_name: me.display_name.clone(), endpoint_id: epid.clone(), participant_id: uuid() };
     let callbacks = CallbackLinks::new(&push.surl, &uuid());
     let signaling = Signaling::new(http.clone(), me.ic3_token.clone(), log.clone());
     let media_leg_id = uuid();
     log.sdp("our offer", &offer_sdp);
-    let target = meeting.map_or(Target::Echo, Target::Meeting);
+    let target = match goal {
+        Goal::Bot => Target::Echo,
+        Goal::Meeting(m) => Target::Meeting(m),
+        Goal::Person(who) => Target::Person(who),
+    };
     let body = signal::epconv_body(&from, &callbacks, &target, &offer_sdp, &media_leg_id, takes_video);
-    let conversation = match meeting {
-        None => {
+    let conversation = match goal {
+        Goal::Bot => {
             tell(Update::Step("calling the test bot".into()));
             signaling.create(&body).await?
         }
-        Some(m) => {
+        Goal::Person(_) => {
+            tell(Update::Step("calling".into()));
+            signaling.create(&body).await?
+        }
+        Goal::Meeting(m) => {
             tell(Update::Step("joining the meeting".into()));
             let subscribed = signaling.create(&signal::subscribe_body(&from, &callbacks, m)).await?;
             signaling.join(subscribed, &body).await?
@@ -259,13 +418,15 @@ async fn place(
     };
 
     let polling = tokio::spawn(keep_polling(signaling.clone(), conversation.links.get("subscribe").cloned()));
-    let on_answer = if meeting.is_some() { OnAnswer::SayMuted(muted) } else { OnAnswer::AddBot(me.echo_thread.as_deref()) };
-    let outcome = run(&mut push, &signaling, &conversation, &from, &callbacks, &mut media, camera_out, on_answer, length, &mut commands, &log, &media_leg_id, &tell).await;
+    let on_answer = match goal {
+        Goal::Bot => OnAnswer::AddBot(me.echo_thread.as_deref()),
+        Goal::Meeting(_) => OnAnswer::SayMuted(muted),
+        Goal::Person(who) => OnAnswer::Talk { who, taken: None },
+    };
+    let mut live = Live::default();
+    let outcome = run(&mut push, &signaling, &conversation, &from, &callbacks, &mut media, camera_out, on_answer, length, &mut commands, &log, &media_leg_id, &tell, &mut live).await;
     polling.abort();
-    // whatever happened, we leave the call
-    if let Ok(url) = conversation.link("leave") {
-        let _ = signaling.post("hanging up", url, Some(&signal::leave_body(&from))).await;
-    }
+    leave(&signaling, &conversation, &from, &live, matches!(goal, Goal::Person(_))).await;
     drop(media);
     let why = match &outcome {
         Ok(why) => why.clone(),
@@ -296,6 +457,9 @@ enum OnAnswer<'a> {
     AddBot(Option<&'a str>),
     /// a meeting: show the others our microphone's state
     SayMuted(bool),
+    /// a 1:1 call, with them; `taken`: they called and we answered, so it is
+    /// up already, and these are its links
+    Talk { who: &'a (String, String), taken: Option<&'a std::collections::BTreeMap<String, String>> },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -313,13 +477,19 @@ async fn run(
     log: &Log,
     media_leg_id: &str,
     tell: &impl Fn(Update),
+    live: &mut Live,
 ) -> Result<String> {
     let started = Instant::now();
     let mut connected_at: Option<Instant> = None;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (failed_tx, mut failed) = tokio::sync::mpsc::channel::<String>(1);
-    let answer_by = Duration::from_secs(40);
+    let person = match on_answer {
+        OnAnswer::Talk { who, .. } => Some(who),
+        _ => None,
+    };
+    // someone needs time to pick up (Teams itself gives up first)
+    let answer_by = Duration::from_secs(if person.is_some() { 90 } else { 40 });
     let mut muted = matches!(on_answer, OnAnswer::SayMuted(true));
     let in_meeting = matches!(on_answer, OnAnswer::SayMuted(_));
     // endpoint state messages are numbered; the first two went with the join
@@ -454,9 +624,19 @@ async fn run(
     if roster_cameras(&conversation.roster, &from.mri, &mut cameras) {
         log.line(&format!("video: {} camera(s) on as we came in", cameras.len()));
     }
+    if let OnAnswer::Talk { who, taken: Some(links) } = on_answer {
+        keep_alive = links.get("callLeg").map(|url| (url.clone(), Duration::from_secs(KEEP_ALIVE_SECONDS * 9 / 10), Instant::now()));
+        connected_at = Some(Instant::now());
+        tell(Update::Step("in the call".into()));
+        people.entry(who.0.clone()).or_insert_with(|| who.1.clone());
+        tell_people(&people, &cameras, &slots, &asked, &mut told, &None);
+    }
     loop {
         if connected_at.is_some_and(|t| t.elapsed() > length) {
             return Ok("done".into());
+        }
+        if person.is_some() && connected_at.is_none() && started.elapsed() > answer_by {
+            return Ok("no answer".into());
         }
         if connected_at.is_none() && started.elapsed() > answer_by {
             bail!("call: Teams did not answer");
@@ -464,6 +644,8 @@ async fn run(
         tokio::select! {
             Some(command) = commands.recv() => match command {
                 Command::HangUp => return Ok("hung up".into()),
+                // it no longer rings
+                Command::Answer | Command::Decline => {}
                 Command::AdmitLobby => {
                     if lobby.is_empty() {
                         tell(Update::Step("nobody waits in the lobby".into()));
@@ -653,6 +835,13 @@ async fn run(
                                     }
                                 });
                             }
+                            OnAnswer::Talk { who, .. } => {
+                                live.connected = true;
+                                live.leg = accepted["links"]["callLeg"].as_str().map(str::to_string);
+                                tell(Update::Step("in the call".into()));
+                                people.entry(who.0.clone()).or_insert_with(|| who.1.clone());
+                                tell_people(&people, &cameras, &slots, &asked, &mut told, &None);
+                            }
                             OnAnswer::SayMuted(_) => {
                                 tell(Update::Step("in the meeting".into()));
                                 tell(Update::Muted(muted));
@@ -693,8 +882,14 @@ async fn run(
                     }
                     ("conversation", "conversationEnd") | ("call", "end") => {
                         push.reply(&req, 200, "").await?;
-                        let why = body.pointer("/callEnd/phrase").or(body.pointer("/conversationEnd/reason")).and_then(Value::as_str).unwrap_or("ended by Teams");
-                        return Ok(why.to_string());
+                        return Ok(signal::end_words(&body));
+                    }
+                    // it rings there (some say so with an answer of their own first)
+                    ("call", "progress" | "mediaAnswer") if person.is_some() && connected_at.is_none() => {
+                        push.reply(&req, 200, "").await?;
+                        if event == "mediaAnswer" || body["callProgress"]["status"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("ringing")) {
+                            tell(Update::Step("ringing".into()));
+                        }
                     }
                     ("conversation", "rosterUpdate") => {
                         push.reply(&req, 200, "").await?;
@@ -703,6 +898,9 @@ async fn run(
                             tell(Update::Lobby(lobby.values().cloned().collect()));
                         }
                         roster_people(&body, &from.mri, &mut people);
+                        if let (Some(who), true, true) = (person, people.is_empty(), connected_at.is_some()) {
+                            people.insert(who.0.clone(), who.1.clone());
+                        }
                         if roster_sources(&body, &from.mri, &mut shares, true) {
                             log.line(&format!("video: {} screen(s) shared", shares.len()));
                             ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
@@ -715,6 +913,9 @@ async fn run(
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
+                        if person.is_some() {
+                            return Ok(signal::end_words(body.pointer("/addParticipantFailure").filter(|v| v.is_object()).unwrap_or(&body)));
+                        }
                         bail!("call: the test bot did not join");
                     }
                     _ => {
@@ -816,6 +1017,29 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_media_stack_starts() {
         super::check().await.unwrap();
+    }
+
+    /// Two of us talk, from computer to computer, as a 1:1 call does: the
+    /// offer, the answer and the sound, with no Teams in between.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_computers_talk() {
+        use super::{media::Media, signal::Relay, Source};
+        let relay = Relay { username: "t".into(), password: "t".into() };
+        let (mut caller, mut called) = (Media::new(&relay, Source::Tone).unwrap(), Media::new(&relay, Source::Tone).unwrap());
+        let offer = caller.offer_direct().await.unwrap();
+        assert!(offer.contains("typ host"));
+        let answer = called.take(&offer, false).await.unwrap();
+        assert!(answer.contains("typ host"));
+        caller.answered(&answer).await.unwrap();
+        let mut heard = (0, 0);
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            heard = (caller.counts().await.packets_received, called.counts().await.packets_received);
+            if heard.0 > 20 && heard.1 > 20 {
+                break;
+            }
+        }
+        assert!(heard.0 > 20 && heard.1 > 20, "heard {heard:?}, {} and {}", caller.connected(), called.connected());
     }
 
     #[test]

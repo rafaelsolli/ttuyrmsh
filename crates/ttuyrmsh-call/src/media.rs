@@ -10,7 +10,7 @@ use libwebrtc::audio_source::native::NativeAudioSource;
 use libwebrtc::audio_source::AudioSourceOptions;
 use libwebrtc::audio_track::RtcAudioTrack;
 use libwebrtc::media_stream_track::MediaStreamTrack;
-use libwebrtc::peer_connection::{AnswerOptions, OfferOptions, PeerConnection, PeerConnectionState};
+use libwebrtc::peer_connection::{AnswerOptions, OfferOptions, IceGatheringState, PeerConnection, PeerConnectionState};
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcConfiguration};
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit};
@@ -22,6 +22,7 @@ use libwebrtc::video_stream::native::NativeVideoStream;
 use libwebrtc::video_track::RtcVideoTrack;
 use libwebrtc::MediaType;
 
+use crate::candidates::{is_udp_relay, with_candidates, SdpKind};
 use crate::sdp::{self, OfferPlan, SignaledOffer};
 use crate::signal::Relay;
 
@@ -64,6 +65,35 @@ pub struct Media {
     /// capture's switch, and whether it stopped by itself
     screen: Option<(RtcVideoTrack, Arc<AtomicBool>, Arc<AtomicBool>)>,
     screen_attached: bool,
+    gathered: Arc<Gathered>,
+    /// the other side is someone's computer, not Teams' mixer: our SDP says
+    /// where to reach us
+    direct: bool,
+}
+
+/// The ways to reach us, as libwebrtc finds them.
+#[derive(Default)]
+struct Gathered {
+    found: std::sync::Mutex<Vec<String>>,
+    /// a UDP relay came: what else comes after is slower and rarely better
+    relay: std::sync::Mutex<Option<std::time::Instant>>,
+    /// nothing else to find
+    all: AtomicBool,
+}
+
+impl Gathered {
+    /// All of them, once a relay came (and a moment more), or five seconds.
+    async fn wait(&self) -> Vec<String> {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(5) && !self.all.load(Ordering::SeqCst) {
+            let relay = *self.relay.lock().unwrap_or_else(|e| e.into_inner());
+            if relay.is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(200)) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 /// What our camera line sends.
@@ -98,6 +128,20 @@ impl Media {
         let mut config = RtcConfiguration::default();
         config.ice_servers = vec![IceServer { urls: relay.urls(), username: relay.username.clone(), password: relay.password.clone() }];
         let peer = factory.create_peer_connection(config.clone()).map_err(|e| anyhow!("call: audio: {e}"))?;
+        let gathered = Arc::new(Gathered::default());
+        let found = gathered.clone();
+        peer.on_ice_candidate(Some(Box::new(move |c| {
+            if c.sdp_mline_index() != 0 {
+                return;
+            }
+            let text = c.candidate();
+            if is_udp_relay(&text) {
+                found.relay.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::time::Instant::now);
+            }
+            found.found.lock().unwrap_or_else(|e| e.into_inner()).push(text);
+        })));
+        let done = gathered.clone();
+        peer.on_ice_gathering_state_change(Some(Box::new(move |s| done.all.store(s == IceGatheringState::Complete, Ordering::SeqCst))));
         let (track, tone) = match source {
             Source::Device => {
                 if !factory.acquire_platform_adm() {
@@ -114,7 +158,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, screen_attached: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, screen_attached: false, gathered, direct: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -318,6 +362,19 @@ impl Media {
         Ok(self.offer.insert(Offer { signaled, browser }))
     }
 
+    /// The offer of a 1:1 call, which goes to their computer: it says where
+    /// to reach us. As Teams needs it.
+    pub async fn offer_direct(&mut self) -> Result<String> {
+        self.direct = true;
+        let sdp = self.offer().await?.signaled.sdp.clone();
+        self.reachable(&sdp, SdpKind::Offer).await
+    }
+
+    /// `sdp` with the ways to reach us written in.
+    async fn reachable(&self, sdp: &str, kind: SdpKind) -> Result<String> {
+        with_candidates(sdp, &self.gathered.wait().await, kind).map_err(|e| anyhow!("call: {e}"))
+    }
+
     /// Applies Teams' answer to our offer.
     pub async fn answered(&self, teams_sdp: &str) -> Result<()> {
         let offer = self.offer.as_ref().ok_or_else(|| anyhow!("call: an answer before the offer"))?;
@@ -357,6 +414,16 @@ impl Media {
     /// Answers an offer Teams makes during the call: our SDP, in its
     /// dialect. We take its audio and refuse its video.
     pub async fn answer(&mut self, teams_offer: &str, new_peer: bool) -> Result<String> {
+        let sdp = self.answer_on(teams_offer, new_peer, new_peer).await?;
+        if new_peer {
+            // Teams' mixer takes the call over (someone else comes in)
+            self.direct = false;
+        }
+        if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
+    }
+
+    /// `first`: this connection has no sound of ours yet.
+    async fn answer_on(&mut self, teams_offer: &str, new_peer: bool, first: bool) -> Result<String> {
         let remote = sdp::from_teams_offer(teams_offer).map_err(|e| anyhow!("call: {e}"))?;
         let fail = |what: &str, e: String| anyhow!("call: {what}: {e}");
         let desc = SessionDescription::parse(&remote.browser_sdp, SdpType::Offer).map_err(|e| fail("Teams' offer", format!("{e:?}")))?;
@@ -368,7 +435,7 @@ impl Media {
                     let _ = t.stop();
                 }
             }
-            if new_peer {
+            if first {
                 peer.add_track(MediaStreamTrack::Audio(self.track.clone()), &["microphone"]).map_err(|e| fail("audio", e.to_string()))?;
             }
             let answer = peer.create_answer(AnswerOptions::default()).await.map_err(|e| fail("our answer", e.to_string()))?.to_string();
@@ -393,6 +460,13 @@ impl Media {
             }
         }
         answer
+    }
+
+    /// Answers the offer of a call that rings (audio; its video is refused).
+    pub async fn take(&mut self, offer: &str, from_mixer: bool) -> Result<String> {
+        self.direct = !from_mixer;
+        let sdp = self.answer_on(offer, false, true).await?;
+        if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
     }
 
     /// Closes the connection the current one replaced, once it can.
@@ -478,6 +552,8 @@ impl Drop for Media {
         self.stop_video();
         self.stop_screen();
         self.peer.on_track(None);
+        self.peer.on_ice_candidate(None);
+        self.peer.on_ice_gathering_state_change(None);
         self.peer.close();
         if let Some(old) = &self.old {
             old.close();
