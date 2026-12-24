@@ -205,11 +205,13 @@ servers, except what you explicitly ask Claude about.
 **Will it break?** Undocumented APIs change. When Teams changes, ttuyrmsh
 needs a fix; the code is organized so that's one place.
 
-**Calls? Channels?** Meetings run inside, in the agenda's place, when
-ttuyrmsh is built with calls (`--features calls`): sound, your camera,
-everyone's cameras and screens, sharing yours. The media stack loads
-only while a call runs. Builds without it, the downloads for now, open
-meetings in your browser with one key.
+**Calls? Channels?** Meetings run inside, in the agenda's place: sound,
+your camera, everyone's cameras and screens, sharing yours. The media
+stack loads only while a call runs; `ttuyrmsh call --check` says whether
+it finds your microphone and speakers. The downloads have it; building
+yourself, it is `--features calls` (it needs clang, see
+[vendor/README.md](vendor/README.md)), and without it meetings open in
+your browser with one key.
 Channels aren't here yet. See
 [what it does](docs/FEATURES.md).
 

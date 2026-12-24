@@ -7,7 +7,8 @@ stdio to Claude Code or any MCP client. `list_chats`, `read_chat`,
 `download_file`, `agenda`; mail: `list_mail`, `read_mail` (Markdown, not
 marked read), `search_mail`, `mail_action` (read, flag, archive, delete,
 junk, not junk, move); `settings` and `change_setting` (Teams' and
-Outlook's own, in the account); `whoami`.
+Outlook's own, in the account); `call_status` (whether calls run here);
+`whoami`.
 
 ```sh
 claude mcp add ttuyrmsh -- ttuyrmsh mcp

@@ -247,6 +247,7 @@ impl Server {
                 let value = args.get("value").cloned().ok_or_else(|| anyhow!("value is required"))?;
                 self.change_setting(platform, key, value).await
             }
+            "call_status" => call_status().await,
             "whoami" => Ok(json!({ "name": self.session.display_name, "mri": self.session.me })),
             _ => bail!("no tool {name}"),
         }
@@ -673,6 +674,19 @@ fn mail_line(m: &mail::Mail) -> Value {
     })
 }
 
+/// Asked of our own program (`call --check --json`), a process of its own:
+/// the media stack never loads here. A build without calls has no `call`.
+async fn call_status() -> Result<Value> {
+    let exe = std::env::current_exe()?;
+    let out = tokio::task::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(["call", "--check", "--json"]).stdin(std::process::Stdio::null());
+        ttuyrmsh_core::system::no_window(&mut cmd).output()
+    })
+    .await??;
+    Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "calls": false, "why": String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or_default() })))
+}
+
 fn tools() -> Value {
     let chat = json!({ "type": "string", "description": "a chat id, \"me\" for your own Notes chat, or part of the chat's title" });
     json!([
@@ -722,6 +736,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
           "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "enum": ["teams", "outlook"] }, "key": { "type": "string", "description": "Teams: read_receipts, mute_all, last_read, mentions…; Outlook: calendar.week_start, mail.focused_inbox, junk.enabled…" }, "value": { "description": "true/false, a number, or a choice" } }, "required": ["platform", "key", "value"] } },
+        { "name": "call_status", "description": "Whether calls can run on this computer: the microphones and speakers found. Calls nobody.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "whoami", "description": "Who is logged in.", "inputSchema": { "type": "object", "properties": {} } },
     ])
 }
@@ -736,7 +751,7 @@ mod tests {
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "signatures", "signature_action", "settings", "change_setting", "whoami"]
+            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "signatures", "signature_action", "settings", "change_setting", "call_status", "whoami"]
         );
         assert!(t.as_array().unwrap().iter().all(|x| x["inputSchema"]["type"] == "object"));
         assert_eq!(fold("Reunião Ação"), "reuniao acao");

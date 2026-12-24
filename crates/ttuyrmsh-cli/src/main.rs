@@ -170,6 +170,9 @@ enum Cmd {
         /// Only see that calls can run here (the media stack, microphones, speakers): calls nobody, needs no sign-in
         #[arg(long, conflicts_with_all = ["test", "meeting"])]
         check: bool,
+        /// With --check: as JSON
+        #[arg(long, requires = "check")]
+        json: bool,
         /// Join a meeting: its join link, or its chat (number from `chats`, or id). You only listen, unless --mic
         #[arg(long)]
         meeting: Option<String>,
@@ -452,8 +455,12 @@ async fn main() -> Result<()> {
         Cmd::Chats { all, limit } => chats(&http, all, limit).await,
         Cmd::Read { chat, limit } => read(&http, &chat, limit).await,
         #[cfg(feature = "calls")]
-        Cmd::Call { check: true, .. } => {
+        Cmd::Call { check: true, json, .. } => {
             let found = ttuyrmsh_call::check().await?;
+            if json {
+                println!("{}", serde_json::json!({ "calls": true, "microphones": found.microphones, "speakers": found.speakers }));
+                return Ok(());
+            }
             let list = |names: &[String]| if names.is_empty() { "none found".to_string() } else { names.join(", ") };
             println!("calls can run here");
             println!("microphones: {}", list(&found.microphones));
@@ -461,7 +468,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, check: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
+        Cmd::Call { test: _, check: _, json: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
             let send = match (test_picture, camera) {
                 (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
                 (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),

@@ -135,8 +135,7 @@ screen lives in memory.
   to answer); chat events still arrive beside it (tried). The ring
   itself needs a real call: when someone calls you, see if ttuyrmsh
   says so.
-- **The test call, by ear (the user).** `ttuyrmsh call --test` (built
-  with `--features calls`, clang needed, see `vendor/README.md`) calls
+- **The test call, by ear (the user).** `ttuyrmsh call --test` calls
   Teams' test bot: tried with a tone (2026-12-17), the bot's greeting
   and our tone came back. Try it with your microphone and headphones
   (without `--tone`) and say how it sounds.

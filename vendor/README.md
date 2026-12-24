@@ -11,4 +11,6 @@ microphone and sound.
 
 Building them downloads Google's prebuilt libwebrtc and, on Linux, needs
 clang (`clang++`, or `CXX` pointing at one): libwebrtc is built against
-Chromium's libc++, which GCC miscompiles calls into.
+Chromium's libc++, which GCC miscompiles calls into. On Windows the
+prebuilt library has the C runtime inside, so the whole program must:
+`RUSTFLAGS="-C target-feature=+crt-static"` (as in the workflows).
