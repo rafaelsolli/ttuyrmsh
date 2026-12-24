@@ -51,6 +51,8 @@ pub(super) struct ChatMenu {
 pub(super) enum ChatAct {
     Read,
     Unread,
+    /// a 1:1's: it rings there at once
+    Call,
     /// the sections to move to
     Sections,
     /// into this section (folder id)
@@ -173,6 +175,9 @@ impl App {
         } else {
             entry("Mark as unread", "U", ChatAct::Unread)
         }];
+        if c.kind() == ConversationKind::OneOnOne && ttuyrmsh_core::chatsvc::one_on_one_members(conv).is_some() && super::meeting::calls_available() {
+            v.push(entry("📞 Call (sound only)", "L", ChatAct::Call));
+        }
         if !self.folders.is_empty() {
             v.push(entry("Move to section", "M ›", ChatAct::Sections));
         }
@@ -517,6 +522,12 @@ impl App {
                 self.status = "marked as read".into();
             }
             ChatAct::Unread => self.mark_chat_unread(conv),
+            ChatAct::Call => {
+                let Some(c) = self.conv(conv).cloned() else { return };
+                let Some(mri) = c.other_member(&self.me) else { return };
+                let name = self.title(&c);
+                self.call_person(conv, &name, mri);
+            }
             ChatAct::MoveTo(to) => {
                 let from = self.section_of(conv).map(|f| f.id.clone());
                 let name = self.folders.iter().find(|f| f.id == to).map(|f| f.name.clone()).unwrap_or_default();

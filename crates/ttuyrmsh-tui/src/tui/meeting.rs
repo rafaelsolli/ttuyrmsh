@@ -1,7 +1,8 @@
 //! 📞 A meeting in the terminal, in the agenda's place: everyone as tiles
 //! (their cameras and screens, in images or colored blocks), the cameras
 //! (nine at most) in a grid or one of them big, the lobby, and the call's buttons. The call itself is the program's
-//! own `ttuyrmsh call --meeting <link> --events`, a process of its own, as
+//! own `ttuyrmsh call --meeting <link> --events` (`--to` a person, `--ring`
+//! for one that calls us: sound only), a process of its own, as
 //! in the GUI: the media stack is loaded only while a call runs. Its news
 //! come as JSON lines; the asks go back as words (mute, camera, screen,
 //! admit, look, hangup). Its input closing (the TUI quitting) hangs up.
@@ -31,6 +32,8 @@ pub(super) struct Meeting {
     sharing: bool,
     lobby: Vec<String>,
     people: Vec<Person>,
+    /// a 1:1 call: sound only
+    one: bool,
     /// the tile picked to be big (its key), if any
     focus: Option<String>,
     /// whose camera the call was last asked to bring sharp
@@ -116,7 +119,7 @@ pub(super) fn calls_available() -> bool {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--camera-off"))
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--ring"))
     })
 }
 
@@ -240,6 +243,74 @@ impl Drop for Meeting {
     }
 }
 
+/// A call that rings here, held by its process.
+pub(super) struct Ring {
+    id: u64,
+    input: ChildStdin,
+    /// answered: its news are the call's from then on
+    taken: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+    mri: String,
+    name: String,
+}
+
+impl Ring {
+    pub(super) fn line(&self) -> String {
+        format!(" 📞 {} is calling you · Alt+J answer · Alt+N decline ", self.name)
+    }
+}
+
+/// Starts `ttuyrmsh call <args> --events` and passes its news on. `whose`:
+/// a ring's (its number) or the call's (none inside); nobody's any more
+/// once its pane is gone.
+fn spawn_call(args: &[&str], tx: tokio::sync::mpsc::UnboundedSender<Msg>, whose: impl Fn() -> Option<Option<u64>> + Send + 'static) -> Result<ChildStdin> {
+    let mut cmd = Command::new(call_exe().context("no program to run it")?);
+    cmd.arg("call").args(args).arg("--events");
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = cmd.spawn()?;
+    let (Some(input), Some(out)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        anyhow::bail!("no pipes to it");
+    };
+    std::thread::spawn(move || {
+        use base64::Engine;
+        let pass = |v: serde_json::Value| {
+            let msg = match whose() {
+                None => return,
+                Some(Some(ring)) => Msg::RingNews(ring, v),
+                Some(None) if v["type"] == "picture" => {
+                    let Some(jpeg) = v["jpeg"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()) else { return };
+                    Msg::CallPicture(v["line"].as_str().unwrap_or_default().to_string(), jpeg)
+                }
+                Some(None) => Msg::Call(v),
+            };
+            let _ = tx.send(msg);
+        };
+        for line in std::io::BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(v) = serde_json::from_str(&line) {
+                pass(v);
+            }
+        }
+        let code = child.wait().ok().and_then(|s| s.code());
+        pass(serde_json::json!({ "type": "exit", "code": code }));
+    });
+    Ok(input)
+}
+
+/// How a 1:1 ended, in words; none when only "call ended" says it.
+fn one_ended(why: &str) -> Option<&'static str> {
+    Some(match why {
+        "declined" => "they declined the call",
+        "no answer" => "no answer",
+        "not available" => "they aren't available now",
+        "they hung up" | "cancelled" => "the call ended",
+        "answered elsewhere" => "answered on another device",
+        "forwarded" => "the call was forwarded",
+        _ => return None,
+    })
+}
+
 impl App {
     /// Joins `url` here when this program runs calls; false when it can't.
     pub(super) fn join_here(&mut self, url: &str, title: &str) -> bool {
@@ -250,43 +321,94 @@ impl App {
         if !calls_available() {
             return false;
         }
-        let Some(exe) = call_exe() else { return false };
-        let mut cmd = Command::new(exe);
         // the others' cameras in, ours ready and off until asked; the
         // microphone off until asked (m)
-        cmd.args(["call", "--meeting", url, "--events", "--video", "--camera", "--camera-off"]);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                self.status = format!("couldn't start the call: {e}");
-                return true;
-            }
-        };
-        let (Some(input), Some(out)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            return false;
-        };
+        self.start_call(&["--meeting", url, "--video", "--camera", "--camera-off"], title, None)
+    }
+
+    /// Calls the other one of the 1:1 chat `conv`: it rings there at once.
+    pub(super) fn call_person(&mut self, conv: &str, name: &str, mri: String) {
+        if self.meeting.is_some() {
+            self.status = "you are in a call already · F3 shows it".into();
+            return;
+        }
+        self.start_call(&["--to", conv], name, Some((mri, name.to_string())));
+    }
+
+    /// Runs `ttuyrmsh call <args>` and shows it; `person`: a 1:1's other one.
+    fn start_call(&mut self, args: &[&str], title: &str, person: Option<(String, String)>) -> bool {
         let running = Arc::new(AtomicBool::new(true));
-        let tx = self.tx.clone();
-        std::thread::spawn(move || {
-            use base64::Engine;
-            for line in std::io::BufReader::new(out).lines() {
-                let Ok(line) = line else { break };
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-                let msg = if v["type"] == "picture" {
-                    let Some(jpeg) = v["jpeg"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok()) else { continue };
-                    Msg::CallPicture(v["line"].as_str().unwrap_or_default().to_string(), jpeg)
-                } else {
-                    Msg::Call(v)
-                };
-                if tx.send(msg).is_err() {
-                    return;
-                }
+        let on = running.clone();
+        match spawn_call(args, self.tx.clone(), move || on.load(Ordering::Relaxed).then_some(None)) {
+            Ok(input) => self.show_call(input, running, title, person),
+            Err(e) => self.status = format!("couldn't start the call: {e}"),
+        }
+        true
+    }
+
+    /// Someone calls us: a process takes hold of the ring, so it can be
+    /// answered here and we know when it stops. False when it can't.
+    pub(super) fn take_ring(&mut self, call: &ttuyrmsh_core::trouter::IncomingCall, name: &str) -> bool {
+        if !calls_available() {
+            return false;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let (taken, running) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
+        let (ours, on) = (taken.clone(), running.clone());
+        // its news are the ring's till we answer, then the call's
+        let whose = move || if ours.load(Ordering::SeqCst) { on.load(Ordering::Relaxed).then_some(None) } else { Some(Some(id)) };
+        let Ok(mut input) = spawn_call(&["--ring"], self.tx.clone(), whose) else { return false };
+        if writeln!(input, "{}", call.payload).and_then(|_| input.flush()).is_err() {
+            return false;
+        }
+        self.rings.push(Ring { id, input, taken, running, mri: call.from.clone(), name: name.to_string() });
+        true
+    }
+
+    /// Alt+J while it rings: takes the last call, leaving the one we are in.
+    pub(super) fn answer_ring(&mut self) {
+        let Some(mut ring) = self.rings.pop() else { return };
+        // its input closing hangs it up
+        self.meeting = None;
+        ring.taken.store(true, Ordering::SeqCst);
+        if let Err(e) = writeln!(ring.input, "answer").and_then(|_| ring.input.flush()) {
+            self.status = format!("couldn't answer: {e}");
+            return;
+        }
+        let name = ring.name.clone();
+        self.show_call(ring.input, ring.running, &name, Some((ring.mri, ring.name)));
+    }
+
+    /// Alt+N while it rings: it stops ringing everywhere.
+    pub(super) fn decline_ring(&mut self) {
+        let Some(ring) = self.rings.last_mut() else { return };
+        self.status = match writeln!(ring.input, "decline").and_then(|_| ring.input.flush()) {
+            Ok(()) => format!("declining {}'s call…", ring.name),
+            Err(e) => format!("couldn't decline: {e}"),
+        };
+    }
+
+    /// News of a call that rings: only its end matters.
+    pub(super) fn on_ring_news(&mut self, id: u64, v: serde_json::Value) {
+        if !matches!(v["type"].as_str(), Some("ended" | "exit")) {
+            return;
+        }
+        let Some(at) = self.rings.iter().position(|r| r.id == id) else { return };
+        let ring = self.rings.remove(at);
+        self.status = match v["why"].as_str().unwrap_or_default() {
+            "declined" => format!("you declined {}'s call", ring.name),
+            "answered elsewhere" => format!("{}'s call was answered on another device", ring.name),
+            "cancelled" | "no answer" | "they hung up" | "hung up" | "" => format!("{} stopped calling", ring.name),
+            // it still rings in Teams
+            _ => {
+                self.ringing = Some((ttuyrmsh_core::chatsvc::one_on_one_id(&self.me, &ring.mri), Instant::now()));
+                format!("📞 {} is calling, but it couldn't be taken here · Alt+J answer in the browser", ring.name)
             }
-            let code = child.wait().ok().and_then(|s| s.code());
-            let _ = tx.send(Msg::Call(serde_json::json!({ "type": "exit", "code": code })));
-        });
+        };
+    }
+
+    fn show_call(&mut self, input: ChildStdin, running: Arc<AtomicBool>, title: &str, person: Option<(String, String)>) {
         // the clock moves even with no pictures coming
         let (tx, tick) = (self.tx.clone(), running.clone());
         tokio::spawn(async move {
@@ -301,12 +423,14 @@ impl App {
             title: title.to_string(),
             input,
             since: None,
-            step: "joining…".into(),
-            muted: true,
+            step: if person.is_some() { "calling…".into() } else { "joining…".into() },
+            // a 1:1 starts with it on; a meeting, off
+            muted: person.is_none(),
             camera: false,
             sharing: false,
             lobby: Vec::new(),
-            people: Vec::new(),
+            one: person.is_some(),
+            people: person.into_iter().map(|(mri, name)| Person { mri, name, camera: false, line: None, screen: None }).collect(),
             focus: None,
             looked: None,
             pictures: HashMap::new(),
@@ -320,8 +444,8 @@ impl App {
         });
         self.agenda.hidden = false;
         self.focus = Focus::Agenda;
-        self.status = format!("joining {}…", fit(title, 40).trim_end());
-        true
+        let verb = if self.meeting.as_ref().is_some_and(|m| m.one) { "in a call with" } else { "joining" };
+        self.status = format!("{verb} {}…", fit(title, 40).trim_end());
     }
 
     pub(super) fn on_call(&mut self, v: serde_json::Value) {
@@ -331,7 +455,11 @@ impl App {
         match v.get("type").and_then(|t| t.as_str()).unwrap_or_default() {
             "step" => {
                 let s = text("text");
-                if s == "in the meeting" {
+                if s == "in the call" {
+                    m.since = Some(Instant::now());
+                    m.step.clear();
+                    self.status = format!("in a call with {} · m microphone · h hang up", m.title);
+                } else if s == "in the meeting" {
                     m.since = Some(Instant::now());
                     m.step.clear();
                     self.status = "in the meeting · m microphone · c camera · s share your screen · ←→ one big, g all · h leave".into();
@@ -373,7 +501,7 @@ impl App {
             }
             kind @ ("ended" | "exit") => {
                 let why = text("why");
-                self.status = if kind == "ended" && !why.is_empty() && why != "hung up" && why != "done" { format!("call ended: {why}") } else { "you left the call".into() };
+                self.status = if let Some(words) = one_ended(&why) { words.into() } else if kind == "ended" && !why.is_empty() && why != "hung up" && why != "done" { format!("call ended: {why}") } else { "you left the call".into() };
                 self.meeting = None;
                 if self.focus == Focus::Agenda {
                     self.focus = Focus::List;
@@ -425,8 +553,8 @@ impl App {
         let Some(m) = self.meeting.as_mut() else { return };
         let ask = match k.code {
             KeyCode::Char('m') => Some(Ask::Mute),
-            KeyCode::Char('c') => Some(Ask::Camera),
-            KeyCode::Char('s') => Some(Ask::Screen),
+            KeyCode::Char('c') if !m.one => Some(Ask::Camera),
+            KeyCode::Char('s') if !m.one => Some(Ask::Screen),
             KeyCode::Char('a') if !m.lobby.is_empty() => Some(Ask::Admit),
             KeyCode::Char('h') => Some(Ask::Leave),
             KeyCode::Char('f') => {
@@ -627,6 +755,8 @@ impl App {
             (if m.muted { " 🎤 off m ".into() } else { " 🎤 m ".into() }, if m.muted { Style::new().fg(Color::White).bg(Color::Rgb(60, 60, 70)) } else { Style::new().fg(Color::Black).bg(Color::LightGreen) }, Ask::Mute),
             (" 📞 leave h ".into(), Style::new().fg(Color::White).bg(Color::Rgb(196, 49, 75)), Ask::Leave),
         ];
+        // a 1:1 is sound only
+        let buttons: Vec<_> = buttons.into_iter().filter(|(_, _, ask)| !m.one || matches!(ask, Ask::Mute | Ask::Leave)).collect();
         let total: u16 = buttons.iter().map(|(l, _, _)| unicode_width::UnicodeWidthStr::width(l.as_str()) as u16 + 1).sum();
         let mut x = inner.x + inner.width.saturating_sub(total) / 2;
         for (label, st, ask) in buttons {
@@ -648,6 +778,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_a_call_to_someone_ended() {
+        assert_eq!(one_ended("declined"), Some("they declined the call"));
+        assert_eq!(one_ended("hung up"), None);
+    }
 
     #[test]
     fn the_clock() {

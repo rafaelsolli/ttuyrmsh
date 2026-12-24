@@ -211,6 +211,8 @@ enum Msg {
     /// a meeting here (meeting.rs): the call's news, a picture (its line,
     /// the JPEG), a picture made for the screen, the clock's second
     Call(serde_json::Value),
+    /// a call that rings here (its number): its news
+    RingNews(u64, serde_json::Value),
     CallPicture(String, Vec<u8>),
     CallDecoded(String, u16, u16, Result<ratatui_image::protocol::Protocol>),
     CallTick,
@@ -578,6 +580,8 @@ struct App {
     own: own::Own,
     /// a call that started in a chat (chat id, when): Alt+J joins it
     ringing: Option<(String, std::time::Instant)>,
+    /// calls to us ringing now, to answer here (Alt+J) or decline (Alt+N)
+    rings: Vec<meeting::Ring>,
     reminders_loading: bool,
     reminders_filter: Option<reminders::RemFilter>,
     reminders_sel: usize,
@@ -708,6 +712,10 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     });
 
     let (tx, mut rx) = mpsc::unbounded_channel();
+    // the previews' made-up call (bench/tuishot.py, bench/fakecall.py)
+    if let Ok(name) = std::env::var("TTUYRMSH_FAKE_RING") {
+        let _ = tx.send(Msg::Ring(ttuyrmsh_core::trouter::IncomingCall { from: "8:orgid:ring".into(), name, group: false, video: false, payload: serde_json::json!({}) }));
+    }
 
     // the clock: timed checks that must not wait for a (now rare) sync
     {
@@ -1013,6 +1021,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         reminders: Vec::new(),
         calls: Default::default(),
         ringing: None,
+        rings: Vec::new(),
         agenda: Default::default(),
         meeting: None,
         work: Default::default(),
@@ -1504,6 +1513,7 @@ impl App {
                 self.on_events(events);
             }
             Msg::Ring(call) => self.on_ring(call),
+            Msg::RingNews(id, v) => self.on_ring_news(id, v),
             Msg::Settings(teams, outlook, sigs) => self.on_settings(teams, *outlook, sigs),
             Msg::SettingsReload => self.reload_settings(),
             Msg::Clock => {
@@ -1705,10 +1715,14 @@ impl App {
         }
         // Alt+J: join the call that just started
         if alt && matches!(k.code, KeyCode::Char('j' | 'J')) {
-            if self.meeting.is_some() {
+            if self.meeting.is_some() && self.rings.is_empty() {
                 return self.focus_agenda();
             }
             return self.join_ringing();
+        }
+        // Alt+N: decline the call that rings
+        if alt && matches!(k.code, KeyCode::Char('n' | 'N')) && !self.rings.is_empty() {
+            return self.decline_ring();
         }
         // F3: the agenda (shown and picked, then hidden)
         if k.code == KeyCode::F(3) && self.focus != Focus::Search {
@@ -2140,7 +2154,10 @@ impl App {
     }
 
     fn draw_status(&self, f: &mut Frame, area: Rect) {
-        let (text, style) = if !self.status.is_empty() {
+        let (text, style) = if let Some(ring) = self.rings.last() {
+            // over anything else, for as long as it rings
+            (ring.line(), Style::new().fg(Color::Black).bg(Color::LightGreen))
+        } else if !self.status.is_empty() {
             (self.status.clone(), Style::new().fg(Color::Yellow))
         } else {
             let hints = match self.focus {
@@ -2149,7 +2166,7 @@ impl App {
                 }
                 Focus::MailBoard => "E-MAIL · ↑↓ pick · Enter open the folder or the thread · t the tasks · c or Esc the chats",
                 Focus::TaskBoard => "TASKS · ↑↓ pick · Enter open the list or the item · r read the lists again · e the e-mail · c or Esc the chats · (lists are made in the GUI's Settings)",
-                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J join a call that started · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
+                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J answer or join a call (Alt+N decline) · n new chat · o meeting/web · F5 Teams and Outlook settings · r reload · z compact · q quit",
                 Focus::Filter => "type to filter chats, groups and people (a nickname or the real name) · #tag your tags · Enter open (or start a chat with a person) · Esc clear",
                 Focus::Members => "↑↓ pick · Enter rename / add / chat with them / leave · Delete or x remove someone (twice) · n nickname · # tags (only here) · Esc close",
                 Focus::Search => "type words · ↑↓ pick · Enter open the chat at that message · Ctrl+F (later) back to these results · Esc close",

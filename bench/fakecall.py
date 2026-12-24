@@ -3,6 +3,8 @@
 `ttuyrmsh call --meeting <link> --events` (JSON lines out, words in) with
 nobody real in it and nothing sent anywhere. Ana sends a moving picture,
 Bia shares a "screen", Caio only listens, Mia waits in the lobby.
+With --to or --ring, a 1:1 call instead (TTUYRMSH_FAKE_RING=Ana makes
+the TUI ring).
 FAKECALL_CAMERAS=9: that many people with cameras instead (nine come in
 at most, as in a real one), no screen.
 
@@ -13,7 +15,7 @@ import base64, io, json, os, select, sys, time
 from PIL import Image, ImageDraw
 
 if "--help" in sys.argv:
-    print("--meeting --events --video --camera --camera-off")
+    print("--meeting --to --ring --events --video --camera --camera-off")
     sys.exit(0)
 
 
@@ -44,6 +46,33 @@ crowd = int(os.environ.get("FAKECALL_CAMERAS", 0))
 if crowd:
     names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga", "Nina Alves"]
     people = [{"mri": f"8:orgid:p{i}", "name": names[i % 12], "camera": True, "line": str(i + 2) if i < 9 else None, "screen": None} for i in range(crowd)]
+if "--to" in sys.argv or "--ring" in sys.argv:
+    # a 1:1: it rings (there, or here till "answer"), then they talk; sound only
+    word = ""
+    if "--ring" in sys.argv:
+        sys.stdin.readline()  # who calls, as the push said
+        say(type="step", text="ringing")
+        while word not in ("answer", "decline"):
+            word = sys.stdin.readline().strip()
+            if not word:
+                sys.exit(0)
+        if word == "decline":
+            say(type="ended", why="declined")
+            sys.exit(0)
+        say(type="step", text="answering")
+    else:
+        say(type="step", text="calling")
+        time.sleep(0.5)
+        say(type="step", text="ringing")
+    time.sleep(1)
+    say(type="step", text="in the call")
+    muted = False
+    while (word := sys.stdin.readline().strip()) not in ("", "hangup"):
+        if word == "mute":
+            muted = not muted
+            say(type="muted", muted=muted)
+    say(type="ended", why="hung up")
+    sys.exit(0)
 state = {"muted": True, "camera": False, "screen": False, "lobby": ["Mia Reis"]}
 for s in ("joining", "connecting the media", "in the lobby", "in the meeting"):
     say(type="step", text=s)

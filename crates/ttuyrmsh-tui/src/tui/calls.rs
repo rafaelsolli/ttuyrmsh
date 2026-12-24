@@ -196,12 +196,22 @@ impl App {
         }
     }
 
-    /// Someone is calling us (the push ring): say who and offer Alt+J,
-    /// which opens the chat with them in Teams web, to answer there.
+    /// Someone is calling us (the push ring): say who, and offer Alt+J to
+    /// answer here (Alt+N declines); without calls in this program, Alt+J
+    /// opens the chat with them in Teams web, to answer there.
     pub(super) fn on_ring(&mut self, call: ttuyrmsh_core::trouter::IncomingCall) {
+        if !ttuyrmsh_core::trouter::first_ring(&call) {
+            return;
+        }
         let who = self.names.get(&call.from).map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| if call.name.is_empty() { "someone".into() } else { call.name.clone() });
         let kind = if call.video { "video call" } else { "call" };
         let id = ttuyrmsh_core::chatsvc::one_on_one_id(&self.me, &call.from);
+        if self.take_ring(&call, &who) {
+            if self.notify {
+                desktop_alert(&format!("📞 {who} is calling you"), &format!("{kind} · Alt+J answers, Alt+N declines"));
+            }
+            return;
+        }
         if !call.group {
             self.ringing = Some((id, Instant::now()));
         }
@@ -213,6 +223,9 @@ impl App {
 
     /// Opens the call that just started in the browser.
     pub(super) fn join_ringing(&mut self) {
+        if !self.rings.is_empty() {
+            return self.answer_ring();
+        }
         match self.ringing.take().filter(|(_, at)| at.elapsed() < RING_FOR) {
             Some((id, _)) => self.open_in_browser_id(&id),
             // else the meeting under way or about to start
