@@ -95,6 +95,13 @@ your recent chats without showing any of them.
   Portuguese and Spanish lines in `ui/i18n-pt.js` and `ui/i18n-es.js`.
 - Screenshots in a PR: from `bench/shot.py` or with made-up data only.
 
+## The site
+
+`site/` (https://rafaelsolli.github.io/ttuyrmsh/): `python3 -I site/build.py`
+makes it in `site/_site`, English and Portuguese from the same
+`site/pages/*.html`, and checks its links. Its pictures, made-up chats only:
+`python3 -I site/shots.py`. A push to main that touches it publishes it.
+
 ## Security
 
 Found something that leaks a token or someone's messages? Don't open an
@@ -106,5 +113,7 @@ Bump `version` in the root `Cargo.toml`, commit, then tag it:
 `git tag v0.2.0 && git push origin v0.2.0`. The Release workflow builds the
 Windows installer and `.zip`, the `.deb` and the `.tar.gz`, and publishes
 them; the download page (`site/`, the Pages workflow) always points at the
-latest release. Run Release by hand (Actions, "Run workflow") to build
+latest release. The programs people have ask GitHub for that latest release
+once a day (`crates/ttuyrmsh-core/src/update.rs`) and look for those file
+names in it: keep them. Run Release by hand (Actions, "Run workflow") to build
 without publishing.

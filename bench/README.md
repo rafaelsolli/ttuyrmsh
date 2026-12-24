@@ -224,6 +224,7 @@ ttuyrmsh-core --example demo`), runs the TUI on it in a pty with every
 request sent to a dead proxy, and draws its screen as a PNG:
 
 ```
-python3 -I bench/shot.py --scene frame --out docs/img/gui.png
-python3 -I bench/tuishot.py --rows 38 --keys '\x1b[B\r' --out docs/img/tui.png
+python3 -I bench/shot.py --scene frame --out /tmp/gui.png
+python3 -I bench/tuishot.py --rows 38 --keys '\x1b[B\r' --out /tmp/tui.png
+python3 -I site/shots.py        # all of the site's, and the README's
 ```

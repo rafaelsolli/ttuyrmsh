@@ -1,0 +1,52 @@
+[[Download ttuyrmsh for Windows and Linux||Baixar o ttuyrmsh para Windows e Linux]]
+[[Installers for Windows and Linux, the first sign-in step by step, how updates work and how to remove it.||Instaladores para Windows e Linux, o primeiro login passo a passo, como funcionam as atualizações e como remover.]]
+<section class="field page"><div class="in"><h1>[[Download and install||Baixar e instalar]]</h1>
+<p>[[Every download has the window and the terminal app.||Todo download traz a janela e o app de terminal.]] <span id="version"></span></p></div></section>
+<section class="band"><div class="in">
+<div class="dl">
+<div id="windows"><h2>Windows 10 [[and||e]] 11</h2>
+<a class="btn" href="{{dl ttuyrmsh-setup.exe}}">{{icon download-simple}}[[Installer||Instalador]]</a>
+<ol>
+<li>[[Run <code>ttuyrmsh-setup.exe</code>. It installs for you alone and needs no administrator.||Rode o <code>ttuyrmsh-setup.exe</code>. Ele instala só para você e não pede administrador.]]</li>
+<li>[[Windows may say it "protected your PC", because the installer isn't signed yet. Click <b>More info</b>, then <b>Run anyway</b>.||O Windows pode dizer que "protegeu o computador", porque o instalador ainda não é assinado. Clique em <b>Mais informações</b> e em <b>Executar assim mesmo</b>.]]</li>
+<li>[[Open ttuyrmsh from the Start menu.||Abra o ttuyrmsh pelo menu Iniciar.]]</li>
+</ol>
+<p class="fine">[[Rather not install? The||Prefere não instalar? O]] <a href="{{dl ttuyrmsh-windows-x86_64.zip}}">.zip</a> [[has both programs; you update it by hand.||tem os dois programas; esse você atualiza à mão.]]</p></div>
+<div id="linux"><h2>Linux</h2>
+<a class="btn" href="{{dl ttuyrmsh_amd64.deb}}">{{icon download-simple}}Ubuntu / Debian (.deb)</a>
+<p>[[Ubuntu 22.04 or newer, Mint, Pop!_OS and the like. In the folder of the download:||Ubuntu 22.04 ou mais novo, Mint, Pop!_OS e parecidos. Na pasta do download:]]</p>
+<div class="code"><pre><code>sudo apt install ./ttuyrmsh_amd64.deb</code></pre></div>
+<p>[[Other distributions, without root:||Outras distribuições, sem root:]] <a href="{{dl ttuyrmsh-linux-x86_64.tar.gz}}">.tar.gz</a></p>
+<div class="code"><pre><code>tar -xzf ttuyrmsh-linux-x86_64.tar.gz
+./ttuyrmsh/install.sh</code></pre></div>
+<p class="fine">[[The window needs WebKitGTK 4.1; install.sh tells you if it is missing and how to get it.||A janela precisa do WebKitGTK 4.1; o install.sh avisa se faltar e diz como instalar.]]</p></div>
+</div>
+<p class="fine" style="margin-top:18px">[[There is no macOS version yet. To build it yourself, see the||Ainda não há versão para macOS. Para compilar você mesmo, veja o]] <a href="{{repo}}#from-source">README</a>.</p>
+</div></section>
+<section class="band pale" id="sign-in"><div class="in">
+<h2>[[The first sign-in||O primeiro login]]</h2>
+<ol class="steps">
+<li><h3>[[Scan the code||Leia o código]]</h3><p>[[ttuyrmsh opens on a QR code. Point your phone's camera at it, or open the address shown on any device.||O ttuyrmsh abre em um QR code. Aponte a câmera do celular, ou abra o endereço mostrado em qualquer aparelho.]]</p></li>
+<li><h3>[[Type the letters and numbers||Digite as letras e números]]</h3><p>[[Microsoft's page asks for the code on your screen, then for your work account, password and second step, as in Teams.||A página da Microsoft pede o código que está na sua tela e depois a conta do trabalho, a senha e a segunda etapa, como no Teams.]]</p></li>
+<li><h3>[[Your chats come in||Os chats aparecem]]</h3><p>[[The window moves on by itself. Older messages keep arriving in the background, for the offline search.||A janela segue sozinha. As mensagens antigas continuam chegando ao fundo, para a busca sem internet.]]</p></li>
+</ol>
+<p>[[If your company blocks signing in with a code, choose <b>Sign in with a browser on this computer</b>. That one needs Chrome or Chromium.||Se a sua empresa bloqueia o login por código, escolha <b>Entrar pelo navegador deste computador</b>. Esse precisa do Chrome ou do Chromium.]]</p>
+</div></section>
+<section class="band" id="updates"><div class="in"><div class="pair top-a">
+<div><h2>[[Updates||Atualizações]]</h2>
+<p>[[Once a day ttuyrmsh asks GitHub for the latest version. Nothing about you goes with the question, and nothing installs by itself.||Uma vez por dia o ttuyrmsh pergunta ao GitHub qual é a última versão. Nada sobre você vai junto, e nada se instala sozinho.]]</p>
+<ul>
+<li>[[<b>In the window:</b> a button shows up at the top. Settings, About ttuyrmsh, <b>Update</b>; then <b>Reopen now</b>.||<b>Na janela:</b> aparece um botão no alto. Configurações, Sobre o ttuyrmsh, <b>Atualizar</b>; depois, <b>Reabrir agora</b>.]]</li>
+<li>[[<b>In the terminal app:</b> press <kbd>F5</kbd>, then <kbd>Enter</kbd> on the version.||<b>No app de terminal:</b> aperte <kbd>F5</kbd> e depois <kbd>Enter</kbd> na versão.]]</li>
+<li>[[<b>By command:</b> <code>ttuyrmsh update</code>.||<b>Por comando:</b> <code>ttuyrmsh update</code>.]]</li>
+</ul>
+<p>[[The .deb asks for your password, as any system package does. To stop the daily question, turn it off in the same place or run <code>ttuyrmsh update --auto off</code>. Version 0.1.0 doesn't look for updates: install the new one over it once.||O .deb pede a sua senha, como qualquer pacote do sistema. Para parar a pergunta diária, desligue no mesmo lugar ou rode <code>ttuyrmsh update --auto off</code>. A versão 0.1.0 não procura atualizações: instale a nova por cima uma vez.]]</p></div>
+<div class="shot">{{shot update|[[Settings, About ttuyrmsh: version 0.2.0 is out, with the Update and What's new buttons||Configurações, Sobre o ttuyrmsh: saiu a versão 0.2.0, com os botões Atualizar e O que há de novo]]}}</div>
+</div></div></section>
+<section class="band pale" id="remove"><div class="in"><h2>[[Removing it||Remover]]</h2>
+<p>[[First sign out (your photo at the top, <b>Sign out</b>, or <code>ttuyrmsh logout</code>), which forgets the login on this computer. Then:||Primeiro saia da conta (sua foto no alto, <b>Sair</b>, ou <code>ttuyrmsh logout</code>), o que apaga o login deste computador. Depois:]]</p>
+<ul>
+<li><b>Windows:</b> [[Settings, Apps, ttuyrmsh, Uninstall.||Configurações, Aplicativos, ttuyrmsh, Desinstalar.]]</li>
+<li><b>.deb:</b> <code>sudo apt remove ttuyrmsh</code></li>
+<li><b>.tar.gz:</b> <code>./install.sh --uninstall</code></li>
+</ul></div></section>
