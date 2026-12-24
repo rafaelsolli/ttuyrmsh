@@ -576,7 +576,15 @@ async fn jira_send(http: &Client, auth: &JiraAuth<'_>, site: Option<&str>, path:
         Some(b) => http.post(url).json(b),
         None => http.get(url),
     };
-    let r = req.header("Authorization", jira_basic(auth)).header("Accept", "application/json").send().await.context("asking Jira")?;
+    // Jira turns down a write from a browser's User-Agent (its XSRF check)
+    let r = req
+        .header("Authorization", jira_basic(auth))
+        .header("Accept", "application/json")
+        .header("User-Agent", "ttuyrmsh")
+        .header("X-Atlassian-Token", "no-check")
+        .send()
+        .await
+        .context("asking Jira")?;
     let status = r.status();
     let body: Value = r.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
