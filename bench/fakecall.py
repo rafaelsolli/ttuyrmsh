@@ -3,10 +3,12 @@
 `ttuyrmsh call --meeting <link> --events` (JSON lines out, words in) with
 nobody real in it and nothing sent anywhere. Ana sends a moving picture,
 Bia shares a "screen", Caio only listens, Mia waits in the lobby.
+FAKECALL_CAMERAS=9: that many people with cameras instead (nine come in
+at most, as in a real one), no screen.
 
     TTUYRMSH_CALL_EXE=bench/fakecall.py python3 -I bench/tuishot.py --out x.png --keys "<A-j>" --wait 3
 """
-import base64, io, json, select, sys, time
+import base64, io, json, os, select, sys, time
 
 from PIL import Image, ImageDraw
 
@@ -38,6 +40,10 @@ people = [
     {"mri": "8:orgid:bia", "name": "Bia Lima", "line": None, "screen": "7"},
     {"mri": "8:orgid:caio", "name": "Caio Prado", "line": None, "screen": None},
 ]
+crowd = int(os.environ.get("FAKECALL_CAMERAS", 0))
+if crowd:
+    names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga", "Nina Alves"]
+    people = [{"mri": f"8:orgid:p{i}", "name": names[i % 12], "camera": True, "line": str(i + 2) if i < 9 else None, "screen": None} for i in range(crowd)]
 state = {"muted": True, "camera": False, "screen": False, "lobby": ["Mia Reis"]}
 for s in ("joining", "connecting the media", "in the lobby", "in the meeting"):
     say(type="step", text=s)
@@ -58,6 +64,13 @@ while True:
         elif word in ("camera", "screen"):
             state[word] = not state[word]
             say(type=word, on=state[word])
+        elif word.startswith("look ") and crowd:
+            # who is looked at gets a line, the last one's if none is free
+            who = next((p for p in people if p["mri"] == word[5:]), None)
+            if who and not who["line"]:
+                last = [p for p in people if p["line"]][-1]
+                who["line"], last["line"] = last["line"], None
+                say(type="people", people=people)
         elif word == "admit" and state["lobby"]:
             say(type="step", text="letting Mia Reis in")
             state["lobby"] = []
@@ -65,6 +78,13 @@ while True:
             say(type="lobby", names=[])
             say(type="people", people=people)
     t = time.time() - t0
+    if crowd:
+        for i, p in enumerate(people):
+            if p["line"]:
+                picture(p["line"], 360, 202, t + i, (40 + i * 18, 70, 150 - i * 10), (90, 40 + i * 14, 110), p["name"])
+        if state["camera"]:
+            picture("me", 480, 270, -t, (30, 90, 60), (20, 40, 30), "you")
+        continue
     picture("3", 480, 270, t, (40, 70, 120), (90, 40, 110), "Ana")
     if int(t * 8) % 2 == 0:
         picture("7", 800, 450, t / 3, (230, 230, 235), (200, 210, 230), "Bia's screen")

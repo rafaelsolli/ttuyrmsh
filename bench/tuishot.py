@@ -110,7 +110,7 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         subprocess.run([a.demo, home], check=True, stdout=subprocess.DEVNULL)
         # TTUYRMSH_CALL_EXE: a made-up call (bench/fakecall.py)
-        env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE") if k in os.environ}
+        env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE", "FAKECALL_CAMERAS") if k in os.environ}
         env.update(HOME=home, TERM="xterm-256color", LANG="C.UTF-8", COLORTERM="truecolor",
                    XDG_DATA_HOME=f"{home}/data", XDG_CACHE_HOME=f"{home}/cache", XDG_CONFIG_HOME=f"{home}/config",
                    # every request dies here: nothing leaves the machine

@@ -1,10 +1,10 @@
 //! 📞 A meeting in the terminal, in the agenda's place: everyone as tiles
-//! (their cameras and screens, in images or colored blocks), one of them
-//! big, the lobby, and the call's buttons. The call itself is the program's
+//! (their cameras and screens, in images or colored blocks), the cameras
+//! (nine at most) in a grid or one of them big, the lobby, and the call's buttons. The call itself is the program's
 //! own `ttuyrmsh call --meeting <link> --events`, a process of its own, as
 //! in the GUI: the media stack is loaded only while a call runs. Its news
 //! come as JSON lines; the asks go back as words (mute, camera, screen,
-//! admit, hangup). Its input closing (the TUI quitting) hangs up.
+//! admit, look, hangup). Its input closing (the TUI quitting) hangs up.
 
 use super::*;
 use ratatui_image::picker::Picker;
@@ -33,6 +33,8 @@ pub(super) struct Meeting {
     people: Vec<Person>,
     /// the tile picked to be big (its key), if any
     focus: Option<String>,
+    /// whose camera the call was last asked to bring sharp
+    looked: Option<String>,
     /// line -> its last picture
     pictures: HashMap<String, Picture>,
     picker: Picker,
@@ -51,6 +53,8 @@ pub(super) struct Meeting {
 pub(super) struct Person {
     mri: String,
     name: String,
+    /// their camera is on (past nine of them, with no line)
+    camera: bool,
     /// their camera's picture line, when it sends
     line: Option<String>,
     /// their screen's, when they share
@@ -123,7 +127,7 @@ fn people_of(v: &serde_json::Value) -> Vec<Person> {
         .and_then(|p| p.as_array())
         .map(|a| {
             a.iter()
-                .map(|p| Person { mri: text(p, "mri").unwrap_or_default(), name: text(p, "name").unwrap_or_default(), line: text(p, "line"), screen: text(p, "screen") })
+                .map(|p| Person { mri: text(p, "mri").unwrap_or_default(), name: text(p, "name").unwrap_or_default(), camera: p["camera"].as_bool().unwrap_or(false), line: text(p, "line"), screen: text(p, "screen") })
                 .collect()
         })
         .unwrap_or_default()
@@ -142,6 +146,24 @@ fn clock(d: Duration) -> String {
 /// Rows for `cols` columns of a 16:9 picture, cells `font` pixels big.
 fn rows_for(cols: u16, font: (u16, u16)) -> u16 {
     ((cols as u32 * 9 * font.0 as u32) / (16 * font.1.max(1) as u32)).max(2) as u16
+}
+
+/// The grid that shows `n` 16:9 tiles biggest in `w`×`h` cells, one empty
+/// cell between them: (columns, a tile's width, its height).
+fn grid(n: u16, w: u16, h: u16, font: (u16, u16)) -> (u16, u16, u16) {
+    let mut best = (1, 0, 0);
+    for cols in 1..=n.max(1) {
+        let rows = n.max(1).div_ceil(cols);
+        let tw = (w.saturating_sub(cols - 1)) / cols;
+        let th = (h.saturating_sub(rows - 1)) / rows;
+        let fit = rows_for(tw.max(1), font).min(th);
+        // as wide as its height allows: the picture, not empty sides
+        let tw = tw.min((fit as u32 * 16 * font.1.max(1) as u32 / (9 * font.0.max(1) as u32)) as u16 + 1);
+        if tw as u32 * fit as u32 > best.1 as u32 * best.2 as u32 {
+            best = (cols, tw, fit);
+        }
+    }
+    best
 }
 
 /// `size` in the middle of `rect`.
@@ -177,6 +199,33 @@ impl Meeting {
             .or_else(|| pick(&|t| t.key != "me" && !t.screen && t.line.is_some()))
             .or_else(|| pick(&|t| t.key != "me" && !t.screen))
             .unwrap_or(0)
+    }
+
+    /// The tiles of the grid, when it is what shows: nobody picked, no
+    /// screen shared, two cameras or more (yours last, when on).
+    fn in_grid(&self, tiles: &[Tile]) -> Option<Vec<usize>> {
+        if self.focus.is_some() || tiles.iter().any(|t| t.screen && t.key != "screen:me") {
+            return None;
+        }
+        let mut cams: Vec<usize> = (0..tiles.len()).filter(|&i| tiles[i].key != "me" && !tiles[i].screen && tiles[i].line.is_some()).collect();
+        if cams.len() < 2 {
+            return None;
+        }
+        cams.extend(tiles.iter().position(|t| t.key == "me" && t.line.is_some()));
+        Some(cams)
+    }
+
+    /// Tells the call whose camera is big: it comes sharper, and past nine
+    /// cameras it always has a line.
+    fn look(&mut self) {
+        let who = self.focus.clone().filter(|k| self.people.iter().any(|p| &p.mri == k));
+        if who == self.looked || self.since.is_none() {
+            return;
+        }
+        let word = who.as_ref().map_or("look".to_string(), |w| format!("look {w}"));
+        if writeln!(self.input, "{word}").and_then(|_| self.input.flush()).is_ok() {
+            self.looked = who;
+        }
     }
 
     fn send(&mut self, ask: Ask) -> std::io::Result<()> {
@@ -259,6 +308,7 @@ impl App {
             lobby: Vec::new(),
             people: Vec::new(),
             focus: None,
+            looked: None,
             pictures: HashMap::new(),
             me: self.names.get(&self.me).map(|n| n.to_string()).unwrap_or_default(),
             full: false,
@@ -284,7 +334,7 @@ impl App {
                 if s == "in the meeting" {
                     m.since = Some(Instant::now());
                     m.step.clear();
-                    self.status = "in the meeting · m microphone · c camera · s share your screen · h leave".into();
+                    self.status = "in the meeting · m microphone · c camera · s share your screen · ←→ one big, g all · h leave".into();
                 } else if s.starts_with("letting ") || s.starts_with("could not let") || s.starts_with("the camera: ") || (s.starts_with("the screen: ") && s != "the screen: cancelled") {
                     self.status = s;
                 } else if m.since.is_none() {
@@ -299,7 +349,15 @@ impl App {
             }
             "people" => {
                 let had: HashSet<String> = m.people.iter().filter(|p| p.screen.is_some()).map(|p| p.mri.clone()).collect();
+                let owners = |people: &[Person]| -> HashMap<String, String> { people.iter().flat_map(|p| [&p.line, &p.screen].into_iter().flatten().map(|l| (l.clone(), p.mri.clone()))).collect() };
+                let before = owners(&m.people);
                 m.people = people_of(&v);
+                // a line that changed hands: not the last person's picture on the next one
+                for (line, who) in owners(&m.people) {
+                    if before.get(&line).is_some_and(|w| *w != who) {
+                        m.pictures.remove(&line);
+                    }
+                }
                 let keys: HashSet<String> = m.tiles().into_iter().map(|t| t.key).collect();
                 if m.focus.as_ref().is_some_and(|k| !keys.contains(k)) {
                     m.focus = None;
@@ -311,6 +369,7 @@ impl App {
                 // the pictures of lines no longer sent go
                 let lines: HashSet<String> = m.tiles().into_iter().filter_map(|t| t.line).collect();
                 m.pictures.retain(|l, _| lines.contains(l));
+                m.look();
             }
             kind @ ("ended" | "exit") => {
                 let why = text("why");
@@ -380,6 +439,13 @@ impl App {
                 let step = if matches!(k.code, KeyCode::Left | KeyCode::Up | KeyCode::Char('k')) { -1 } else { 1 };
                 let next = (at + step).rem_euclid(tiles.len() as isize) as usize;
                 m.focus = Some(tiles[next].key.clone());
+                m.look();
+                None
+            }
+            // back to everyone's cameras side by side
+            KeyCode::Char('g') => {
+                m.focus = None;
+                m.look();
                 None
             }
             KeyCode::Esc if m.full => {
@@ -415,7 +481,9 @@ impl App {
             return self.ask_call(ask);
         }
         if let Some((_, key)) = m.tiles.iter().find(|(r, _)| hit(r)) {
-            m.focus = Some(key.clone());
+            // the big one again: back with the others
+            m.focus = (m.focus.as_ref() != Some(key)).then(|| key.clone());
+            m.look();
         }
     }
 
@@ -470,35 +538,52 @@ impl App {
             m.buttons.push((b, Ask::Admit));
             y += 2;
         }
-        // the big tile, then the rest two by two, as many as fit
         let tiles = m.tiles();
+        // the cameras side by side, everyone else by name below
+        let cams = m.in_grid(&tiles);
+        // or the big tile, then the rest two by two, as many as fit
         let big = m.big(&tiles);
         let room = bottom.saturating_sub(y + 1);
         let font = { let f = m.picker.font_size(); (f.width, f.height) };
         let rest: Vec<usize> = (0..tiles.len()).filter(|&i| i != big).collect();
         // the others in rows of tiles about 34 columns wide (2 in the pane,
         // more full screen); the big one leaves room for one row of them
-        let across = (inner.width / 34).clamp(2, 6);
-        let small_w = inner.width.saturating_sub(across - 1) / across;
-        let small_rows = rows_for(small_w, font).clamp(3, 12);
-        let keep = if rest.is_empty() { 0 } else { small_rows + 2 };
-        let big_rows = rows_for(inner.width, font).min(room.saturating_sub(keep).max(room / 2)).max(3);
-        let mut places: Vec<(Rect, usize)> = vec![(Rect::new(inner.x, y, inner.width, big_rows), big)];
-        y += big_rows + 1;
-        let mut left_over = 0;
-        for (n, row) in rest.chunks(across as usize).enumerate() {
-            if y + small_rows > bottom.saturating_sub(1) {
-                left_over = rest.len() - n * across as usize;
-                break;
+        let mut places: Vec<(Rect, usize)> = Vec::new();
+        let mut unseen: Vec<usize> = Vec::new();
+        if let Some(cams) = &cams {
+            unseen = (0..tiles.len()).filter(|i| !cams.contains(i)).collect();
+            let high = bottom.saturating_sub(y + 1 + u16::from(!unseen.is_empty()));
+            let (cols, tw, th) = grid(cams.len() as u16, inner.width, high, font);
+            let left = inner.x + inner.width.saturating_sub(cols * tw + cols - 1) / 2;
+            for (n, &i) in cams.iter().enumerate() {
+                let (c, r) = (n as u16 % cols, n as u16 / cols);
+                places.push((Rect::new(left + c * (tw + 1), y + r * (th + 1), tw, th), i));
             }
-            for (k, &i) in row.iter().enumerate() {
-                places.push((Rect::new(inner.x + k as u16 * (small_w + 1), y, small_w, small_rows), i));
+            y += (cams.len() as u16).div_ceil(cols) * (th + 1);
+        } else {
+            let across = (inner.width / 34).clamp(2, 6);
+            let small_w = inner.width.saturating_sub(across - 1) / across;
+            let small_rows = rows_for(small_w, font).clamp(3, 12);
+            let keep = if rest.is_empty() { 0 } else { small_rows + 2 };
+            let big_rows = rows_for(inner.width, font).min(room.saturating_sub(keep).max(room / 2)).max(3);
+            places.push((Rect::new(inner.x, y, inner.width, big_rows), big));
+            y += big_rows + 1;
+            for (n, row) in rest.chunks(across as usize).enumerate() {
+                if y + small_rows > bottom.saturating_sub(1) {
+                    unseen = rest[n * across as usize..].to_vec();
+                    break;
+                }
+                for (k, &i) in row.iter().enumerate() {
+                    places.push((Rect::new(inner.x + k as u16 * (small_w + 1), y, small_w, small_rows), i));
+                }
+                y += small_rows + 1;
             }
-            y += small_rows + 1;
         }
-        if left_over > 0 && y < bottom {
-            let names: Vec<&str> = rest[rest.len() - left_over..].iter().map(|&i| tiles[i].name.as_str()).collect();
-            f.render_widget(Paragraph::new(Line::styled(fit(&format!(" +{left_over}: {}", names.join(", ")), inner.width as usize), dim)), Rect::new(inner.x, y, inner.width, 1));
+        if !unseen.is_empty() && y < bottom {
+            // 📷: a camera on past the nine shown (picking them brings it)
+            let on = |key: &str| m.people.iter().any(|p| p.mri == key && p.camera && p.line.is_none());
+            let names: Vec<String> = unseen.iter().map(|&i| if on(&tiles[i].key) { format!("{} 📷", tiles[i].name) } else { tiles[i].name.clone() }).collect();
+            f.render_widget(Paragraph::new(Line::styled(fit(&format!(" +{}: {}", unseen.len(), names.join(", ")), inner.width as usize), dim)), Rect::new(inner.x, y, inner.width, 1));
         }
         let mut wanted: Vec<(String, u16, u16)> = Vec::new();
         for (rect, i) in places {
@@ -571,13 +656,27 @@ mod tests {
     }
 
     #[test]
+    fn nine_tiles_fill_the_pane() {
+        // cells 10x20: full screen three by three, a narrow pane fewer columns
+        let (cols, w, h) = grid(9, 150, 40, (10, 20));
+        assert_eq!(cols, 3);
+        assert!(3 * w + 2 <= 150 && 3 * h + 2 <= 40);
+        let (cols, w, h) = grid(9, 44, 40, (10, 20));
+        assert_eq!(cols, 2);
+        assert!(2 * w < 44 && 5 * h + 4 <= 40);
+        // no room: no panic
+        grid(9, 3, 2, (10, 20));
+        grid(0, 10, 10, (10, 20));
+    }
+
+    #[test]
     fn people_from_an_event() {
         let v = serde_json::json!({ "type": "people", "people": [
-            { "mri": "8:orgid:a", "name": "Ana", "line": "3", "screen": null },
+            { "mri": "8:orgid:a", "name": "Ana", "camera": true, "line": "3", "screen": null },
             { "mri": "8:orgid:b", "name": "", "line": null, "screen": "7" },
         ] });
         let p = people_of(&v);
-        assert_eq!(p[0], Person { mri: "8:orgid:a".into(), name: "Ana".into(), line: Some("3".into()), screen: None });
+        assert_eq!(p[0], Person { mri: "8:orgid:a".into(), name: "Ana".into(), camera: true, line: Some("3".into()), screen: None });
         assert_eq!(p[1].screen.as_deref(), Some("7"));
         assert_eq!(p[1].line, None);
     }
