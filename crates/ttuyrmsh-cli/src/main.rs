@@ -170,8 +170,11 @@ enum Cmd {
         /// Only see that calls can run here (the media stack, microphones, speakers): calls nobody, needs no sign-in
         #[arg(long, conflicts_with_all = ["test", "meeting"])]
         check: bool,
-        /// With --check: as JSON
-        #[arg(long, requires = "check")]
+        /// Who is in the call running now (in the app, the terminal or here), whose cameras are on, who waits in the lobby
+        #[arg(long, conflicts_with_all = ["test", "meeting", "check"])]
+        status: bool,
+        /// With --check or --status: as JSON
+        #[arg(long)]
         json: bool,
         /// Join a meeting: its join link, or its chat (number from `chats`, or id). You only listen, unless --mic
         #[arg(long)]
@@ -197,7 +200,7 @@ enum Cmd {
         /// With --camera or --test-picture: join with it off (c and Enter, or "camera" with --events, turns it on)
         #[arg(long, requires = "video")]
         camera_off: bool,
-        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, admit, hangup; its end hangs up)
+        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, camera, screen, admit, look <who>, hangup; its end hangs up)
         #[arg(long)]
         events: bool,
         /// Seconds to stay once the call connects [default: 50 (the bot plays you back from about 25 on), 4 hours in a meeting]
@@ -468,7 +471,17 @@ async fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(feature = "calls")]
-        Cmd::Call { test: _, check: _, json: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
+        Cmd::Call { status: true, json, .. } => {
+            let running = ttuyrmsh_core::callstatus::read();
+            if json {
+                println!("{}", serde_json::to_string(&running)?);
+            } else {
+                println!("{}", running.map_or("no call runs".into(), |r| call_words(&r)));
+            }
+            Ok(())
+        }
+        #[cfg(feature = "calls")]
+        Cmd::Call { test: _, check: _, status: _, json: _, meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events } => {
             let send = match (test_picture, camera) {
                 (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
                 (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
@@ -1253,7 +1266,10 @@ fn call_keys() -> ttuyrmsh_call::Commands {
         std::thread::spawn(move || {
             for line in std::io::stdin().lines() {
                 let Ok(line) = line else { break };
-                let command = match line.trim() {
+                let line = line.trim();
+                let command = match line {
+                    // whose camera is shown big (its mri; alone, nobody's)
+                    _ if line == "look" || line.starts_with("look ") => Command::Look(line.get(5..).map(str::to_string)),
                     "mute" => Command::ToggleMute,
                     "admit" => Command::AdmitLobby,
                     "camera" => Command::ToggleCamera,
@@ -1292,9 +1308,68 @@ fn call_keys() -> ttuyrmsh_call::Commands {
     rx
 }
 
+/// A running call in words, for `call --status`.
+#[cfg(feature = "calls")]
+fn call_words(r: &ttuyrmsh_core::callstatus::Running) -> String {
+    let name = |n: &str| if n.is_empty() { "a guest".to_string() } else { n.to_string() };
+    let on = |b: bool| if b { "on" } else { "off" };
+    let mut out = match r.since_ms {
+        Some(ms) => format!("in a call for {} min", (chrono::Utc::now().timestamp_millis() - ms).max(0) / 60_000),
+        None => format!("joining: {}", r.step),
+    };
+    out += &format!("\nyou: microphone {}, camera {}{}", on(!r.muted), on(r.camera), if r.sharing { ", sharing your screen" } else { "" });
+    let cameras = r.people.iter().filter(|p| p.camera).count();
+    out += &format!("\n{} other(s), {cameras} camera(s) on", r.people.len());
+    for p in &r.people {
+        let camera = match (p.camera, p.shown) {
+            (true, true) => " · camera",
+            (true, false) => " · camera (not shown: nine at most)",
+            _ => "",
+        };
+        out += &format!("\n  {}{camera}{}", name(&p.name), if p.screen { " · sharing a screen" } else { "" });
+    }
+    if !r.lobby.is_empty() {
+        out += &format!("\nin the lobby: {}", r.lobby.iter().map(|n| name(n)).collect::<Vec<_>>().join(", "));
+    }
+    out
+}
+
+/// Keeps the running call's file (`call --status`, the MCP server) as the
+/// call goes: written when something changed, or to say it is still alive.
+#[cfg(feature = "calls")]
+fn keep_status(u: &ttuyrmsh_call::Update) {
+    use ttuyrmsh_call::Update;
+    use ttuyrmsh_core::callstatus::{self, Person, Running};
+    static NOW: std::sync::Mutex<Option<Running>> = std::sync::Mutex::new(None);
+    let Ok(mut now) = NOW.lock() else { return };
+    let ms = chrono::Utc::now().timestamp_millis();
+    let was = now.clone();
+    let r = now.get_or_insert_with(Default::default);
+    match u {
+        Update::Ended(_) => {
+            *now = None;
+            return callstatus::clear();
+        }
+        Update::Step(s) if s == "in the meeting" => (r.since_ms, r.step) = (Some(ms), String::new()),
+        Update::Step(s) if r.since_ms.is_none() => r.step = s.clone(),
+        Update::Step(_) => {}
+        Update::Counts(_) => r.since_ms = r.since_ms.or(Some(ms)),
+        Update::Muted(m) => r.muted = *m,
+        Update::Camera(on) => r.camera = *on,
+        Update::Screen(on) => r.sharing = *on,
+        Update::Lobby(names) => r.lobby = names.clone(),
+        Update::People(people) => r.people = people.iter().map(|p| Person { name: p.name.clone(), camera: p.camera, shown: p.line.is_some(), screen: p.screen.is_some() }).collect(),
+    }
+    if was.as_ref() != Some(r) || ms - r.renewed_ms > callstatus::RENEW_MS {
+        r.renewed_ms = ms;
+        let _ = callstatus::write(r);
+    }
+}
+
 #[cfg(feature = "calls")]
 fn call_news(u: ttuyrmsh_call::Update) {
     use ttuyrmsh_call::Update;
+    keep_status(&u);
     if events() {
         let v = match u {
             Update::Step(s) => serde_json::json!({ "type": "step", "text": s }),
@@ -1303,7 +1378,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
             Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
             Update::Screen(on) => serde_json::json!({ "type": "screen", "on": on }),
-            Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "line": p.line, "screen": p.screen })).collect::<Vec<_>>() }),
+            Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "camera": p.camera, "line": p.line, "screen": p.screen })).collect::<Vec<_>>() }),
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
         use std::io::Write;

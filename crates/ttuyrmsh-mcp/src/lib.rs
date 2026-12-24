@@ -684,7 +684,18 @@ async fn call_status() -> Result<Value> {
         ttuyrmsh_core::system::no_window(&mut cmd).output()
     })
     .await??;
-    Ok(serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "calls": false, "why": String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or_default() })))
+    let mut v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| json!({ "calls": false, "why": String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or_default() }));
+    v["running"] = ttuyrmsh_core::callstatus::read().map_or(Value::Null, |r| {
+        json!({
+            "in_since": r.since_ms.and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis).map(|t| t.to_rfc3339()),
+            "joining": r.since_ms.is_none().then_some(r.step),
+            "you": { "microphone": !r.muted, "camera": r.camera, "sharing_screen": r.sharing },
+            "people": r.people.iter().map(|p| json!({ "name": p.name, "camera": p.camera, "camera_shown": p.shown, "sharing_screen": p.screen })).collect::<Vec<_>>(),
+            "cameras_on": r.people.iter().filter(|p| p.camera).count(),
+            "lobby": r.lobby,
+        })
+    });
+    Ok(v)
 }
 
 fn tools() -> Value {
@@ -736,7 +747,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
           "inputSchema": { "type": "object", "properties": { "platform": { "type": "string", "enum": ["teams", "outlook"] }, "key": { "type": "string", "description": "Teams: read_receipts, mute_all, last_read, mentions…; Outlook: calendar.week_start, mail.focused_inbox, junk.enabled…" }, "value": { "description": "true/false, a number, or a choice" } }, "required": ["platform", "key", "value"] } },
-        { "name": "call_status", "description": "Whether calls can run on this computer: the microphones and speakers found. Calls nobody.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "call_status", "description": "The call running now, if one is: since when, who is in it, whose cameras are on (nine are shown at once), who shares a screen, who waits in the lobby; and whether calls can run on this computer (microphones and speakers found). Calls nobody.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "whoami", "description": "Who is logged in.", "inputSchema": { "type": "object", "properties": {} } },
     ])
 }

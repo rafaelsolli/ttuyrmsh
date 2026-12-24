@@ -135,6 +135,12 @@ screen lives in memory.
   to answer); chat events still arrive beside it (tried). The ring
   itself needs a real call: when someone calls you, see if ttuyrmsh
   says so.
+- **Nine cameras, in a real meeting (the user arranges it).** The offer
+  asks for nine lines (it was four), a camera keeps its line while it is
+  on, and the one shown big comes sharper. Tried only with made-up
+  people (`bench/shot.py --scene call`, `FAKECALL_CAMERAS=11` with
+  `bench/fakecall.py`): see in a meeting with five cameras or more that
+  they all come in, and the CPU it takes.
 - **The test call, by ear (the user).** `ttuyrmsh call --test` calls
   Teams' test bot: tried with a tone (2026-12-17), the bot's greeting
   and our tone came back. Try it with your microphone and headphones

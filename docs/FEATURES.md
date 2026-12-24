@@ -76,7 +76,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Task lists: Jira issues, GitHub issues and pull requests | — | ◐ a board under the agenda, set up in the GUI | ✅ | ✅ `list_tasks`, `read_task` · `ttuyrmsh tasks` |
 | Act on a task: comment, move (Jira's transitions, close or reopen), approve or request changes | — | ✅ c m a x | ✅ | ✅ `task_action` · `ttuyrmsh tasks --comment/--move/--approve` |
 | E-mail signatures (Outlook's own): which go on new mail and replies, a new one from a card, change, delete | — Outlook | ✅ F5 | ✅ Settings › E-mail | ✅ `signatures`, `signature_action` · `ttuyrmsh signatures` |
-| Calls and meetings (audio, video, screen)       | ✅ | ◐ meetings | ◐ meetings | ◐ `ttuyrmsh call --meeting`, `--check` · `call_status` |
+| Calls and meetings (audio, video, screen)       | ✅ | ◐ meetings, up to 9 cameras at once | ◐ meetings, up to 9 cameras at once | ◐ `ttuyrmsh call --meeting`, `--status`, `--check` · `call_status` |
 | Desktop notifications (messages, calls, meetings) | ✅ | ✅ | ✅ | — |
 | Activity (the bell: mentions, reactions, replies, invitations) | ✅ | — | ◐ read here, not marked read in Teams | — |
 
