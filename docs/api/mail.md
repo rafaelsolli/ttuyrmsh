@@ -272,3 +272,25 @@ Outlook's `<div id="Signature" data-signature-name="…">` block; answers and
 forwards take the one for answers. It is read at most every ten minutes;
 when it can't be read, the mail goes without it. `ttuyrmsh mail
 --signature` prints both.
+
+### Making, changing and deleting one (`signatures.rs`)
+
+Checked on 2026-12-23 with a test signature, made and deleted again:
+
+- **The list**: `GET …/settings/account?settingname=roaming_signature_list`
+  with `x-islargesetting: false`. `Roaming_Signature_List` is a `BlobArray`
+  of names, `"a,b"`. Outlook keeps it by itself: a signature saved joins it,
+  and one deleted leaves it. Names can't have commas.
+- **Save** (make, or replace the one of that name): `PATCH …/settings/account`
+  with `x-islargesetting: true` and an array of two items, `htm` and `txt`:
+  `{name, itemClass: "", id: "", scope: <address>, parentSetting:
+  "roaming_signature_list", secondaryKey: "htm"|"txt", type: "Blob",
+  timestamp: <.NET ticks>, metadata: "", value, isFirstSync: "false",
+  source: "UserOverride"}`. It answers 200. Read back, the items have
+  `type` `String`.
+- **Delete**: `DELETE …/settings/account?settingname=<name>` with the JSON
+  object `{"name": "<name>"}` (a `DeleteRoamingSettingRequest`). An array
+  gets a 400, and no body gets a 415. It answers `{lastTimestamp}`.
+- **The defaults**: `PATCH …/settings/account` (not large) with one item
+  named `Roaming_New_Signature` or `Roaming_Reply_Signature` (also its
+  `secondaryKey`), `parentSetting: ""`, `type: "String"`, `value`: the name.
