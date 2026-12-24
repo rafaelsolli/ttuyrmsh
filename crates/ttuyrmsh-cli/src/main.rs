@@ -19,6 +19,77 @@ use ttuyrmsh_core::{auth, browser, html};
 mod inventory;
 mod tasks;
 
+/// `ttuyrmsh signatures`.
+async fn signatures(
+    http: &Client,
+    show: Option<String>,
+    save: Option<(String, ttuyrmsh_core::signatures::Card, Option<std::path::PathBuf>, Option<std::path::PathBuf>)>,
+    delete: Option<String>,
+    on_new: Option<String>,
+    on_reply: Option<String>,
+) -> Result<()> {
+    use ttuyrmsh_core::{mail::Sign, signatures as sg};
+    let mut session = Session::load()?;
+    session.ensure_fresh(http).await?;
+    let t = session.token_for(http, ttuyrmsh_core::mail::OUTLOOK_RESOURCE).await?;
+    if let Some((name, mut card, logo, html_file)) = save {
+        let html = match html_file {
+            Some(f) => std::fs::read_to_string(&f).with_context(|| format!("reading {}", f.display()))?,
+            None => {
+                if let Some(f) = logo {
+                    use base64::Engine;
+                    let bytes = std::fs::read(&f).with_context(|| format!("reading {}", f.display()))?;
+                    if bytes.len() > 200_000 {
+                        bail!("pick a logo under 200 KB: it goes in every e-mail");
+                    }
+                    let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
+                    let mime = match ext.as_str() {
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        _ => "image/png",
+                    };
+                    card.logo = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+                }
+                sg::from_card(&card)
+            }
+        };
+        if html::to_plain(&html).trim().is_empty() && !html.contains("<img") {
+            bail!("say what it says: --name, --role, --company… or --html");
+        }
+        sg::save(http, &t, &name, &html).await?;
+        println!("saved “{name}” in Outlook");
+    }
+    if let Some(name) = delete {
+        sg::delete(http, &t, &name).await?;
+        println!("deleted “{name}”");
+    }
+    for (kind, to) in [(Sign::New, on_new), (Sign::Reply, on_reply)] {
+        if let Some(n) = to {
+            sg::set_default(http, &t, kind, (n != "none").then_some(n.as_str())).await?;
+            }
+    }
+    if let Some(name) = show {
+        let h = sg::html(http, &t, &name).await?.ok_or_else(|| anyhow!("no signature called “{name}”"))?;
+        println!("{}", html::to_plain(&h).trim());
+        return Ok(());
+    }
+    let l = sg::list(http, &t).await?;
+    if l.names.is_empty() {
+        println!("no signatures yet (ttuyrmsh signatures --save Work --name … --role …)");
+    }
+    for n in &l.names {
+        let mut on = Vec::new();
+        if l.new.as_ref() == Some(n) {
+            on.push("new mail");
+        }
+        if l.reply.as_ref() == Some(n) {
+            on.push("replies");
+        }
+        println!("{n}{}", if on.is_empty() { String::new() } else { format!("  (on {})", on.join(" and ")) });
+    }
+    Ok(())
+}
+
 use ttuyrmsh_tui::util::{self, desktop_notify, fit, kind_tag, short_time};
 
 #[derive(Parser)]
@@ -233,6 +304,51 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Your Outlook signatures (the same in Outlook web, Windows and Mac):
+    /// which there are and which go on new mail and on replies; with
+    /// --save, one made from what the other options say (or --html)
+    Signatures {
+        /// Print this one's text
+        #[arg(long)]
+        show: Option<String>,
+        /// Make (or replace) the signature of this name, from --name,
+        /// --role… or from --html
+        #[arg(long)]
+        save: Option<String>,
+        #[arg(long, requires = "save")]
+        name: Option<String>,
+        #[arg(long, requires = "save")]
+        role: Option<String>,
+        #[arg(long, requires = "save")]
+        company: Option<String>,
+        #[arg(long, requires = "save")]
+        phone: Option<String>,
+        #[arg(long, requires = "save")]
+        email: Option<String>,
+        #[arg(long, requires = "save")]
+        site: Option<String>,
+        /// More lines (an address, a note)
+        #[arg(long, requires = "save")]
+        extra: Option<String>,
+        /// The colour of the name, #rrggbb
+        #[arg(long, requires = "save")]
+        color: Option<String>,
+        /// A picture under it (a logo): a PNG, JPEG or GIF file
+        #[arg(long, requires = "save")]
+        logo: Option<std::path::PathBuf>,
+        /// The signature as an HTML file, instead of the card
+        #[arg(long, requires = "save")]
+        html: Option<std::path::PathBuf>,
+        /// Delete the signature of this name
+        #[arg(long)]
+        delete: Option<String>,
+        /// Put this one on new mail ("none" for none)
+        #[arg(long)]
+        on_new: Option<String>,
+        /// Put this one on replies and forwards ("none" for none)
+        #[arg(long)]
+        on_reply: Option<String>,
+    },
     /// Your calendar from now on: what is next, with join links
     Agenda {
         /// How many days ahead
@@ -371,6 +487,20 @@ async fn main() -> Result<()> {
         Cmd::Backfill => backfill(&http).await,
         Cmd::Presence => presence(&http).await,
         Cmd::Agenda { days, json } => agenda(&http, days, json).await,
+        Cmd::Signatures { show, save, name, role, company, phone, email, site, extra, color, logo, html, delete, on_new, on_reply } => {
+            let card = ttuyrmsh_core::signatures::Card {
+                name: name.unwrap_or_default(),
+                role: role.unwrap_or_default(),
+                company: company.unwrap_or_default(),
+                phone: phone.unwrap_or_default(),
+                email: email.unwrap_or_default(),
+                site: site.unwrap_or_default(),
+                extra: extra.unwrap_or_default(),
+                color: color.unwrap_or_default(),
+                logo: String::new(),
+            };
+            signatures(&http, show, save.map(|n| (n, card, logo, html)), delete, on_new, on_reply).await
+        }
         Cmd::Tasks { list, key, comment, to, approve, request_changes, say, limit, json } => {
             let act = match (comment, to, approve, request_changes) {
                 (Some(c), None, false, None) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Comment(c))),

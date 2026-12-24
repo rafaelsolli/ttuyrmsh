@@ -10,7 +10,7 @@ use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, Co
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
 use ttuyrmsh_core::session::Session;
-use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, work, worklists};
+use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, signatures, work, worklists};
 
 /// The protocol version answered when the client asks for none we know.
 const PROTOCOL: &str = "2025-06-18";
@@ -197,6 +197,48 @@ impl Server {
                 let key = s("key").ok_or_else(|| anyhow!("key is required"))?;
                 let action = s("action").ok_or_else(|| anyhow!("action is required"))?;
                 self.task_action(&list, key, action, s("text").unwrap_or(""), s("to")).await
+            }
+            "signatures" => {
+                let t = self.outlook().await?;
+                let l = signatures::list(&self.http, &t).await?;
+                let mut all = Vec::new();
+                for n in &l.names {
+                    let html = signatures::html(&self.http, &t, n).await.ok().flatten().unwrap_or_default();
+                    all.push(json!({ "name": n, "text": ttuyrmsh_core::tomd::to_markdown(&html).text.trim(), "pictures": html.matches("<img").count(), "new": l.new.as_ref() == Some(n), "reply": l.reply.as_ref() == Some(n) }));
+                }
+                Ok(json!({ "signatures": all, "new": l.new, "reply": l.reply }))
+            }
+            "signature_action" => {
+                let action = s("action").ok_or_else(|| anyhow!("action is required"))?;
+                let name = s("name").ok_or_else(|| anyhow!("name is required"))?.to_string();
+                let t = self.outlook().await?;
+                match action {
+                    "save" => {
+                        let html = match s("markdown") {
+                            Some(md) if !md.trim().is_empty() => html::from_markdown(md),
+                            _ => {
+                                let card: signatures::Card = serde_json::from_value(args.get("card").cloned().unwrap_or(json!({})))?;
+                                signatures::from_card(&card)
+                            }
+                        };
+                        if html::to_plain(&html).trim().is_empty() {
+                            bail!("give the signature's card or its markdown");
+                        }
+                        signatures::save(&self.http, &t, &name, &html).await?;
+                        for (key, kind) in [("on_new", mail::Sign::New), ("on_reply", mail::Sign::Reply)] {
+                            if args[key].as_bool() == Some(true) {
+                                signatures::set_default(&self.http, &t, kind, Some(&name)).await?;
+                            }
+                        }
+                    }
+                    "delete" => signatures::delete(&self.http, &t, &name).await?,
+                    "use_on_new" | "use_on_reply" => {
+                        let kind = if action == "use_on_new" { mail::Sign::New } else { mail::Sign::Reply };
+                        signatures::set_default(&self.http, &t, kind, (name != "none").then_some(name.as_str())).await?
+                    }
+                    other => bail!("unknown action {other:?}"),
+                }
+                Ok(json!({ "name": name, "done": action }))
             }
             "settings" => self.settings().await,
             "change_setting" => {
@@ -663,6 +705,16 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "list": { "type": "string", "description": "the list it is in, by name" }, "key": { "type": "string", "description": "ABC-12 or owner/repo#34" } }, "required": ["list", "key"] } },
         { "name": "task_action", "description": "Act on an issue or pull request, in Jira or GitHub (the people on it see it): comment, move (Jira's transition, GitHub's close or reopen), approve, request_changes or review (a pull request's review with a comment).",
           "inputSchema": { "type": "object", "properties": { "list": { "type": "string" }, "key": { "type": "string" }, "action": { "type": "string", "enum": ["comment", "move", "approve", "request_changes", "review"] }, "text": { "type": "string", "description": "the comment (Jira's wiki markup, GitHub's Markdown); needed by comment, request_changes and review" }, "to": { "type": "string", "description": "for move: the move's name, id, or where it goes (read_task lists them)" } }, "required": ["list", "key", "action"] } },
+        { "name": "signatures", "description": "The user's Outlook signatures (the same in Outlook web, Windows and Mac, and on mail sent from ttuyrmsh): each one's text as Markdown, and which goes on new mail and on replies.",
+          "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "signature_action", "description": "Change the user's Outlook signatures, in Outlook: save (make one, or replace the one of that name, from a card or from Markdown), delete, use_on_new or use_on_reply (name \"none\" for none).",
+          "inputSchema": { "type": "object", "properties": {
+            "action": { "type": "string", "enum": ["save", "delete", "use_on_new", "use_on_reply"] },
+            "name": { "type": "string", "description": "the signature's name in Outlook (no commas)" },
+            "card": { "type": "object", "description": "for save: what it says; empty fields are left out", "properties": { "name": { "type": "string" }, "role": { "type": "string" }, "company": { "type": "string" }, "phone": { "type": "string" }, "email": { "type": "string" }, "site": { "type": "string" }, "extra": { "type": "string", "description": "more lines (an address, a note)" }, "color": { "type": "string", "description": "#rrggbb of the name" } } },
+            "markdown": { "type": "string", "description": "for save, instead of card: the signature as Markdown" },
+            "on_new": { "type": "boolean", "description": "for save: put it on new mail" },
+            "on_reply": { "type": "boolean", "description": "for save: put it on replies and forwards" } }, "required": ["action", "name"] } },
         { "name": "settings", "description": "The user's Teams and Outlook settings as they are now: notifications, read receipts, where chats open; mail reading, calendar, invitations, junk, automatic replies, rules, categories.",
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "change_setting", "description": "Change one Teams or Outlook setting, in Teams or Outlook itself (the user's account): the key as settings shows it, Outlook's as part.field.",
@@ -681,7 +733,7 @@ mod tests {
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "settings", "change_setting", "whoami"]
+            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "signatures", "signature_action", "settings", "change_setting", "whoami"]
         );
         assert!(t.as_array().unwrap().iter().all(|x| x["inputSchema"]["type"] == "object"));
         assert_eq!(fold("Reunião Ação"), "reuniao acao");
