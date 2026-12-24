@@ -3,6 +3,14 @@
     "linux": {
       "deb": {
         "section": "net",
+        "depends": [
+          "libasound2 | libasound2t64",
+          "libpulse0",
+          "libpipewire-0.3-0 | libpipewire-0.3-0t64"
+        ],
+        "recommends": [
+          "xdg-desktop-portal"
+        ],
         "files": {
           "/usr/bin/ttuyrmsh": "../../target/release/ttuyrmsh"
         }

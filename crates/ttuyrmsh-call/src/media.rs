@@ -423,6 +423,18 @@ impl Media {
         format!("microphone: {devices} device(s), picked {picked}, init {init}, started {started}")
     }
 
+    /// The computer's microphones and speakers, by name.
+    pub fn devices(&self) -> (Vec<String>, Vec<String>) {
+        let f = &self.factory;
+        if !f.acquire_platform_adm() {
+            return Default::default();
+        }
+        let names = |n: i16, name: &dyn Fn(u16) -> String| (0..n.max(0) as u16).map(name).collect();
+        let found = (names(f.recording_devices(), &|i| f.recording_device_name(i)), names(f.playout_devices(), &|i| f.playout_device_name(i)));
+        f.release_platform_adm();
+        found
+    }
+
     /// The microphone off: what goes out is silence.
     pub fn mute(&self, muted: bool) {
         self.track.set_enabled(!muted);

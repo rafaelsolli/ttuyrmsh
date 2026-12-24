@@ -122,6 +122,27 @@ fn callback_event(path: &str) -> Option<(&str, &str)> {
     Some((parts.next()?, parts.next()?))
 }
 
+/// What calls find on this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Check {
+    pub microphones: Vec<String>,
+    pub speakers: Vec<String>,
+}
+
+/// Starts the media stack and makes an offer with every line a meeting has,
+/// then drops it: nothing is sent, nobody is called, no sign-in needed.
+pub async fn check() -> Result<Check> {
+    let relay = Relay { username: "check".into(), password: "check".into() };
+    let mut media = media::Media::new(&relay, Source::Tone)?;
+    media.receive_video(None, None);
+    let sdp = media.offer().await?.signaled.sdp.clone();
+    if !sdp.contains("m=audio") || !sdp.contains("m=video") {
+        bail!("call: the media stack made an offer without sound or video");
+    }
+    let (microphones, speakers) = media.devices();
+    Ok(Check { microphones, speakers })
+}
+
 /// Teams' test call: the bot plays a greeting, records a few seconds of
 /// us and plays them back. Hangs up after `length` or when `stop` fires.
 pub async fn test_call(
@@ -746,6 +767,12 @@ fn roster_sources(body: &Value, me: &str, cameras: &mut std::collections::BTreeM
 
 #[cfg(test)]
 mod tests {
+    /// libwebrtc itself, linked and running (the audio devices may be none).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_media_stack_starts() {
+        super::check().await.unwrap();
+    }
+
     #[test]
     fn cameras_from_the_roster() {
         let mut cameras = Default::default();
