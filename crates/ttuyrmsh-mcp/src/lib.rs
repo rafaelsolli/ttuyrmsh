@@ -302,6 +302,9 @@ impl Server {
             "reviews": d.reviews.iter().map(|r| json!({ "who": r.who, "state": r.state, "text": md(&r.html) })).collect::<Vec<_>>(),
             "files": d.files.iter().map(|f| json!({ "name": f.name, "status": f.status, "added": f.added, "removed": f.removed })).collect::<Vec<_>>(),
             "comments": d.comments.iter().map(|c| json!({ "who": c.who, "when": chrono::DateTime::<chrono::Utc>::from_timestamp_millis(c.ms).map(|t| t.to_rfc3339()), "text": md(&c.html) })).collect::<Vec<_>>(),
+            // what happened to it besides the comments: labels, reviews asked, status changes...
+            "history": d.events.iter().filter(|e| e.kind != "commented").map(|e| json!({ "what": e.kind, "who": e.who, "when": chrono::DateTime::<chrono::Utc>::from_timestamp_millis(e.ms).map(|t| t.to_rfc3339()), "details": e.extra })).collect::<Vec<_>>(),
+            "commits": d.commits.iter().map(|c| json!({ "sha": c.sha, "message": c.message, "who": c.who })).collect::<Vec<_>>(),
             "moves": moves.iter().map(|m| json!({ "id": m.id, "name": m.name, "to": m.to })).collect::<Vec<_>>(),
         }))
     }
@@ -701,7 +704,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "message_id": { "type": "string" }, "action": { "type": "string", "enum": ["read", "unread", "flag", "unflag", "archive", "delete", "junk", "not_junk", "move"] }, "folder": { "type": "string", "description": "for move: the folder's name" } }, "required": ["message_id", "action"] } },
         { "name": "list_tasks", "description": "Your task lists (Jira issues, GitHub issues and pull requests, each list a filter made in ttuyrmsh's GUI) and their items: key, title, status, who, when.",
           "inputSchema": { "type": "object", "properties": { "list": { "type": "string", "description": "one list, by its name; all when left out" }, "limit": { "type": "integer", "default": 30 } } } },
-        { "name": "read_task", "description": "One issue or pull request in full: facts, text and comments as Markdown, links, checks, reviews, files, and the moves it can make now.",
+        { "name": "read_task", "description": "One issue or pull request in full: facts, text and comments as Markdown, links, checks, reviews, files, its history and commits, and the moves it can make now.",
           "inputSchema": { "type": "object", "properties": { "list": { "type": "string", "description": "the list it is in, by name" }, "key": { "type": "string", "description": "ABC-12 or owner/repo#34" } }, "required": ["list", "key"] } },
         { "name": "task_action", "description": "Act on an issue or pull request, in Jira or GitHub (the people on it see it): comment, move (Jira's transition, GitHub's close or reopen), approve, request_changes or review (a pull request's review with a comment).",
           "inputSchema": { "type": "object", "properties": { "list": { "type": "string" }, "key": { "type": "string" }, "action": { "type": "string", "enum": ["comment", "move", "approve", "request_changes", "review"] }, "text": { "type": "string", "description": "the comment (Jira's wiki markup, GitHub's Markdown); needed by comment, request_changes and review" }, "to": { "type": "string", "description": "for move: the move's name, id, or where it goes (read_task lists them)" } }, "required": ["list", "key", "action"] } },
