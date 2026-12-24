@@ -1,0 +1,36 @@
+[[Claude in your chats, and Teams for your agents||O Claude nos seus chats, e o Teams para os seus agentes]]
+[[Ask Claude about messages, get summaries and drafts only you see, and give Claude Code and other agents Teams tools over MCP.||Pergunte ao Claude sobre mensagens, receba resumos e rascunhos que só você vê, e dê ao Claude Code e a outros agentes as ferramentas do Teams por MCP.]]
+<section class="field page"><div class="in"><h1>[[Claude and agents||Claude e agentes]]</h1>
+<p>[[Two directions: Claude helps inside your chats, and your agents reach Teams from outside. Both are optional.||Duas direções: o Claude ajuda dentro dos seus chats, e os seus agentes alcançam o Teams de fora. As duas são opcionais.]]</p></div></section>
+<section class="band"><div class="in stack">
+<div class="pair"><div><h2>[[Ask about these messages||Pergunte sobre estas mensagens]]</h2>
+<ol><li>[[Open a message's menu and choose <b>Ask Claude about this</b>, or press <kbd>Ctrl+T</kbd>.||Abra o menu de uma mensagem e escolha <b>Perguntar ao Claude sobre isto</b>, ou aperte <kbd>Ctrl+T</kbd>.]]</li>
+<li>[[A frame shows what Claude reads. Drag its edges to take in more messages.||Uma moldura mostra o que o Claude lê. Arraste as bordas para incluir mais mensagens.]]</li>
+<li>[[Ask. If the answer comes with a draft, <b>Use in the box</b> puts it in your message box for you to change and send.||Pergunte. Se a resposta vier com um rascunho, <b>Usar na caixa</b> põe o texto na sua caixa de mensagem para você ajustar e enviar.]]</li></ol>
+<p>[[Each frame is a full Claude Code session. Type <code>/dir</code> and a folder to give it a project: it can then read the code people are talking about.||Cada moldura é uma sessão completa do Claude Code. Digite <code>/dir</code> e uma pasta para dar um projeto a ela: aí ela lê o código de que as pessoas estão falando.]]</p></div>
+<div class="shot">{{shot frame|[[A frame around three messages, a question, the answer and a draft||Uma moldura em volta de três mensagens, uma pergunta, a resposta e um rascunho]]}}</div></div>
+<div class="pair flip"><div class="shot">{{shot rewrite|[[Claude's menu in the message box: clearer, shorter, more formal, more casual, translate||O menu do Claude na caixa de mensagem: mais claro, mais curto, mais formal, mais informal, traduzir]]}}</div>
+<div><h2>[[Summaries and rewrites||Resumos e reescritas]]</h2>
+<p>[[The star in the message box rewrites what you typed: clearer, shorter, more formal, more casual, or in another language. The chat's menu sums up its last 80 messages, 24 hours or 7 days.||A estrela na caixa de mensagem reescreve o que você digitou: mais claro, mais curto, mais formal, mais informal ou em outra língua. O menu do chat resume as últimas 80 mensagens, 24 horas ou 7 dias.]]</p></div></div>
+</div></section>
+<section class="band pale" id="setup"><div class="in"><div class="pair even top-a"><div><h2>[[Turning Claude on||Ligar o Claude]]</h2>
+<p>[[ttuyrmsh uses the <code>claude</code> program (Claude Code) if it is installed and signed in. Or give it an Anthropic API key in Settings, <b>AI</b>. The same page changes the command it runs, or hides all of this.||O ttuyrmsh usa o programa <code>claude</code> (Claude Code), se estiver instalado e com login feito. Ou dê uma chave de API da Anthropic em Configurações, <b>IA</b>. A mesma página muda o comando que ele roda, ou esconde tudo isto.]]</p></div>
+<div><h2>[[What leaves your computer||O que sai do seu computador]]</h2>
+<p>[[Only the messages you ask about go to Claude, when you ask. The answers are kept on your computer and nobody else in the chat sees them. Check that your company is fine with it before you use it on work chats.||Só as mensagens sobre as quais você pergunta vão para o Claude, na hora em que você pergunta. As respostas ficam no seu computador, e ninguém mais no chat as vê. Confira se a sua empresa permite antes de usar em conversas de trabalho.]]</p></div></div></div></section>
+<section class="band" id="mcp"><div class="in"><div class="pair even top-a"><div><h2>[[Teams for your agents||O Teams para os seus agentes]]</h2>
+<p>[[<code>ttuyrmsh mcp</code> is an MCP server: it gives Claude Code, or any MCP client, tools to read and act on your Teams, Outlook and task lists. Sign in once in the app and add it with one command.||<code>ttuyrmsh mcp</code> é um servidor MCP: dá ao Claude Code, ou a qualquer cliente MCP, ferramentas para ler e agir no seu Teams, no Outlook e nas listas de tarefas. Faça login uma vez no app e adicione com um comando.]]</p></div>
+<div class="code"><pre><code>claude mcp add ttuyrmsh -- ttuyrmsh mcp</code></pre></div></div>
+<p>[[Then ask in your own words: "what did the release group decide yesterday?", "draft an answer to Bia", "which reviews are waiting for me?"||Depois peça com as suas palavras: "o que o grupo da release decidiu ontem?", "rascunhe uma resposta para a Bia", "quais revisões estão esperando por mim?"]]</p>
+<div class="scroll"><table>
+<tr><th>[[Tools||Ferramentas]]</th><th>[[What for||Para quê]]</th></tr>
+<tr><td>list_chats, read_chat, search_messages, summarize_chat, download_file</td><td>[[Read chats, offline or through Teams' search||Ler chats, sem internet ou pela busca do Teams]]</td></tr>
+<tr><td>save_draft</td><td>[[Leave a reply in the app for you to approve||Deixar uma resposta no app para você aprovar]]</td></tr>
+<tr><td>send_message, react</td><td>[[Send and react, as you||Enviar e reagir, em seu nome]]</td></tr>
+<tr><td>list_mail, read_mail, search_mail, mail_action, signatures, signature_action</td><td>[[Outlook e-mail||E-mail do Outlook]]</td></tr>
+<tr><td>agenda, call_status</td><td>[[The day's meetings and the call going on||As reuniões do dia e a chamada em andamento]]</td></tr>
+<tr><td>list_tasks, read_task, task_action</td><td>[[Jira and GitHub lists||Listas do Jira e do GitHub]]</td></tr>
+<tr><td>settings, change_setting, whoami</td><td>[[Teams and Outlook settings, and who is signed in||Configurações do Teams e do Outlook, e quem está conectado]]</td></tr>
+</table></div>
+<p>[[Sending is seen by the people in the chat, so keep your client's confirmation on for <code>send_message</code>, or tell the agent to use <code>save_draft</code>.||O que é enviado aparece para as pessoas do chat; deixe a confirmação do seu cliente ligada para <code>send_message</code>, ou peça ao agente para usar <code>save_draft</code>.]]</p>
+<p>[[It idles at 8 MB. Thirty messages of a group chat reach the model as about 2,900 tokens, where Teams' own answer would take about 11,200.||Parado, ocupa 8 MB. Trinta mensagens de um grupo chegam ao modelo em cerca de 2.900 tokens; a resposta original do Teams ocuparia cerca de 11.200.]] <a href="{{repo}}/blob/main/bench/README.md#the-mcp-server">[[How it was measured||Como foi medido]]</a></p>
+</div></section>

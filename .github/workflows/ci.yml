@@ -24,5 +24,7 @@ jobs:
         run: cargo test --profile fast --workspace --features ttuyrmsh-cli/calls
       - name: Without calls it builds too
         run: cargo check --profile fast -p ttuyrmsh-cli
+      - name: The site builds, its links go somewhere
+        run: python3 -I site/build.py /tmp/site
       - name: The API description parses
         run: python3 -c "import yaml; d = yaml.safe_load(open('docs/api/openapi.yaml')); assert d['openapi'].startswith('3.')"

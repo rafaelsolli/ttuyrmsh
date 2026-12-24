@@ -1,124 +1,104 @@
-<h1 align="center">ttuyrmsh</h1>
+<h1 align="center"><img src="crates/ttuyrmsh-gui/icons/icon.svg" width="72" alt=""><br>ttuyrmsh</h1>
 
 <p align="center">
-  <b>Microsoft Teams chat, without Microsoft Teams.</b><br>
-  A terminal app, a light desktop app and an MCP server for your agents,<br>
-  all in Rust, all speaking Teams' own protocol. No Electron. No browser tab. No fan noise.
+  <b>Your Teams chats, without the weight of Teams.</b><br>
+  Chats, meetings, e-mail, calendar and tasks in a light window, in your terminal,<br>
+  and as tools for your agents. In Rust, speaking Teams' own protocol.
 </p>
 
 <p align="center">
-  <img src="docs/img/tui.png" alt="ttuyrmsh in a terminal: the chat list, a group chat about a release with code, reactions and a quoted reply, and today's agenda with the meeting on now" width="100%">
+  <a href="https://github.com/rafaelsolli/ttuyrmsh/releases/latest"><img src="https://img.shields.io/github/v/release/rafaelsolli/ttuyrmsh?color=5b5fc7&label=version" alt="Latest version"></a>
+  <a href="https://github.com/rafaelsolli/ttuyrmsh/actions/workflows/ci.yml"><img src="https://github.com/rafaelsolli/ttuyrmsh/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux-5b5fc7" alt="Runs on Windows and Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b5fc7" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="https://rafaelsolli.github.io/ttuyrmsh/">Download</a> ·
-  <a href="#get-it-running">Get it running</a> ·
-  <a href="docs/FEATURES.md">What it does</a> ·
-  <a href="#numbers">Numbers</a> ·
-  <a href="docs/api/openapi.yaml">The Teams API, written down</a> ·
+  <a href="https://rafaelsolli.github.io/ttuyrmsh/download.html"><b>Download</b></a> ·
+  <a href="https://rafaelsolli.github.io/ttuyrmsh/app.html">Guide</a> ·
+  <a href="https://rafaelsolli.github.io/ttuyrmsh/pt/">Em português</a> ·
+  <a href="docs/FEATURES.md">Next to Teams, feature by feature</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
----
-
-Teams is a chat app that costs as much as a browser, because it is one: a
-gigabyte of RAM and a steady slice of CPU, all day, to show you text. Your
-laptop fan has opinions about it. So does your build.
-
-**ttuyrmsh** does the part of Teams you live in (chats, groups, meetings'
-chats, files, reactions, reminders, the agenda) and gives the rest of
-your machine back:
-
-|  | memory | start-up | CPU at rest |
-|---|---:|---:|---:|
-| **Teams web** | 1,016 MB | 7.5 s | 16% |
-| **ttuyrmsh GUI** | 223 MB | 1.1 s | 0.07% |
-| **ttuyrmsh TUI** | 33 MB | 0.03 s | 0.15% |
-| **ttuyrmsh MCP** | 8 MB | 0.003 s | 0% |
-
-The name is the bricks it stands on, mashed together: **tty** + **tui** +
-**rm** + **sh**. Say it "tuírmiche", roughly *too-EER-mee-shee*. Nobody
-gets it right the first time; that's part of the charm.
-
-## Three ways in
-
-### 🖥️ The terminal app
-
-`ttuyrmsh`. Teams' layout as bubbles in your terminal: sections, unread,
-mentions, rich text both ways (bold, lists, code, tables, colors), Teams'
-own emoji, reactions, replies, forwards, pins, saved messages, reminders,
-scheduled send, files, image previews (kitty, WezTerm, foot, Ghostty…),
-search that works offline, the agenda with a Join button, desktop
-notifications. Mouse or keyboard. Works over SSH.
-
-### 🪟 The desktop app
-
-`ttuyrmsh-gui`. For the days you don't want a terminal, or for the
-colleague who never will: a window that looks like Teams (light and dark,
-English, Português, Español), built on the system webview instead of a
-bundled Chromium. Same features, same core, a fifth of Teams' memory.
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/gui-dark.png">
-  <img src="docs/img/gui.png" alt="The desktop app: Teams' chat layout, a Claude summary inside the chat, a scheduled message, the composer and the agenda; made-up chats" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="site/img/app-dark-en.webp">
+  <img src="site/img/app-en.webp" alt="The window: chats and e-mail on the left, a group chat with a private Claude summary, a meeting with nine cameras and the task list on the right; made-up people" width="100%">
 </picture>
 
-### 🤖 The MCP server
+Teams is a whole browser that stays open all day to show you text.
+ttuyrmsh talks to the same service directly, keeps your chats on disk and
+gives the rest of the machine back:
 
-`ttuyrmsh mcp`. Teams as tools for Claude Code or any MCP client:
-list and read chats, search (offline or Teams' own), send, react, summarize
-a chat, propose a draft you approve, download attachments, read the
-agenda.
+|  | memory | opens in | CPU at rest |
+|---|---:|---:|---:|
+| Teams web | 1,016 MB | 7.5 s | 16% |
+| **ttuyrmsh, the window** | **223 MB** | **1.1 s** | **0.07%** |
+| **ttuyrmsh, the terminal app** | **33 MB** | **0.03 s** | **0.15%** |
+| **ttuyrmsh, the MCP server** | **8 MB** | **0.003 s** | **0%** |
 
-```sh
-claude mcp add ttuyrmsh -- ttuyrmsh mcp
-```
+<sub>Same laptop, same account. [How it was measured](#numbers).</sub>
 
-It starts in milliseconds, idles at 8 MB, and hands the model the text as
-Markdown instead of Teams' HTML and metadata: 30 messages of a group chat
-cost **~2,900 tokens instead of ~11,200** as Teams' API sends them (3.8×
-less context).
+## Install
 
-### …and Claude, inside the chat
+| | |
+|---|---|
+| **Windows 10, 11** | [Installer](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh-setup.exe), for you alone, no administrator. It isn't signed yet: *More info*, then *Run anyway*. |
+| **Ubuntu, Debian** | [.deb](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh_amd64.deb), then `sudo apt install ./ttuyrmsh_amd64.deb` |
+| **Other Linux** | [.tar.gz](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh-linux-x86_64.tar.gz), then `./install.sh`, no root |
 
-In both apps, select a few messages and ask Claude about them: a "frame"
-around those messages becomes a private Claude Code session, in your
-repository if you want, with your tools and MCP servers. Only you see it.
-When it proposes a reply, it lands in your composer, and nothing is sent
-until you send it. Summaries of a chat (80 messages, 24 hours, a week) and
-rewrites of what you typed are one key away. It runs your shell's `claude`;
-Settings ▸ AI ▸ Command takes another command line (`claude-pessoal --model
-opus --effort high`, say), and the terminal app uses it too.
+Open it, scan the QR code with your phone, type the code it shows, and sign
+in as you do in Teams. Every download has both the window and the terminal
+app.
 
-## Get it running
+**Updates:** once a day it asks GitHub whether there is a new version and
+tells you. It installs when you say so: the button at the top of the window,
+<kbd>F5</kbd> in the terminal app, or `ttuyrmsh update`
+([more](https://rafaelsolli.github.io/ttuyrmsh/download.html#updates)).
 
-**Download it:** [rafaelsolli.github.io/ttuyrmsh](https://rafaelsolli.github.io/ttuyrmsh/)
-has the Windows installer (and a `.zip` with both apps), a `.deb` and a
-`.tar.gz` for Linux (each with both apps). Open ttuyrmsh, scan the QR code with your phone and type the code it shows, done.
+## What you get
 
-### From source
+### The window
 
-You need Rust (stable), and Chrome or Chromium for the login only, unless
-you log in with a code (`login --device`, no browser on the machine).
+It looks like Teams, on the system's webview instead of a bundled browser,
+in English, Portuguese and Spanish.
 
-```sh
-git clone https://github.com/rafaelsolli/ttuyrmsh && cd ttuyrmsh
-cargo build --release
-./target/release/ttuyrmsh login   # a browser window; sign in as usual, it closes itself
-# over SSH, or with no browser here: a code to type on your phone
-# ./target/release/ttuyrmsh login --device
-./target/release/ttuyrmsh         # the terminal app
-```
+- **Chats**: rich text both ways, reactions, replies, forwards, pins, polls,
+  scheduled send, drafts per chat, edit history, nicknames and tags.
+- **E-mail** as conversations, **your calendar** with Join, and **lists from
+  Jira and GitHub** you can comment on, move and approve.
+- **Search** as you type, offline, accents or not; Teams' own search below.
 
-The desktop app needs WebKitGTK (Linux):
+<table>
+<tr>
+<td width="58%"><img src="site/img/mail-en.webp" alt="An e-mail thread as a conversation"></td>
+<td width="42%"><img src="site/img/frame-en.webp" alt="A frame around some messages: a question to Claude, its answer and a draft"></td>
+</tr>
+<tr>
+<td align="center"><sub>E-mail reads like a chat</sub></td>
+<td align="center"><sub>Claude, about these messages, only for you</sub></td>
+</tr>
+</table>
 
-```sh
-sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
-cargo build --release -p ttuyrmsh-gui
-./target/release/ttuyrmsh-gui
-```
+[The app, part by part](https://rafaelsolli.github.io/ttuyrmsh/app.html)
 
-And from scripts:
+### Calls
+
+Meetings run in the side column: sound, up to nine cameras, shared screens,
+your camera and your screen. Call someone from your chat with them, or answer when
+they call (sound only, and new). The media stack loads only while a call
+runs. [How calls work](https://rafaelsolli.github.io/ttuyrmsh/calls.html)
+
+### The terminal app
+
+`ttuyrmsh`: the same chats, calls, e-mail and tasks by keyboard or mouse, over
+SSH too, with image previews in kitty, WezTerm, Ghostty, foot and others.
+
+<p align="center">
+  <img src="site/img/tui.webp" alt="ttuyrmsh in a terminal: the chat list, a group chat with code and reactions, today's agenda" width="100%">
+</p>
+
+And commands for scripts:
 
 ```sh
 ttuyrmsh chats                       # your chats, most recent first
@@ -126,11 +106,51 @@ ttuyrmsh read 3                      # the latest messages of the 3rd
 ttuyrmsh send me "remember the milk" # to your own Notes
 ttuyrmsh send 3 --at "tomorrow 9h" "good morning!"   # Teams' scheduled send
 ttuyrmsh search --server "deploy friday"
-ttuyrmsh people ana@contoso.com      # who an address is (or search by name)
 ttuyrmsh watch                       # new messages, live
 ```
 
-`ttuyrmsh --help` has the rest.
+[Keys and commands](https://rafaelsolli.github.io/ttuyrmsh/terminal.html)
+
+### Claude, and your agents
+
+Frame a few messages and ask Claude about them, in a private Claude Code
+session that can also read your repository. Get a summary of the last day, or
+a draft. Nothing is sent until you send it.
+
+The other way round, `ttuyrmsh mcp` gives any MCP client your Teams, Outlook
+and task lists as tools:
+
+```sh
+claude mcp add ttuyrmsh -- ttuyrmsh mcp
+```
+
+It hands the model Markdown instead of Teams' HTML and metadata: 30 messages
+of a group chat cost **~2,900 tokens instead of ~11,200**.
+[Setting it up, and every tool](https://rafaelsolli.github.io/ttuyrmsh/ai.html)
+
+## From source
+
+You need Rust (stable). To sign in, a phone or any browser will do.
+
+```sh
+git clone https://github.com/rafaelsolli/ttuyrmsh && cd ttuyrmsh
+cargo build --release
+./target/release/ttuyrmsh login --device   # a code to type on any device
+./target/release/ttuyrmsh                  # the terminal app
+```
+
+The window needs WebKitGTK's headers on Linux:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+cargo build --release -p ttuyrmsh-gui
+./target/release/ttuyrmsh-gui
+```
+
+Calls are in the downloads; in your own build they are `--features calls`,
+which needs clang ([vendor/README.md](vendor/README.md)). Without them,
+meetings open in your browser. A build of your own hears of new versions but
+doesn't replace itself.
 
 ## Numbers
 
@@ -176,8 +196,8 @@ speaks, and keeps everything on disk.
   compressed, in SQLite. Start-up draws from disk, scrolling reads disk
   before network, memory holds only what's on screen.
 
-The crates: `ttuyrmsh-teams` (the Teams client), `ttuyrmsh-core` (cache,
-drafts, Claude helpers), `ttuyrmsh-tui`, `ttuyrmsh-mcp`, `ttuyrmsh-cli` (the `ttuyrmsh`
+The crates: `ttuyrmsh-teams` (the Teams client), `ttuyrmsh-call` (WebRTC), `ttuyrmsh-core` (cache,
+drafts, updates, Claude helpers), `ttuyrmsh-tui`, `ttuyrmsh-mcp`, `ttuyrmsh-cli` (the `ttuyrmsh`
 binary, which runs the other two) and `ttuyrmsh-gui`.
 More in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
@@ -191,35 +211,25 @@ send, sections, presence, images, the push socket and search, each
 operation pointing at the Rust that calls it. Open it in
 [Swagger Editor](https://editor.swagger.io) or any OpenAPI viewer.
 
-## Questions you may have
+## Good to know
 
-**Is this allowed?** It's your account, used through the same endpoints
-Teams uses, at the pace Teams uses them. Whether your organization's
-policies are fine with a third-party client is between you and them. This
-project is not affiliated with or endorsed by Microsoft.
+- **It's your account**, used through the endpoints Teams uses, at its pace.
+  Whether your organization is fine with a third-party client is between you
+  and them. This project is not affiliated with or endorsed by Microsoft.
+- **There is no server of ours.** Tokens and the cache stay on your machine,
+  in files only you can read. It talks to Microsoft; to GitHub, for updates
+  (you can turn that off) and your lists there; to Jira, if you add it; and to
+  Claude, about what you ask.
+- **It can break.** The APIs are undocumented and change now and then; the fix
+  comes as an update.
+- **Not here:** teams and channels, several accounts at once, video in 1:1
+  calls, macOS.
 
-**Is my data safe?** Tokens and the cache stay on your machine, in files
-only you can read (mode 0600). Nothing goes anywhere but Microsoft's own
-servers, except what you explicitly ask Claude about.
+[More questions and what to do about problems](https://rafaelsolli.github.io/ttuyrmsh/help.html)
 
-**Will it break?** Undocumented APIs change. When Teams changes, ttuyrmsh
-needs a fix; the code is organized so that's one place.
-
-**Calls? Channels?** Meetings run inside, in the agenda's place: sound,
-your camera, everyone's cameras and screens, sharing yours. Call someone
-from your chat with them, or answer when they call (sound only). The media
-stack loads only while a call runs; `ttuyrmsh call --check` says whether
-it finds your microphone and speakers. The downloads have it; building
-yourself, it is `--features calls` (it needs clang, see
-[vendor/README.md](vendor/README.md)), and without it meetings open in
-your browser with one key.
-Channels aren't here yet. See
-[what it does](docs/FEATURES.md).
-
-**Windows? macOS?** Built and used on Linux. Windows has an installer
-on the [download page](https://rafaelsolli.github.io/ttuyrmsh/): new,
-hardly used yet, and not signed, so Windows asks before running it.
-macOS is untested.
+The name is the bricks it stands on, mashed together: **tty** + **tui** +
+**rm** + **sh**. Say it "tuírmiche", roughly *too-EER-mee-shee*. Nobody gets
+it right the first time.
 
 ## Contributing
 

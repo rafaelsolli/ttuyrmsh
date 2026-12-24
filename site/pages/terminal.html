@@ -1,0 +1,54 @@
+[[Teams in the terminal, and from scripts||O Teams no terminal e em scripts]]
+[[The ttuyrmsh terminal app: chats, calls, e-mail and tasks by keyboard in 33 MB, plus commands to send, read, search and watch from scripts.||O app de terminal do ttuyrmsh: chats, chamadas, e-mail e tarefas pelo teclado em 33 MB, e comandos para enviar, ler, buscar e acompanhar por scripts.]]
+<section class="night page"><div class="in"><h1>[[Teams in the terminal||O Teams no terminal]]</h1>
+<p>[[Type <code style="background:#34365f">ttuyrmsh</code>. Every download brings it, with the same account and the same chats as the window.||Digite <code style="background:#34365f">ttuyrmsh</code>. Ele vem em todo download, com a mesma conta e os mesmos chats da janela.]]</p>
+<div class="pic" style="margin-top:36px">{{shot tui|[[The terminal app: chats on the left, a group chat with code and reactions, the calendar on the right||O app de terminal: chats à esquerda, um grupo com código e reações, a agenda à direita]]}}</div></div></section>
+<div class="in doc">
+<nav class="toc" aria-label="[[On this page||Nesta página]]"><a href="#start">[[Start||Começar]]</a><a href="#keys">[[Keys||Teclas]]</a><a href="#images">[[Images and mouse||Imagens e mouse]]</a><a href="#commands">[[Commands||Comandos]]</a><a href="#scripts">[[In scripts||Em scripts]]</a></nav>
+<div>
+<section id="start"><h2>[[Start||Começar]]</h2>
+<div class="code"><pre><code>ttuyrmsh login            # [[opens a browser to sign in||abre um navegador para entrar]]
+ttuyrmsh login --device   # [[or a code to type on your phone (SSH)||ou um código para digitar no celular (SSH)]]
+ttuyrmsh                  # [[the app||o app]]</code></pre></div>
+<p>[[Already signed in to the window? Then you are signed in here. The line at the bottom always shows the keys of the place you are in.||Já entrou pela janela? Então já entrou aqui. A linha de baixo mostra sempre as teclas do lugar em que você está.]]</p></section>
+<section id="keys"><h2>[[The keys worth knowing||As teclas que valem a pena]]</h2>
+<div class="scroll"><table>
+<tr><th>[[In the chat list||Na lista de chats]]</th><th></th></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd></td><td>[[Pick and open||Escolher e abrir]]</td></tr>
+<tr><td><kbd>Ctrl+K</kbd></td><td>[[Go to a chat or person by name||Ir para um chat ou pessoa pelo nome]]</td></tr>
+<tr><td><kbd>m</kbd></td><td>[[The chat's menu: call, mute, move, summarize…||O menu do chat: ligar, silenciar, mover, resumir…]]</td></tr>
+<tr><td><kbd>e</kbd> / <kbd>t</kbd></td><td>[[E-mail / tasks||E-mail / tarefas]]</td></tr>
+<tr><td><kbd>s</kbd></td><td>[[Your status||O seu status]]</td></tr>
+<tr><td><kbd>F5</kbd></td><td>[[Settings and new versions||Configurações e versões novas]]</td></tr>
+<tr><th>[[Writing||Escrevendo]]</th><th></th></tr>
+<tr><td><kbd>Enter</kbd> / <kbd>Alt+Enter</kbd></td><td>[[Send / new line||Enviar / nova linha]]</td></tr>
+<tr><td><kbd>Alt+X</kbd></td><td>[[Formatting: lists, tables, colours, code||Formatação: listas, tabelas, cores, código]]</td></tr>
+<tr><td><kbd>Alt+A</kbd> / <kbd>Alt+V</kbd></td><td>[[Attach a file / paste an image||Anexar um arquivo / colar uma imagem]]</td></tr>
+<tr><td><kbd>Alt+W</kbd></td><td>[[Schedule the message||Agendar a mensagem]]</td></tr>
+<tr><td><kbd>Alt+R</kbd> / <kbd>Ctrl+T</kbd></td><td>[[Rewrite with Claude / ask Claude||Reescrever com o Claude / perguntar ao Claude]]</td></tr>
+<tr><th>[[On a message||Em uma mensagem]]</th><th></th></tr>
+<tr><td><kbd>↑</kbd></td><td>[[From the message box, up into the messages||Da caixa, subir para as mensagens]]</td></tr>
+<tr><td><kbd>r</kbd> <kbd>e</kbd> <kbd>f</kbd> <kbd>d</kbd></td><td>[[Reply, edit, forward, delete||Responder, editar, encaminhar, apagar]]</td></tr>
+<tr><td><kbd>1</kbd>–<kbd>4</kbd>, <kbd>+</kbd></td><td>[[React; any emoji||Reagir; qualquer emoji]]</td></tr>
+<tr><td><kbd>s</kbd> / <kbd>y</kbd></td><td>[[Save / copy||Salvar / copiar]]</td></tr>
+</table></div></section>
+<section id="images"><h2>[[Images and mouse||Imagens e mouse]]</h2>
+<p>[[Pictures show inside the conversation in terminals that can draw them: kitty, WezTerm, Ghostty, foot, Konsole, iTerm2. Start it with <code>ttuyrmsh --previews</code>. The mouse works everywhere; <kbd>F2</kbd> gives it back to the terminal, to select text.||As imagens aparecem dentro da conversa em terminais que sabem desenhar: kitty, WezTerm, Ghostty, foot, Konsole, iTerm2. Abra com <code>ttuyrmsh --previews</code>. O mouse funciona em tudo; <kbd>F2</kbd> o devolve ao terminal, para selecionar texto.]]</p></section>
+<section id="commands"><h2>[[Commands||Comandos]]</h2>
+<div class="code"><pre><code>ttuyrmsh chats                          # [[your chats, newest first||seus chats, os mais recentes primeiro]]
+ttuyrmsh read 3                         # [[the last messages of the 3rd||as últimas mensagens do 3º]]
+ttuyrmsh send me "[[buy milk"            ||comprar leite"       ]] # [[to your own notes||para as suas anotações]]
+ttuyrmsh send 3 --file [[report||relatorio]].pdf "[[here it is||segue]]"
+ttuyrmsh send 3 --at "[[tomorrow 9h" "good morning||amanhã 9h" "bom dia]]!"
+ttuyrmsh search --server "[[friday deploy||deploy sexta]]"
+ttuyrmsh watch                          # [[new messages, live||mensagens novas, ao vivo]]
+ttuyrmsh agenda                         # [[what is next, with links||o que vem a seguir, com links]]
+ttuyrmsh mail --search "[[budget||orçamento]]"
+ttuyrmsh tasks                          # [[your Jira and GitHub lists||suas listas do Jira e do GitHub]]
+ttuyrmsh update                         # [[the new version, if there is one||a versão nova, se houver]]</code></pre></div>
+<p>[[A chat is its number in <code>ttuyrmsh chats</code>, its id, or <code>me</code>. <code>ttuyrmsh --help</code> lists them all, and each has its own <code>--help</code>.||Um chat é o número dele em <code>ttuyrmsh chats</code>, o id, ou <code>me</code>. <code>ttuyrmsh --help</code> lista todos, e cada um tem o próprio <code>--help</code>.]]</p></section>
+<section id="scripts"><h2>[[In scripts||Em scripts]]</h2>
+<p>[[Numbers change as chats move, so use an id in scripts: <code>ttuyrmsh chats</code> prints them. This one tells you when a long job ends:||Os números mudam conforme os chats se movem; em scripts, use o id, que <code>ttuyrmsh chats</code> mostra. Este avisa quando um trabalho longo termina:]]</p>
+<div class="code"><pre><code>make test && ttuyrmsh send me "[[tests passed||testes passaram]]" || ttuyrmsh send me "[[tests failed||testes falharam]]"</code></pre></div>
+<p>[[For an agent instead of a script, there is||Para um agente em vez de um script, há]] <a href="ai.html#mcp">[[the MCP server||o servidor MCP]]</a>.</p></section>
+</div></div>
