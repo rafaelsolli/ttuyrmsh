@@ -253,6 +253,7 @@ pub fn start() -> Result<()> {
             return Ok(());
         }
     }
+    end_orphan();
     let mut c = command()?;
     as_device(&mut c)?;
     *run = Some(c.spawn().context("starting Spotify's player")?);
@@ -270,6 +271,37 @@ pub fn failed() -> Option<anyhow::Error> {
 /// When the app closes: the player goes with it.
 pub fn stop() {
     end(&RUNNING);
+    end_orphan();
+}
+
+/// One left by an app that ended without closing it: it would go on playing
+/// with nobody to stop it, and keep a new one from starting. One whose app
+/// is open (the window's, for the terminal) is left alone.
+fn end_orphan() {
+    #[cfg(target_os = "linux")]
+    if let Some(pid) = orphan() {
+        let _ = Command::new("kill").arg(pid.to_string()).stdin(Stdio::null()).stderr(Stdio::null()).status();
+        for _ in 0..20 {
+            if !Path::new(&format!("/proc/{pid}")).exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn orphan() -> Option<u32> {
+    let dir = home().ok()?;
+    let pid: u32 = std::fs::read_to_string(dir.join("data").join("soloist.pid")).ok()?.trim().parse().ok()?;
+    // the number may be another program's by now
+    if std::fs::read_link(format!("/proc/{pid}/exe")).ok()? != dir.join(PROGRAM) {
+        return None;
+    }
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let parent = stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.to_string();
+    let of = std::fs::read_to_string(format!("/proc/{parent}/comm")).unwrap_or_default();
+    (!of.starts_with("ttuyrmsh")).then_some(pid)
 }
 
 fn end(what: &Mutex<Option<Child>>) {
@@ -335,6 +367,22 @@ mod tests {
         start().unwrap();
         std::thread::sleep(Duration::from_secs(4));
         println!("stopped by itself: {:?}", failed());
+        // the app gone without closing it: another start takes it away
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(orphan(), None, "its app is open");
+            stop();
+            let mut c = command().unwrap();
+            as_device(&mut c).unwrap();
+            // through a shell that ends at once
+            assert!(Command::new("sh").args(["-c", "\"$0\" \"$@\" >/dev/null 2>&1 &"]).arg(c.get_program()).args(c.get_args()).status().unwrap().success());
+            std::thread::sleep(Duration::from_secs(2));
+            let left = orphan().expect("one with no app");
+            start().unwrap();
+            assert!(!Path::new(&format!("/proc/{left}")).exists());
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(failed().is_none(), "the new one runs");
+        }
         let began = Instant::now();
         stop();
         println!("closed in {:?}", began.elapsed());

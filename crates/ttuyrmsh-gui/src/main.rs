@@ -692,6 +692,49 @@ fn lean_webkit() {
     }
 }
 
+/// WebKit makes a few threads real-time, ours and its processes' (through
+/// rtkit). Linux then kills the whole process, with no word anywhere, when
+/// one of them runs 200 ms without a pause: on a busy computer, with a
+/// call's pictures coming, the app just vanished (2026-12-28). They go back
+/// to being like any other; looked at again now and then, for new ones.
+#[cfg(target_os = "linux")]
+fn no_realtime() {
+    let _ = std::thread::Builder::new().name("no-realtime".into()).stack_size(128 << 10).spawn(|| {
+        for wait in [1, 1, 2, 4, 8, 15].into_iter().chain(std::iter::repeat(30)) {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            calm(std::process::id());
+        }
+    });
+}
+
+/// The threads of `pid` and of the processes it started, out of real time;
+/// how many were.
+#[cfg(target_os = "linux")]
+fn calm(pid: u32) -> usize {
+    extern "C" {
+        fn sched_getscheduler(tid: i32) -> i32;
+        fn sched_setscheduler(tid: i32, policy: i32, param: *const i32) -> i32;
+    }
+    const FIFO: i32 = 1;
+    const RR: i32 = 2;
+    const RESET_ON_FORK: i32 = 0x4000_0000; // only root takes it off: it stays
+    let mut n = 0;
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else { return 0 };
+    for tid in tasks.flatten().filter_map(|t| t.file_name().to_str()?.parse::<i32>().ok()) {
+        // SAFETY: plain system calls on a thread's number; one that has
+        // ended makes them fail. `param` is a sched_param: one int, 0
+        unsafe {
+            let policy = sched_getscheduler(tid);
+            if policy > 0 && matches!(policy & !RESET_ON_FORK, FIFO | RR) && sched_setscheduler(tid, policy & RESET_ON_FORK, &0) == 0 {
+                n += 1;
+            }
+        }
+        let kids = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/children")).unwrap_or_default();
+        n += kids.split_whitespace().filter_map(|k| k.parse().ok()).map(calm).sum::<usize>();
+    }
+    n
+}
+
 /// Opened from the Finder or the Dock, the PATH has only the system's
 /// programs: Homebrew's too (gh).
 #[cfg(target_os = "macos")]
@@ -800,6 +843,8 @@ fn main() {
     homebrew_on_path();
     #[cfg(target_os = "linux")]
     no_gpu_driver_here();
+    #[cfg(target_os = "linux")]
+    no_realtime();
     forget_another_accounts_chats();
     web::at_start(Session::load().is_ok());
     let cache = Cache::open_default().expect("the ttuyrmsh cache: run ttuyrmsh once first");
