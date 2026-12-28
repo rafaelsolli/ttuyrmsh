@@ -159,6 +159,8 @@ function foldList(shut) {
   closeFly();
   drawStrip();
 }
+for (const [name, title] of [["chats", document.querySelector(".list > .list-head > h1")], ["mail", document.querySelector("#mail-pane h1")], ["tasks", document.querySelector("#tasks h2")], ["call", $("call-title")]])
+  title.before(foldButton(name, title)); // panes.js; the calendar's is drawn with it
 $("left-fold").addEventListener("click", () => foldList(!document.body.classList.contains("list-shut")));
 
 const secName = (sec) => (sec.kind === "user" ? sec.name : t(sec.name));
@@ -2941,6 +2943,7 @@ document.addEventListener("keydown", (e) => {
     // (with Option, a Mac's G types another character)
     e.preventDefault();
     foldList(false);
+    foldPane("chats", false);
     $("filters").hidden = false;
     $("filter").focus();
     $("filter").select();

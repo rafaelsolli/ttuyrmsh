@@ -77,3 +77,69 @@
     });
   }
 })();
+
+// A block of the right column: the line over it (`grip`) drags its height,
+// a double click puts it back. The blocks above give way down to their
+// least (style.css). Kept in localStorage, under `key`.
+function dragHeight(grip, box, prop, key) {
+  const root = document.documentElement;
+  const used = () => parseFloat(getComputedStyle(box).height) || 0; // CSS px, whatever the zoom
+  const kept = localStorage.getItem(key);
+  if (kept) root.style.setProperty(prop, kept);
+  grip.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const y0 = e.clientY, start = used(), zoom = parseFloat(root.style.zoom) || 1;
+    let moved = false;
+    const move = (ev) => {
+      if (!moved && Math.abs(ev.clientY - y0) < 3) return;
+      moved = true;
+      root.style.setProperty(prop, Math.max(0, Math.round(start + (y0 - ev.clientY) / zoom)) + "px");
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("lostpointercapture", up);
+      if (!moved) return;
+      // as it ended on screen, not where the mouse went
+      root.style.setProperty(prop, Math.round(used()) + "px");
+      localStorage.setItem(key, root.style.getPropertyValue(prop));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("lostpointercapture", up);
+    grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener("dblclick", () => {
+    root.style.removeProperty(prop);
+    localStorage.removeItem(key);
+  });
+}
+
+// A block folds to its title, by the arrow beside it or the title itself,
+// and the others take its room: body.<name>-folded (style.css). Kept in
+// localStorage, but for a call's: the next one starts open.
+const foldedPanes = new Set((localStorage.getItem("foldedPanes") || "").split(" ").filter(Boolean));
+function foldPane(name, shut) {
+  if (shut) foldedPanes.add(name);
+  else foldedPanes.delete(name);
+  localStorage.setItem("foldedPanes", [...foldedPanes].filter((n) => n !== "call").join(" "));
+  document.body.classList.toggle(name + "-folded", shut);
+  for (const b of document.querySelectorAll(`.fold-btn[data-pane="${name}"]`)) foldLook(b, shut);
+}
+function foldLook(b, shut) {
+  b.title = shut ? t("Expand") : t("Collapse");
+  b.setAttribute("aria-label", b.title);
+  b.setAttribute("aria-expanded", String(!shut));
+}
+// the arrow for `title`, to go before it; `toggle`: for a block that folds its own way
+function foldButton(name, title, toggle) {
+  const run = toggle || (() => foldPane(name, !foldedPanes.has(name)));
+  const b = el("button", "fold-btn");
+  b.dataset.pane = name;
+  b.appendChild(icon("caret-down"));
+  foldLook(b, !toggle && foldedPanes.has(name));
+  b.addEventListener("click", run);
+  title.classList.add("folds");
+  title.addEventListener("click", run);
+  return b;
+}
+for (const n of foldedPanes) document.body.classList.add(n + "-folded");

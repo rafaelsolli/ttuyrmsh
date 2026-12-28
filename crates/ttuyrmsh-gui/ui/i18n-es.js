@@ -1414,7 +1414,6 @@ DICT.es = {
   "Previous song": "Canción anterior",
   "Next song": "Canción siguiente",
   "Next": "A continuación",
-  "Hide what comes next": "Ocultar lo que sigue",
   "Show what comes next": "Mostrar lo que sigue",
   "Remove from Liked Songs": "Quitar de Canciones que te gustan",
   "Add to Liked Songs": "Añadir a Canciones que te gustan",
@@ -1517,4 +1516,6 @@ DICT.es = {
   "“{0}” is in the microphone's menu": "«{0}» está en el menú del micrófono",
   "Couldn't add it: {0}": "No se pudo añadir: {0}",
   "Stop": "Parar",
+  "Collapse": "Contraer",
+  "Expand": "Expandir",
 };

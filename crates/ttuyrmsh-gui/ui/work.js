@@ -217,23 +217,7 @@ $("work-list").addEventListener("contextmenu", (e) => {
 });
 // its top line drags: more calendar or more tasks (double click: as it was)
 {
-  const h = localStorage.getItem("tasksHeight");
-  if (h) $("agenda").style.setProperty("--tasks-h", h);
-  const grip = $("tasks").querySelector(".tasks-grip");
-  grip.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    const pane = $("agenda").getBoundingClientRect();
-    const move = (ev) => $("agenda").style.setProperty("--tasks-h", Math.round(Math.min(pane.height - 160, Math.max(96, pane.bottom - ev.clientY))) + "px");
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", () => {
-      removeEventListener("pointermove", move);
-      localStorage.setItem("tasksHeight", $("agenda").style.getPropertyValue("--tasks-h"));
-    }, { once: true });
-  });
-  grip.addEventListener("dblclick", () => {
-    $("agenda").style.removeProperty("--tasks-h");
-    localStorage.removeItem("tasksHeight");
-  });
+  dragHeight($("tasks").querySelector(".tasks-grip"), $("tasks"), "--tasks-h", "tasksHeight"); // panes.js
 }
 
 // Jira's or GitHub's state, as a mark and a word

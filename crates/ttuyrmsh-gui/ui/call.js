@@ -238,6 +238,7 @@ listen("call", ({ payload: e }) => {
 // the head, the lobby and the buttons
 function drawCall() {
   $("callpane").hidden = !callOn;
+  if (!callOn && foldedPanes.has("call")) foldPane("call", false);
   document.body.classList.toggle("call-on", !!callOn);
   document.body.classList.toggle("call-one", !!(callOn && callOn.person));
   drawCallButton();

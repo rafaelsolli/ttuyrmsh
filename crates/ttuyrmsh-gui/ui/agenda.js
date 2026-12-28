@@ -137,6 +137,7 @@ function setAgenda(open) {
 async function showEvent(a) {
   agenda.detail = null;
   if (a.start_ms) agenda.day = startOfDay(a.start_ms);
+  foldPane("cal", false);
   await setAgenda(true);
   const ev = agenda.events.find((e) => e.id === a.event) || agenda.events.find((e) => e.start_ms === a.start_ms && e.subject.trim() === a.preview);
   if (ev) openDetail(ev);
@@ -212,6 +213,7 @@ function stripDays(box, from, days) {
     head.append(el("span", null, dateText(d, { weekday: "short" }).replace(".", "")), el("b", null, String(d.getDate())));
     head.addEventListener("click", () => {
       agenda.day = d;
+      foldPane("cal", false);
       setAgenda(true);
     });
     group.appendChild(head);
@@ -266,6 +268,7 @@ function showNow(list) {
 function openFolded(ev) {
   agenda.detail = ev;
   agenda.day = startOfDay(ev.start_ms);
+  foldPane("cal", false);
   setAgenda(true);
 }
 
@@ -342,7 +345,8 @@ function drawAgenda() {
   });
   find.classList.toggle("on", agenda.find !== null);
   nav.append(more, find, btn("plus", t("New meeting"), () => newMeeting()));
-  head.append(el("h2", null, t("Agenda")), nav);
+  const title = el("h2", null, t("Agenda"));
+  head.append(foldButton("cal", title), title, nav);
   // the search box, under the head
   let findBox = null;
   if (agenda.find !== null) {

@@ -1745,10 +1745,11 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 /* a GitHub or Jira list's head: its service's mark */
 .sec .ico.svc { width: 14px; height: 14px; color: var(--fg3); }
 /* your Jira and GitHub lists (work.js): at the calendar's foot, under its
-   days, a line to drag between them */
-.ag-body { flex: 1; min-height: 120px; display: flex; flex-direction: column; position: relative; }
+   days, a line to drag between them; with little room they give way before
+   the music under them does */
+.ag-body { flex: 1; min-height: 160px; overflow: hidden; display: flex; flex-direction: column; position: relative; }
 .tasks {
-  flex: none; height: var(--tasks-h, 40%); min-height: 96px; max-height: calc(100% - 160px); position: relative;
+  flex: 0 999 auto; height: var(--tasks-h, 40%); min-height: 96px; max-height: calc(100% - 160px); position: relative;
   display: flex; flex-direction: column; border-top: 1px solid var(--line);
 }
 .tasks[hidden], body.agenda-shut .tasks { display: none; }
@@ -1804,7 +1805,7 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
    block, or one of them is on (its search open) or has the focus */
 #list-more, #filter-btn, #new-chat, .pane-head .icon-btn, .ag-nav .icon-btn { opacity: 0; transition: opacity .12s; }
 .list:has(> .list-head:hover, > #chats:hover, > .pinned-rows:hover, > .chips:hover, > .filters:hover, > .strip:hover) :is(#list-more, #filter-btn, #new-chat),
-.mail-pane:hover .pane-head .icon-btn, .tasks:hover .pane-head .icon-btn, .ag-body:hover .ag-nav .icon-btn,
+.mail-pane:hover .pane-head .icon-btn, .tasks:hover .pane-head .icon-btn, .music:hover .pane-head .icon-btn, .ag-body:hover .ag-nav .icon-btn,
 :is(#list-more, #filter-btn, #new-chat, .pane-head .icon-btn, .ag-nav .icon-btn):is(.on, :focus-visible) { opacity: 1; }
 .saved-mail .name .ico.over { color: #c4314b; }
 /* Settings › Storage: the cache as a bar by what holds it */
@@ -2402,7 +2403,9 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 
 /* Spotify (music.js): the media buttons at the foot of the right column,
    what comes next opening above them */
-.music { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 36%; border-top: 1px solid var(--line); margin-top: auto; }
+.music { flex: none; display: flex; flex-direction: column; position: relative; border-top: 1px solid var(--line); margin-top: auto; }
+.music.open { flex: 0 1 auto; height: var(--music-h, 36%); min-height: 160px; }
+.music:not(.open) > :is(.pane-grip, .pane-head) { display: none; }
 .music[hidden], .music [hidden] { display: none; }
 .mu-bar { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 8px; flex: none; }
 .mu-gap { flex: 1; }
@@ -2416,13 +2419,14 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .mu-line > span { display: block; height: 2px; background: var(--brand); }
 .mu-line:hover > span { height: 4px; }
 .mu-next { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
-.mu-next-head { padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
+.gtk .mu-next { overflow-y: scroll; }
+.mu-next-head { padding: 0 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
 .mu-vol { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; }
 .mu-vol .ico { width: 20px; height: 20px; color: var(--fg-icon); flex: none; }
 .mu-vol input { flex: 1; min-width: 120px; accent-color: var(--brand); }
-body.agenda-shut .music { max-height: none; }
+body.agenda-shut .music { flex: none; height: auto; min-height: 0; }
 body.agenda-shut .mu-bar { flex-direction: column; height: auto; padding: 8px 0; }
-body.agenda-shut :is(.mu-next, .mu-line, .mu-gap, .mu-side) { display: none; }
+body.agenda-shut :is(.mu-next, .mu-line, .mu-gap, .mu-side, .music > .pane-head, .music > .pane-grip) { display: none; }
 /* a song's or a playlist's row, there and in the library */
 .mu-list { list-style: none; margin: 0; padding: 0; }
 .mu-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; padding-right: 8px; }
@@ -2449,3 +2453,29 @@ body.agenda-shut :is(.mu-next, .mu-line, .mu-gap, .mu-side) { display: none; }
 .mu-more { margin: 12px 8px; }
 /* Settings ▸ Music: the player's three steps */
 .mu-step > .ico { width: 20px; height: 20px; }
+
+/* a block's title folds it (panes.js): the arrow before it, turned while
+   folded, and only the title stays; its line and buttons go */
+.fold-btn { width: 20px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--fg2); }
+.fold-btn:hover { background: var(--hover); color: var(--brand); }
+.fold-btn .ico, .list-head .fold-btn .ico { width: 12px; height: 12px; transition: transform .1s; }
+.fold-btn[aria-expanded="false"] .ico { transform: rotate(-90deg); }
+.folds { cursor: pointer; -webkit-user-select: none; user-select: none; }
+.mail-pane > .pane-head, .tasks-head, .call-head { padding-left: 7px; }
+body:not(.agenda-shut) .ag-head:has(.fold-btn) { padding-left: 7px; gap: 2px; }
+body.chats-folded .list > :not(.list-head, .strip, .mail-pane), body.chats-folded .list > .list-head > .icon-btn:not(#left-fold),
+body.mail-folded .mail-pane > :not(.pane-head), body.mail-folded .mail-pane .icon-btn,
+body.tasks-folded .tasks > :not(.pane-head), body.tasks-folded .tasks .icon-btn,
+body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
+body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
+body.chats-folded .mail-pane { flex: 1; height: auto; max-height: none; }
+body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
+body.chats-folded .mail-pane > .pane-grip { display: none; }
+body.cal-folded:not(.agenda-shut) #agenda-body { flex: none; min-height: 0; }
+body.call-folded .callpane { flex: none; min-height: 0; }
+/* the right column's first block folded: the next one open fills it */
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks { flex: 1; height: auto; max-height: none; }
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks > .tasks-grip { display: none; }
+body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; }
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) > .pane-grip { display: none; }

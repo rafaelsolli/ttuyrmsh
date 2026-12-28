@@ -58,6 +58,7 @@ function savedMailSection() {
       const list = mailbox.saved.slice().sort((a, b) => (a.reminder_ms || Infinity) - (b.reminder_ms || Infinity) || b.ms - a.ms);
       for (const s of list) ul.appendChild(savedMailLi(s));
     },
+    unread: () => 0,
   };
 }
 
@@ -163,6 +164,18 @@ function mailSection(f, name) {
 
 // the list folded to a strip: a folder's threads come out of its button
 FLY.mail = (id) => {
+  if (id === "saved") {
+    if (!mailbox.saved || !mailbox.saved.length) return null;
+    const ul = el("ul", "fly-chats");
+    savedMailSection().rows(ul);
+    ul.addEventListener("click", (e) => {
+      const li = e.target.closest(".chat");
+      if (!li) return;
+      closeFly();
+      openSavedMail(li.saved);
+    });
+    return [el("h3", null, t("Saved")), ul];
+  }
   const f = (mailbox.folders || []).find((x) => x.id === id);
   if (!f) return null;
   const rows = mailbox.threads.get(id);

@@ -91,11 +91,25 @@ function musicButton(name, title, run, cls) {
 
 // ---- the foot of the right column ----------------------------------------------------
 
+// folded, only the buttons stay
+function musicFold() {
+  musicQueueOpen = !musicQueueOpen;
+  localStorage.setItem("musicQueue", musicQueueOpen ? "1" : "0");
+  drawMusic();
+  if (musicQueueOpen) readMusicQueue();
+}
+
 function drawMusic() {
   const box = $("music");
   box.hidden = !musicOn();
   if (box.hidden) return box.replaceChildren();
   if (!box.firstChild) {
+    // open, it is a block as Tasks is: its line, its head, the list
+    const grip = el("div", "pane-grip");
+    dragHeight(grip, box, "--music-h", "musicHeight"); // panes.js
+    const head = el("div", "tasks-head pane-head");
+    const title = el("h2", null, t("Music"));
+    head.append(foldButton("music", title, musicFold), title, musicButton("magnifying-glass", t("Search songs, playlists, albums and artists"), openMusic));
     const next = el("div", "mu-next");
     next.id = "mu-next";
     const line = el("div", "mu-line");
@@ -109,7 +123,7 @@ function drawMusic() {
     });
     const bar = el("div", "mu-bar");
     bar.id = "mu-bar";
-    box.append(next, line, bar);
+    box.append(grip, head, next, line, bar);
     if (musicQueueOpen) readMusicQueue();
   }
   const p = musicNow, song = p && p.item;
@@ -120,12 +134,6 @@ function drawMusic() {
     ? musicButton("pause-fill", t("Pause") + (song ? "\n" + about : ""), () => musicDo({ do: "pause" }, { playing: false }), "mu-play")
     : musicButton("play-fill", t("Play") + (song ? "\n" + about : ""), () => musicDo({ do: "play" }, { playing: true }), "mu-play");
   const more = musicButton("dots-three", t("More options"), () => musicMenu(more), "mu-side");
-  const open = musicButton(musicQueueOpen ? "caret-down" : "caret-up", musicQueueOpen ? t("Hide what comes next") : t("Show what comes next"), () => {
-    musicQueueOpen = !musicQueueOpen;
-    localStorage.setItem("musicQueue", musicQueueOpen ? "1" : "0");
-    drawMusic();
-    if (musicQueueOpen) readMusicQueue();
-  }, "mu-side");
   $("mu-bar").replaceChildren(
     lib,
     el("span", "mu-gap"),
@@ -134,8 +142,9 @@ function drawMusic() {
     musicButton("skip-forward-fill", t("Next song"), () => musicDo({ do: "next" }), "mu-skip"),
     el("span", "mu-gap"),
     more,
-    open,
+    ...(musicQueueOpen ? [] : [musicButton("caret-up", t("Show what comes next"), musicFold, "mu-side")]), // open: by its title
   );
+  box.classList.toggle("open", musicQueueOpen);
   $("mu-next").hidden = !musicQueueOpen;
   $("mu-line").hidden = !song;
   drawMusicLine();
