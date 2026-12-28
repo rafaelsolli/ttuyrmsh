@@ -210,7 +210,10 @@ pub async fn pair() -> Result<()> {
     private(&home()?.join("data"))?;
     let mut c = command()?;
     as_device(&mut c)?;
-    *PAIRING.lock().unwrap() = Some(c.arg("--pair").spawn().context("starting Spotify's player")?);
+    *PAIRING.lock().unwrap() = Some(spawn_tied({
+        c.arg("--pair");
+        c
+    })?);
     let began = Instant::now();
     loop {
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -231,6 +234,37 @@ pub async fn pair() -> Result<()> {
             bail!("nobody picked this computer in Spotify: try again");
         }
     }
+}
+
+/// Runs `c` so that it ends with us, however we end: Linux tells it when the
+/// thread that started it is gone, so that is one of its own, that stays.
+fn spawn_tied(mut c: Command) -> Result<Child> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn prctl(option: i32, ...) -> i32;
+        }
+        const PR_SET_PDEATHSIG: i32 = 1;
+        const SIGTERM: std::ffi::c_ulong = 15;
+        // SAFETY: one plain system call between fork and exec
+        unsafe {
+            c.pre_exec(|| {
+                prctl(PR_SET_PDEATHSIG, SIGTERM);
+                Ok(())
+            });
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("player".into()).stack_size(128 << 10).spawn(move || {
+            let _ = tell.send(c.spawn());
+            loop {
+                std::thread::park();
+            }
+        })?;
+        told.recv()?.context("starting Spotify's player")
+    }
+    #[cfg(not(target_os = "linux"))]
+    c.spawn().context("starting Spotify's player")
 }
 
 pub fn pair_stop() {
@@ -256,7 +290,7 @@ pub fn start() -> Result<()> {
     end_orphan();
     let mut c = command()?;
     as_device(&mut c)?;
-    *run = Some(c.spawn().context("starting Spotify's player")?);
+    *run = Some(spawn_tied(c)?);
     Ok(())
 }
 
@@ -350,6 +384,37 @@ mod tests {
         assert!(!State { days_left: 0, ..s.clone() }.ready());
         assert!(!State { key: false, ..s.clone() }.ready());
         assert!(!State { paired: false, ..s }.ready());
+    }
+
+    /// This test runs itself again as the app, and kills it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn it_ends_with_an_app_that_is_killed() {
+        use std::io::BufRead;
+        if std::env::var_os("TTUYRMSH_TIED").is_some() {
+            let mut c = Command::new("sleep");
+            c.arg("60");
+            println!("\ntied {}", spawn_tied(c).unwrap().id());
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        let mut app = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "player::tests::it_ends_with_an_app_that_is_killed", "--nocapture"])
+            .env("TTUYRMSH_TIED", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = std::io::BufReader::new(app.stdout.take().unwrap()).lines().map_while(|l| l.ok()).find_map(|l| l.strip_prefix("tied ").map(str::to_string)).unwrap();
+        // gone, or ended and not yet collected
+        let runs = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(runs());
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let began = Instant::now();
+        while runs() && began.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!runs());
     }
 
     /// The real program, with a made-up key: XDG_DATA_HOME must be a folder

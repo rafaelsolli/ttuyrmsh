@@ -37,6 +37,6 @@ it, the buttons only control the Spotify open somewhere else.
 - **Started** when music is asked for and no device is active, or when this
   computer is picked in the devices' menu; then it is a device like any
   other (`ttuyrmsh (<computer>)`), commanded through the Web API. It stops
-  with the app. The commands (`ttuyrmsh spotify play`) don't start it.
+  with the app, however the app ends (on Linux, killed too). The commands (`ttuyrmsh spotify play`) don't start it.
 - Its local WebSocket API has no password, so it stays off.
 - All of it is in `~/.local/share/ttuyrmsh/soloist`, mode 0700.

@@ -2474,7 +2474,7 @@ body.chats-folded .mail-pane > .pane-grip { display: none; }
 body.cal-folded:not(.agenda-shut) #agenda-body { flex: none; min-height: 0; }
 body.call-folded .callpane { flex: none; min-height: 0; }
 /* the right column's first block folded: the next one open fills it */
-:is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks { flex: 1; height: auto; max-height: none; }
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.tasks-folded) .tasks { flex: 1; height: auto; max-height: none; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks > .tasks-grip { display: none; }
 body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; }
