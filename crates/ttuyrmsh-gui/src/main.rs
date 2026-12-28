@@ -870,9 +870,12 @@ fn main() {
             let _ = app.live.set(b);
         }
     }
-    // JSON is a JS expression: the page finds its first screen ready
+    // JSON is a JS expression: the page finds its first screen ready. The
+    // freeze is Tauri's own (`freezePrototype`), here and not in the
+    // configuration, where it goes for every window: Microsoft's sign-in
+    // then stays blank, without an error (web.rs)
     let first = format!(
-        "window.__TTUYRMSH_CHATS__ = {}; window.__TTUYRMSH_LIVE__ = {}; window.__TTUYRMSH_ME__ = {}; window.__TTUYRMSH_MYNAME__ = {}; window.__TTUYRMSH_EMOJI__ = {:?}; window.__TTUYRMSH_PERSON__ = \"{}/person/\"; window.__TTUYRMSH_SIGNED_OUT__ = {}; window.__TTUYRMSH_BROWSER__ = {};",
+        "Object.freeze(Object.prototype); window.__TTUYRMSH_CHATS__ = {}; window.__TTUYRMSH_LIVE__ = {}; window.__TTUYRMSH_ME__ = {}; window.__TTUYRMSH_MYNAME__ = {}; window.__TTUYRMSH_EMOJI__ = {:?}; window.__TTUYRMSH_PERSON__ = \"{}/person/\"; window.__TTUYRMSH_SIGNED_OUT__ = {}; window.__TTUYRMSH_BROWSER__ = {};",
         serde_json::to_string(&chat_rows(&app).unwrap_or_default()).unwrap_or_else(|_| "null".into()),
         app.live.get().is_some(),
         serde_json::to_string(&app.me).unwrap_or_else(|_| "\"\"".into()),
