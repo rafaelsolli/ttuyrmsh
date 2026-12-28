@@ -106,6 +106,9 @@ MOCK = """
     return { rev: "results", refresh: false, parts: head.concat([{ kind: "html", html: `<p>Terça</p><p>${t ? 67 : 33}% (${t ? 2 : 1})</p><p>${t ? "Ana Souza, You" : "Ana Souza"}</p><p>Quinta</p><p>${t ? 33 : 67}% (${t ? 1 : 2})</p><p>${t ? "Caio Lima" : "Caio Lima, You"}</p><p><b>Total: 100% (3)</b></p>` }]) };
   };
   const invoke = async (cmd, a = {}) => {
+    // the login over: Teams and Outlook answer nothing (window.__OUT), and what was asked is counted
+    (window.__asked ||= []).push(cmd);
+    if (window.__OUT && ["sections", "saved_ids", "scheduled_list", "me", "presence", "reminders_list", "agenda", "activity_list", "teams_settings", "mail_folders", "chat_info"].includes(cmd)) throw "token endpoint: invalid_grant — AADSTS70043";
     switch (cmd) {
       case "chats": return data.chats;
       case "sign_in_code": return ["https://login.microsoft.com/device", "K7PQ2XWN9"];

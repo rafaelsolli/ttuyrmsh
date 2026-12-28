@@ -4792,7 +4792,32 @@ function setLoginOver(over) {
   if (!over) $("welcome").hidden = true;
   else if (!callOn) showWelcome();
 }
-listen("login", ({ payload: over }) => setLoginOver(over));
+// signed in again: what was asked for meanwhile got nothing, some of it
+// since the start (mail.js reads its own)
+listen("login", ({ payload: over }) => {
+  setLoginOver(over);
+  if (over || !LIVE) return;
+  loadAccount();
+  loadFeed();
+  readTeams();
+  if (!AGENDA_OFF) loadAgenda(true);
+  if (current) loadInfo(current);
+});
+
+// what the page reads of your account at the start
+function loadAccount() {
+  loadSections();
+  loadScheduled();
+  loadMe();
+  loadPresences();
+  if (!LIVE) return;
+  countReminders();
+  invoke("saved_ids").then((ids) => {
+    // mail.js's stay: they come by another way
+    savedIds = new Set([...ids, ...[...savedIds].filter((id) => id.startsWith("mail:"))]);
+    quickRows();
+  }, () => {});
+}
 $("relogin").addEventListener("click", showWelcome);
 if (window.__TTUYRMSH_SIGNED_OUT__) showWelcome();
 
@@ -5872,17 +5897,10 @@ foldList(localStorage.getItem("listShut") === "1");
     icons = got || {};
     if (Object.keys(icons).length) drawChats();
   }, () => {});
-  if (LIVE) invoke("saved_ids").then((ids) => {
-    savedIds = new Set(ids);
-    quickRows();
-  }, () => {});
   report("chat list");
-  loadSections();
+  loadAccount();
   setInterval(loadSections, 5 * 60e3); // moved in another client meanwhile
-  loadScheduled();
   setInterval(loadScheduled, 60e3);
-  loadMe();
-  loadPresences();
   setInterval(loadPresences, 2 * 60e3);
   setInterval(loadMe, 5 * 60e3);
   // benchmark: read every panel once, as a check against the real account
@@ -5893,9 +5911,6 @@ foldList(localStorage.getItem("listShut") === "1");
       const t = Date.now();
       await invoke(cmd, args).then((l) => report(`${cmd}: ${Array.isArray(l) ? l.length : Object.keys(l).length} in ${Date.now() - t} ms`), (e) => report(`${cmd} failed: ${e}`));
     }
-  }
-  if (LIVE) {
-    countReminders();
   }
   const want = decodeURIComponent(location.hash.slice(1));
   if (!want) return;
