@@ -578,6 +578,8 @@ async fn run(
         });
     };
     let mut camera_asks: u32 = 0;
+    // everyone's shared screens, ours too
+    let mut all_shares = std::collections::BTreeMap::new();
     let say_camera = |on: bool, media: &media::Media, camera_at: &Option<(String, String)>, ask_at: &Option<String>, asks: &mut u32| {
         let Some((mid, url)) = camera_at else { return };
         *asks += 1;
@@ -820,6 +822,14 @@ async fn run(
                     tell(Update::Screen(false));
                     say_screen(false, &media, &desc_at, &mut camera_asks);
                 }
+                // or the others would see its last picture frozen
+                if media.camera_stopped() {
+                    media.stop_video();
+                    log.line("our camera stopped giving pictures");
+                    tell(Update::Step("the camera stopped giving pictures".into()));
+                    tell(Update::Camera(false));
+                    say_camera(false, &media, &camera_at, &ask_at, &mut camera_asks);
+                }
                 if connected_at.is_some() {
                     let counts = media.counts().await;
                     tell(Update::Counts(counts));
@@ -828,6 +838,13 @@ async fn run(
                             "{} sent {} received {} level {:.2} energy {:.2} video lines {} packets {} pictures {}",
                             media.connected(), counts.packets_sent, counts.packets_received, counts.level_in, counts.energy_in, counts.video_tracks, counts.video_packets, counts.video_frames
                         ));
+                        let v = counts.video_out;
+                        if v.frames > 0 {
+                            log.line(&format!(
+                                "video out: {} pictures, {} whole ({} asked), {}x{} at {:.0} a second, {:.0} kbit/s, {} packets asked again, held back {:.0} s by the line, {:.0} s by the computer",
+                                v.frames, v.keys, v.asked, v.size.0, v.size.1, v.fps, v.bitrate / 1000.0, v.nacks, v.slow_line, v.slow_computer
+                            ));
+                        }
                     }
                     ticks += 1;
                     if !mic_opened && media.connected() == "Connected" {
@@ -953,6 +970,15 @@ async fn run(
                             });
                         }
                     }
+                    ("call", "controlVideoStreaming") => {
+                        push.reply(&req, 200, "").await?;
+                        let ask = signal::picture_ask(&body);
+                        log.line(&format!("video out: the mixer asks for {ask:?}"));
+                        let screen = ask.source.is_some() && ask.source == all_shares.get(&from.mri).copied();
+                        if let Err(e) = if screen { media.screen_asked(&ask) } else { media.camera_asked(ask) } {
+                            log.line(&format!("video out: {e:#}"));
+                        }
+                    }
                     // in a meeting, the conversation we subscribed with can end
                     // (409 "failure to resolve ownership" when the meeting's own
                     // already runs, a guest waiting in its lobby): our call goes on,
@@ -982,6 +1008,7 @@ async fn run(
                         if let (Some(who), true, true) = (person, people.is_empty(), connected_at.is_some()) {
                             people.insert(who.0.clone(), who.1.clone());
                         }
+                        roster_sources(&body, "", &mut all_shares, true);
                         if roster_sources(&body, &from.mri, &mut shares, true) {
                             log.line(&format!("video: {} screen(s) shared", shares.len()));
                             ask_share(&shares, &share_slot, &mut share_asked, &ask_at);

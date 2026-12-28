@@ -373,6 +373,68 @@ pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequen
     json!({ "applyChannelParameters": { "multiChannelParameter": { "mids": [mid], "mediaParameter": control.to_string() } } })
 }
 
+/// What the mixer asks of a picture we send (the `controlVideoStreaming`
+/// callback): the most it wants, and whether it waits for a whole picture.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PictureAsk {
+    pub whole: bool,
+    /// macroblocks (16x16) a picture
+    pub max_fs: Option<u32>,
+    pub max_fps: Option<f64>,
+    /// macroblocks a second
+    pub max_mbps: Option<u32>,
+    /// bits a second
+    pub max_bitrate: Option<u64>,
+    /// which stream of ours (roster's `sourceId`)
+    pub source: Option<u32>,
+}
+
+impl PictureAsk {
+    /// How much a `w`x`h` picture shrinks to fit, and how many a second go.
+    /// The mixer shows nobody a picture larger than it asked: they see the
+    /// last one that fitted, frozen.
+    pub fn fit(&self, w: u32, h: u32) -> (f64, Option<f64>) {
+        let blocks = |by: f64| (f64::from(w) / by / 16.0).ceil() * (f64::from(h) / by / 16.0).ceil();
+        let mut by = 1.0;
+        if let Some(most) = self.max_fs.filter(|n| *n > 0) {
+            while blocks(by) > f64::from(most) && by < 16.0 {
+                by *= 1.01;
+            }
+        }
+        let paced = self.max_mbps.filter(|n| *n > 0).map(|n| f64::from(n) / blocks(by).max(1.0));
+        let fps = match (self.max_fps.filter(|n| *n > 0.0), paced) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        (by, fps.map(|n| n.max(1.0)))
+    }
+}
+
+/// Its parameters come as an object or as "max-fs=920;KeyFrame=1", one set
+/// or a list (rusty-teams' `send_control.rs`); with several, the most any asks.
+pub fn picture_ask(body: &Value) -> PictureAsk {
+    let mut ask = PictureAsk::default();
+    let control = &body["controlVideoStreaming"]["controlInfo"];
+    let infos: Vec<&Value> = control.as_array().map_or_else(|| vec![control], |a| a.iter().collect());
+    for info in infos {
+        ask.source = ask.source.or_else(|| info["sourceId"].as_u64().or_else(|| info["sourceId"].as_str()?.parse().ok()).and_then(|n| u32::try_from(n).ok()));
+        let sets = [&info["fmtParamsList"], &info["fmtParams"]].into_iter().find(|v| !v.is_null()).unwrap_or(&Value::Null);
+        for set in sets.as_array().map_or_else(|| vec![sets], |a| a.iter().collect()) {
+            let number = |key: &str| match set {
+                Value::String(s) => s.split(';').filter_map(|p| p.split_once('=')).find(|(k, _)| k.trim() == key).and_then(|(_, v)| v.trim().parse::<f64>().ok()),
+                _ => set[key].as_f64().or_else(|| set[key].as_str()?.parse().ok()),
+            };
+            ask.whole |= number("KeyFrame").is_some_and(|n| n != 0.0);
+            ask.max_fs = ask.max_fs.max(number("max-fs").map(|n| n as u32));
+            ask.max_mbps = ask.max_mbps.max(number("max-mbps").map(|n| n as u32));
+            ask.max_bitrate = ask.max_bitrate.max(number("max-br").map(|n| n as u64 * 1200));
+            let fps = number("max-fps").map(|n| n / 100.0);
+            ask.max_fps = if fps > ask.max_fps { fps } else { ask.max_fps };
+        }
+    }
+    ask
+}
+
 /// Adds Teams' test bot to the conversation (after the mixer answered).
 /// Our camera on: the mixer takes a line as sending only when told so
 /// (its SDP alone leaves it receiving, and nobody sees the picture).
@@ -716,6 +778,25 @@ mod tests {
 
     fn me() -> Participant {
         Participant { mri: "8:orgid:me".into(), display_name: "Ana".into(), endpoint_id: "ep".into(), participant_id: "p".into() }
+    }
+
+    #[test]
+    fn what_the_mixer_asks_of_our_picture() {
+        let ask = |info: Value| picture_ask(&json!({ "controlVideoStreaming": { "controlInfo": info, "sequenceNumber": 1 } }));
+        let whole = PictureAsk { whole: true, max_fs: Some(920), max_fps: Some(30.0), ..Default::default() };
+        assert_eq!(ask(json!([{ "control": "start", "sourceId": 1, "fmtParams": "max-fs=920;max-fps=3000;max-br=1500;KeyFrame=1" }])), PictureAsk { source: Some(1), max_bitrate: Some(1_800_000), ..whole.clone() });
+        assert_eq!(ask(json!([{ "fmtParams": null, "fmtParamsList": [{ "max-fs": "920", "max-fps": 3000, "KeyFrame": "1" }] }])), whole);
+        assert!(!ask(json!([{ "fmtParamsList": ["max-fs=920;KeyFrame=0"] }])).whole);
+        assert_eq!(ask(Value::Null), PictureAsk::default());
+        // a webcam's 640x480 is 1200 blocks: over what it usually takes
+        for (most, size) in [(240, (640, 360)), (405, (640, 360)), (920, (640, 480)), (240, (1280, 720))] {
+            let (by, _) = PictureAsk { max_fs: Some(most), ..Default::default() }.fit(size.0, size.1);
+            let (w, h) = (f64::from(size.0) / by, f64::from(size.1) / by);
+            let blocks = (w / 16.0).ceil() * (h / 16.0).ceil();
+            assert!(by > 1.0 && blocks <= f64::from(most) && blocks > f64::from(most) * 0.85, "{most}: {w}x{h}");
+        }
+        assert_eq!(whole.fit(640, 360), (1.0, Some(30.0)));
+        assert_eq!(PictureAsk { max_mbps: Some(13_800), ..whole.clone() }.fit(640, 360).1, Some(15.0));
     }
 
     #[test]

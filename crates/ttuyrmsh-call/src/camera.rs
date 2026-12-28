@@ -5,8 +5,8 @@
 //! through nokhwa's RGB decoder.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use libwebrtc::native::yuv_helper::{nv12_to_i420, yuy2_to_i420};
@@ -19,15 +19,44 @@ use nokhwa::utils::{CameraFormat, CameraIndex, FrameFormat, RequestedFormat, Req
 /// The size we ask for.
 pub const WANT: (u32, u32) = (640, 480);
 
+/// How long a camera may give nothing before it is taken as stopped.
+const SILENT: Duration = Duration::from_secs(10);
+
+/// When the camera last gave a picture: one unplugged, or taken by another
+/// program, gives no more, and may block its reader for good.
+#[derive(Clone)]
+pub struct Pulse(Instant, Arc<AtomicU64>);
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Pulse(Instant::now(), Arc::default())
+    }
+}
+
+impl Pulse {
+    fn beat(&self) {
+        self.1.store(self.0.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped_at(self.0.elapsed())
+    }
+
+    fn stopped_at(&self, now: Duration) -> bool {
+        now.saturating_sub(Duration::from_millis(self.1.load(Ordering::Relaxed))) > SILENT
+    }
+}
+
 /// Opens the camera and feeds `source` from it on a thread of its own
 /// (a camera stays on the thread that opened it) until `running` goes
 /// off; the size it gives, or why it would not open.
-pub fn start(device: Option<String>, source: NativeVideoSource, running: Arc<AtomicBool>, pictures: Option<Arc<crate::media::video::Pictures>>) -> Result<(u32, u32)> {
+pub fn start(device: Option<String>, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, pictures: Option<Arc<crate::media::video::Pictures>>) -> Result<(u32, u32)> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new().name("camera".into()).spawn(move || match open(device.as_deref()) {
         Ok((camera, w, h)) => {
             let _ = tx.send(Ok((w, h)));
-            pump(camera, source, running, pictures);
+            pulse.beat();
+            pump(camera, source, running, pulse, pictures);
         }
         Err(e) => {
             let _ = tx.send(Err(e));
@@ -56,13 +85,14 @@ pub fn open(device: Option<&str>) -> Result<(Camera, u32, u32)> {
 }
 
 /// Reads `camera` into `source` until `running` goes off.
-pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBool>, pictures: Option<Arc<crate::media::video::Pictures>>) {
+pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, pictures: Option<Arc<crate::media::video::Pictures>>) {
     let started = Instant::now();
     let mut failures = 0u32;
     while running.load(Ordering::Relaxed) {
         let frame = match camera.frame() {
             Ok(f) => {
                 failures = 0;
+                pulse.beat();
                 f
             }
             Err(_) => {
@@ -70,7 +100,7 @@ pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBo
                 if failures > 100 {
                     break; // gone (unplugged, taken)
                 }
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(20));
                 continue;
             }
         };
@@ -137,6 +167,14 @@ pub fn rgb_to_i420(rgb: &[u8], w: u32, h: u32, stride: u32) -> I420Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camera_silent_for_long_has_stopped() {
+        let pulse = Pulse::default();
+        pulse.1.store(5_000, Ordering::Relaxed);
+        assert!(!pulse.stopped_at(Duration::from_secs(14)));
+        assert!(pulse.stopped_at(Duration::from_secs(16)));
+    }
 
     #[test]
     fn white_and_black_in_studio_range() {

@@ -56,8 +56,12 @@ pub struct Media {
     video: Option<Arc<video::Received>>,
     /// ours, when we send one: its track, and its producer's switch
     camera: Option<(RtcVideoTrack, Arc<AtomicBool>)>,
+    /// a real camera's last sign of life (none: the test picture)
+    camera_pulse: Option<crate::camera::Pulse>,
     /// the size it sends
     camera_size: (u32, u32),
+    /// the most the mixer takes of our camera, as it last said
+    camera_ask: crate::signal::PictureAsk,
     /// our camera's line: it is offered sending, a picture or not
     camera_line: Option<RtpTransceiver>,
     /// the shared screens' line (others', and ours)
@@ -130,6 +134,26 @@ pub struct Counts {
     /// video packets that came in, and the lines that carry them
     pub video_packets: u64,
     pub video_tracks: u64,
+    /// our camera's and our screen's pictures, as they go out
+    pub video_out: VideoSent,
+}
+
+/// The pictures we send, all lines together.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct VideoSent {
+    pub frames: u32,
+    /// whole pictures: what a new viewer, or one who lost packets, waits for
+    pub keys: u32,
+    /// times a whole one was asked for, and packets asked again
+    pub asked: u32,
+    pub nacks: u32,
+    pub size: (u32, u32),
+    pub fps: f64,
+    /// bits a second the encoder aims at
+    pub bitrate: f64,
+    /// seconds held back by a slow line, and by a slow computer
+    pub slow_line: f64,
+    pub slow_computer: f64,
 }
 
 impl Media {
@@ -168,7 +192,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, gathered, direct: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, gathered, direct: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -210,6 +234,11 @@ impl Media {
         self.camera.is_some()
     }
 
+    /// Our camera is on and gives no more pictures.
+    pub fn camera_stopped(&self) -> bool {
+        self.camera.is_some() && self.camera_pulse.as_ref().is_some_and(|p| p.stopped())
+    }
+
     /// We send a camera too (and so take the others'): a track on our
     /// camera line, fed by `out`.
     pub fn send_video(&mut self, out: VideoOut) -> Result<()> {
@@ -221,9 +250,12 @@ impl Media {
             return Ok(());
         }
         let running = Arc::new(AtomicBool::new(true));
+        self.camera_pulse = None;
         let source = match out {
             VideoOut::Pattern => {
-                let (w, h) = (640u32, 360u32);
+                // TTUYRMSH_TEST_PICTURE=1280x720: as a camera of that size
+                let asked = std::env::var("TTUYRMSH_TEST_PICTURE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))));
+                let (w, h): (u32, u32) = asked.unwrap_or((640, 360));
                 let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
                 tokio::spawn(video::pattern(source.clone(), w, h, running.clone(), pictures));
                 self.camera_size = (w, h);
@@ -231,8 +263,10 @@ impl Media {
             }
             VideoOut::Camera(device) => {
                 let (w, h) = crate::camera::WANT;
+                let pulse = crate::camera::Pulse::default();
                 let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
-                self.camera_size = crate::camera::start(device, source.clone(), running.clone(), pictures)?;
+                self.camera_size = crate::camera::start(device, source.clone(), running.clone(), pulse.clone(), pictures)?;
+                self.camera_pulse = Some(pulse);
                 source
             }
         };
@@ -244,6 +278,10 @@ impl Media {
             }
         }
         self.camera = Some((track, running));
+        // another camera may have another size
+        if self.camera_ask != Default::default() {
+            let _ = self.fit_camera();
+        }
         Ok(())
     }
 
@@ -325,6 +363,38 @@ impl Media {
         if let Some(line) = &self.camera_line {
             let _ = line.sender().set_track(None);
         }
+    }
+
+    /// The mixer's ask of our camera: its size, and a whole picture at once
+    /// if it waits for one (someone new watches).
+    pub fn camera_asked(&mut self, ask: crate::signal::PictureAsk) -> Result<()> {
+        let whole = ask.whole;
+        self.camera_ask = ask;
+        self.fit_camera()?;
+        if let (Some(line), true, true) = (&self.camera_line, whole, self.camera.is_some()) {
+            line.sender().generate_key_frame(&[]).map_err(|e| anyhow!("the camera: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn fit_camera(&self) -> Result<()> {
+        let Some(line) = self.camera_line.as_ref().filter(|_| self.camera.is_some()) else { return Ok(()) };
+        let (by, fps) = self.camera_ask.fit(self.camera_size.0, self.camera_size.1);
+        let mut p = line.sender().parameters();
+        for e in &mut p.encodings {
+            e.scale_resolution_down_by = Some(by);
+            e.max_framerate = fps;
+            e.max_bitrate = self.camera_ask.max_bitrate.filter(|n| *n > 0);
+        }
+        line.sender().set_parameters(p).map_err(|e| anyhow!("the camera: {e}"))
+    }
+
+    /// The same for our screen, which keeps its size.
+    pub fn screen_asked(&self, ask: &crate::signal::PictureAsk) -> Result<()> {
+        if let (Some(line), true, true) = (&self.share_line, ask.whole, self.screen.is_some()) {
+            line.sender().generate_key_frame(&[]).map_err(|e| anyhow!("the screen: {e}"))?;
+        }
+        Ok(())
     }
 
     /// The size our camera sends.
@@ -625,6 +695,19 @@ impl Media {
                 }
                 RtcStats::InboundRtp(i) if i.stream.kind == "video" => c.video_packets += i.received.packets_received,
                 RtcStats::OutboundRtp(o) if o.stream.kind == "audio" => c.packets_sent += o.sent.packets_sent,
+                RtcStats::OutboundRtp(o) if o.stream.kind == "video" && o.outbound.frames_sent > 0 => {
+                    let (v, o) = (&mut c.video_out, o.outbound);
+                    v.frames += o.frames_sent;
+                    v.keys += o.key_frames_encoded;
+                    v.asked += o.pli_count + o.fir_count;
+                    v.nacks += o.nack_count;
+                    v.size = (o.frame_width, o.frame_height);
+                    v.fps = o.frames_per_second;
+                    v.bitrate = o.target_bitrate;
+                    let held = |why: &str| o.quality_limitation_durations.get(why).copied().unwrap_or(0.0);
+                    v.slow_line += held("bandwidth");
+                    v.slow_computer += held("cpu");
+                }
                 _ => {}
             }
         }
