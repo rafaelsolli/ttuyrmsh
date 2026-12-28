@@ -1423,8 +1423,6 @@ fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
         "microphone" => Command::Microphone(rest.into()),
         "speaker" => Command::Speaker(rest.into()),
         "webcam" => Command::Camera(rest.into()),
-        "mute-person" if !rest.is_empty() => Command::MutePerson(rest.into()),
-        "react" => Command::React(rest.into()),
         "share" => {
             let (kind, id) = rest.split_once(' ').unwrap_or((rest, ""));
             let id = if id.is_empty() { None } else { Some(id.parse().ok()?) };
@@ -1457,8 +1455,6 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                     _ if picks(line).is_some() => picks(line).unwrap_or(Command::Devices),
                     "devices" => Command::Devices,
                     "mute" => Command::ToggleMute,
-                    "sound" => Command::ToggleSound,
-                    "hand" => Command::ToggleHand,
                     "admit" => Command::AdmitLobby,
                     "camera" => Command::ToggleCamera,
                     "screen" => Command::ToggleScreen,
@@ -1543,7 +1539,8 @@ fn keep_status(u: &ttuyrmsh_call::Update) {
         }
         Update::Step(s) if s == "in the meeting" || s == "in the call" => (r.since_ms, r.step) = (Some(ms), String::new()),
         Update::Step(s) if r.since_ms.is_none() => r.step = s.clone(),
-        Update::Step(_) | Update::Devices(_) | Update::Sound(_) | Update::Hand(_) | Update::Speaking(_) | Update::Reaction(..) => {}
+        Update::Step(_) => {}
+        Update::Devices(_) => {}
         Update::Counts(_) => r.since_ms = r.since_ms.or(Some(ms)),
         Update::Muted(m) => r.muted = *m,
         Update::Camera(on) => r.camera = *on,
@@ -1569,11 +1566,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Lobby(names) => serde_json::json!({ "type": "lobby", "names": names }),
             Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
             Update::Screen(on) => serde_json::json!({ "type": "screen", "on": on }),
-            Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "camera": p.camera, "line": p.line, "screen": p.screen, "muted": p.muted, "hand": p.hand, "spotlight": p.spotlight })).collect::<Vec<_>>() }),
-            Update::Sound(on) => serde_json::json!({ "type": "sound", "on": on }),
-            Update::Hand(up) => serde_json::json!({ "type": "hand", "up": up }),
-            Update::Speaking(who) => serde_json::json!({ "type": "speaking", "who": who }),
-            Update::Reaction(who, name) => serde_json::json!({ "type": "reaction", "who": who, "name": name }),
+            Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "camera": p.camera, "line": p.line, "screen": p.screen })).collect::<Vec<_>>() }),
             Update::Devices(d) => {
                 let of = |l: &[ttuyrmsh_call::Device]| l.iter().map(|d| serde_json::json!({ "id": d.id, "name": d.name })).collect::<Vec<_>>();
                 // the numbers as text: a script's can't hold 64 bits
@@ -1610,10 +1603,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Camera(on) => eprintln!("· camera {}", if on { "ON" } else { "off" }),
         Update::Screen(on) => eprintln!("· screen {}", if on { "SHARED" } else { "not shared" }),
         Update::People(people) => eprintln!("· in the call: {}", people.iter().map(|p| format!("{}{}", if p.name.is_empty() { "a guest" } else { &p.name }, match (&p.line, &p.screen) { (_, Some(_)) => " (sharing a screen)", (Some(_), _) => " (camera)", _ => "" })).collect::<Vec<_>>().join(", ")),
-        Update::Devices(_) | Update::Speaking(_) => {}
-        Update::Sound(on) => eprintln!("· the call's sound {}", if on { "ON" } else { "off" }),
-        Update::Hand(up) => eprintln!("· your hand is {}", if up { "UP" } else { "down" }),
-        Update::Reaction(_, name) => eprintln!("· a reaction: {name}"),
+        Update::Devices(_) => {}
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }

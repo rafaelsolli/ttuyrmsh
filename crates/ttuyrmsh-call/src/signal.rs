@@ -340,41 +340,6 @@ pub fn admit_body(from: &Participant, mri: &str, name: &str, callbacks: &Callbac
     })
 }
 
-/// Turns someone's microphone off (they may turn it on again).
-pub fn mute_person_body(from: &Participant, mri: &str) -> Value {
-    json!({ "from": from.wire(), "scope": "specified", "muteParticipants": [{ "id": mri }], "mediaTypes": ["audio"] })
-}
-
-/// Our hand up; the answer names the state ([`hand_id`]).
-pub fn hand_up_body(from: &Participant, sequence: u32) -> Value {
-    json!({ "from": from.wire(), "publishedState": { "stateType": "raiseHands", "level": "user", "content": { "skinTone": 2 }, "sequenceNumber": sequence } })
-}
-
-pub fn hand_id(answer: &Value) -> Option<String> {
-    answer["publishStateResponse"]["stateId"].as_str().map(str::to_string)
-}
-
-pub fn hand_down_body(from: &Participant, sequence: u32, id: &str) -> Value {
-    json!({ "from": from.wire(), "sequenceNumber": sequence, "scope": "specified", "stateIds": [id] })
-}
-
-/// The reactions a call has.
-pub const REACTIONS: [&str; 5] = ["like", "heart", "applause", "laugh", "surprised"];
-
-pub fn reaction_body(from: &Participant, name: &str) -> Value {
-    let tone = matches!(name, "like" | "applause").then_some(2);
-    json!({
-        "from": from.wire(),
-        "messageContent": [{
-            "operationId": crate::uuid(),
-            "type": "Reaction",
-            "scope": "all",
-            "to": [],
-            "payload": { "values": [{ "id": crate::uuid(), "name": name, "count": 1, "attributes": { "skinTone": tone } }] },
-        }],
-    })
-}
-
 /// How sharp a picture we ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detail {

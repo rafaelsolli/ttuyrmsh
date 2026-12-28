@@ -8,7 +8,6 @@ mod candidates;
 mod devices;
 mod screen;
 mod media;
-mod people;
 pub mod sdp;
 pub mod signal;
 
@@ -22,7 +21,7 @@ pub use devices::{Device, Devices, Share, Shareable};
 pub use log::Log;
 pub use media::video::Sink as PictureSink;
 pub use media::{Counts, Source, VideoOut};
-pub use signal::{Meeting, REACTIONS};
+pub use signal::Meeting;
 use signal::{CallbackLinks, Conversation, Participant, Relay, Renegotiation, Signaling, Target};
 
 pub(crate) fn random_hex(bytes: usize) -> String {
@@ -53,14 +52,6 @@ pub enum Update {
     People(Vec<Person>),
     /// what there is to call with, when asked (Command::Devices)
     Devices(Devices),
-    /// the call is heard here or not
-    Sound(bool),
-    /// our hand, as it is now
-    Hand(bool),
-    /// who speaks now (mris)
-    Speaking(Vec<String>),
-    /// someone's reaction ("me": ours), by its name in [`REACTIONS`]
-    Reaction(String, String),
     Ended(String),
 }
 
@@ -89,11 +80,6 @@ pub struct Person {
     pub line: Option<String>,
     /// the line their shared screen comes on, while they share one
     pub screen: Option<String>,
-    pub muted: bool,
-    /// their hand is up: its place in the queue
-    pub hand: Option<u64>,
-    /// an organizer shows them to everyone
-    pub spotlight: bool,
 }
 
 /// What whoever shows the call asks of it.
@@ -122,13 +108,6 @@ pub enum Command {
     /// whose camera is shown big (their mri), or nobody's: it comes sharper,
     /// and in a crowd it always has a line
     Look(Option<String>),
-    /// hear the call or not; the others notice nothing
-    ToggleSound,
-    /// turn someone's microphone off (their mri)
-    MutePerson(String),
-    ToggleHand,
-    /// one of [`REACTIONS`]
-    React(String),
 }
 
 /// The most cameras of others at once.
@@ -650,14 +629,13 @@ async fn run(
     };
     let mut people: std::collections::BTreeMap<String, String> = Default::default();
     let mut told: Vec<Person> = Vec::new();
-    let tell_people = |people: &std::collections::BTreeMap<String, String>, seats: &people::Seats, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<Asked>], told: &mut Vec<Person>, shown: &Option<(String, String)>| {
+    let tell_people = |people: &std::collections::BTreeMap<String, String>, cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], asked: &[Option<Asked>], told: &mut Vec<Person>, shown: &Option<(String, String)>| {
         let now: Vec<Person> = people
             .iter()
             .map(|(mri, name)| {
                 let line = cameras.get(mri).and_then(|src| slots.iter().zip(asked).find(|(_, a)| a.is_some_and(|(s, _)| s == *src)).map(|((mid, _), _)| mid.clone()));
                 let screen = shown.as_ref().filter(|(who, _)| who == mri).map(|(_, mid)| mid.clone());
-                let seat = seats.get(mri).cloned().unwrap_or_default();
-                Person { mri: mri.clone(), name: name.clone(), camera: cameras.contains_key(mri), line, screen, muted: seat.muted, hand: seat.hand.map(|h| h.rank), spotlight: seat.spotlight }
+                Person { mri: mri.clone(), name: name.clone(), camera: cameras.contains_key(mri), line, screen }
             })
             .collect();
         if now != *told {
@@ -666,15 +644,6 @@ async fn run(
         }
     };
     roster_people(&conversation.roster, &from.mri, &mut people);
-    let mut seats = people::Seats::default();
-    people::take(&mut seats, &conversation.roster);
-    let mut speaking = people::Speaking::default();
-    let mut voices = tokio::time::interval(Duration::from_millis(250));
-    voices.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut silent = false;
-    // our hand's state, while it is up
-    let mut hand: Option<String> = None;
-    let mut states: u32 = 0;
     roster_sources(&conversation.roster, &from.mri, &mut shares, true);
     if roster_cameras(&conversation.roster, &from.mri, &mut cameras) {
         log.line(&format!("video: {} camera(s) on as we came in", cameras.len()));
@@ -684,7 +653,7 @@ async fn run(
         connected_at = Some(Instant::now());
         tell(Update::Step("in the call".into()));
         people.entry(who.0.clone()).or_insert_with(|| who.1.clone());
-        tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &None);
+        tell_people(&people, &cameras, &slots, &asked, &mut told, &None);
     }
     loop {
         if connected_at.is_some_and(|t| t.elapsed() > length) {
@@ -807,55 +776,7 @@ async fn run(
                     look = who;
                     ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                     let shown = share_shown(&shares, &share_slot, &share_asked);
-                    tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown);
-                }
-                Command::ToggleSound => {
-                    silent = !silent;
-                    media.silence(silent);
-                    log.line(if silent { "the call's sound off" } else { "the call's sound on" });
-                    tell(Update::Sound(!silent));
-                }
-                Command::MutePerson(mri) => {
-                    let done = match conversation.link("mute").map(str::to_string) {
-                        Ok(url) => signaling.post("turning someone's microphone off", &url, Some(&signal::mute_person_body(from, &mri))).await,
-                        Err(e) => Err(e),
-                    };
-                    if let Err(e) = done {
-                        tell(Update::Step(format!("could not mute them: {e:#}")));
-                    }
-                }
-                Command::ToggleHand => {
-                    states += 1;
-                    let done = match &hand {
-                        None => match conversation.link("publishState").map(str::to_string) {
-                            Ok(url) => signaling.post("our hand up", &url, Some(&signal::hand_up_body(from, states))).await.map(|v| signal::hand_id(&v)),
-                            Err(e) => Err(e),
-                        },
-                        Some(id) => match conversation.link("removeState").map(str::to_string) {
-                            Ok(url) => signaling.post("our hand down", &url, Some(&signal::hand_down_body(from, states, id))).await.map(|_| None),
-                            Err(e) => Err(e),
-                        },
-                    };
-                    match done {
-                        Ok(now) => {
-                            hand = now;
-                            tell(Update::Hand(hand.is_some()));
-                        }
-                        Err(e) => tell(Update::Step(format!("the hand: {e:#}"))),
-                    }
-                }
-                Command::React(name) => {
-                    if !REACTIONS.contains(&name.as_str()) {
-                        continue;
-                    }
-                    let done = match conversation.link("sendMessage").map(str::to_string) {
-                        Ok(url) => signaling.post("a reaction", &url, Some(&signal::reaction_body(from, &name))).await,
-                        Err(e) => Err(e),
-                    };
-                    match done {
-                        Ok(_) => tell(Update::Reaction("me".into(), name)),
-                        Err(e) => tell(Update::Step(format!("the reaction: {e:#}"))),
-                    }
+                    tell_people(&people, &cameras, &slots, &asked, &mut told, &shown);
                 }
                 Command::ToggleMute => {
                     muted = !muted;
@@ -892,17 +813,6 @@ async fn run(
                         tell(Update::Screen(shared));
                         tell(Update::Step(format!("the screen: {e:#}")));
                     }
-                }
-            }
-            _ = voices.tick(), if connected_at.is_some() => {
-                let (heard, alone) = media.voices();
-                let who: Vec<String> = if alone {
-                    people.keys().take(if people.len() == 1 { 1 } else { 0 }).cloned().collect()
-                } else {
-                    seats.iter().filter(|(m, s)| people.contains_key(*m) && !s.muted && s.voices.iter().any(|v| heard.contains(v))).map(|(m, _)| m.clone()).collect()
-                };
-                if let Some(who) = speaking.hear(who, Instant::now()) {
-                    tell(Update::Speaking(who));
                 }
             }
             _ = tick.tick() => {
@@ -944,7 +854,6 @@ async fn run(
                         tell(Update::Step(said));
                     }
                     media.settle();
-                    media.apply_silence();
                     broken = if media.failed() { broken.or(Some(Instant::now())) } else { None };
                     if broken.is_some_and(|t| t.elapsed() > BROKEN_FOR) {
                         bail!("call: the connection was lost");
@@ -1000,7 +909,7 @@ async fn run(
                             ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                         }
                         ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
-                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown); }
+                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
                         desc_at = accepted["links"]["updateMediaDescriptions"].as_str().map(str::to_string);
                         camera_at = media.camera_mid(sdp).zip(desc_at.clone());
                         if media.sends_video() {
@@ -1029,7 +938,7 @@ async fn run(
                                 live.leg = accepted["links"]["callLeg"].as_str().map(str::to_string);
                                 tell(Update::Step("in the call".into()));
                                 people.entry(who.0.clone()).or_insert_with(|| who.1.clone());
-                                tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &None);
+                                tell_people(&people, &cameras, &slots, &asked, &mut told, &None);
                             }
                             OnAnswer::SayMuted(_) => {
                                 tell(Update::Step("in the meeting".into()));
@@ -1099,24 +1008,6 @@ async fn run(
                         if let (Some(who), true, true) = (person, people.is_empty(), connected_at.is_some()) {
                             people.insert(who.0.clone(), who.1.clone());
                         }
-                        let was = seats.get(&from.mri).cloned().unwrap_or_default();
-                        people::take(&mut seats, &body);
-                        if let Some(us) = seats.get(&from.mri).filter(|_| body["participants"].get(&from.mri).is_some()) {
-                            // an organizer can put it down too
-                            let up = us.hand.as_ref().map(|h| h.id.clone());
-                            if up.is_some() != hand.is_some() {
-                                tell(Update::Hand(up.is_some()));
-                            }
-                            hand = up;
-                            if us.server_muted && !was.server_muted && !muted {
-                                muted = true;
-                                media.mute(true);
-                                log.line("someone turned our microphone off");
-                                tell(Update::Muted(true));
-                                tell(Update::Step("someone turned your microphone off".into()));
-                                say_muted(true, &mut said);
-                            }
-                        }
                         roster_sources(&body, "", &mut all_shares, true);
                         if roster_sources(&body, &from.mri, &mut shares, true) {
                             log.line(&format!("video: {} screen(s) shared", shares.len()));
@@ -1126,13 +1017,7 @@ async fn run(
                             log.line(&format!("video: {} camera(s) on", cameras.len()));
                             ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                         }
-                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown); }
-                    }
-                    ("conversation", "receiveMessage") => {
-                        push.reply(&req, 200, "").await?;
-                        for (who, name) in people::reactions(&body).into_iter().filter(|(who, _)| *who != from.mri) {
-                            tell(Update::Reaction(who, name));
-                        }
+                        { let shown = share_shown(&shares, &share_slot, &share_asked); tell_people(&people, &cameras, &slots, &asked, &mut told, &shown); }
                     }
                     ("conversation", "addParticipantFailure") => {
                         push.reply(&req, 200, "").await?;
