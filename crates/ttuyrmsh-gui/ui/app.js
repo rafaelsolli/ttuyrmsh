@@ -4728,6 +4728,8 @@ window.addEventListener("focus", () => {
 // window of its own. A first sign-in starts the app again; a new one goes on
 // where it was, with what you were writing.
 let loginOver = false;
+// not PREF: settings.js may not have run yet
+const webHere = () => localStorage.getItem("webHere") === "1";
 let welcomeTry = 0; // the code on screen: an older one's end says nothing
 function showWelcome() {
   const w = $("welcome"), go = $("welcome-go"), err = $("welcome-err");
@@ -4744,18 +4746,26 @@ function showWelcome() {
     err.textContent = t("Not signed in: {why}", { why: String(e) });
     err.hidden = false;
   };
-  go.onclick = async () => {
-    err.hidden = true;
-    go.disabled = true;
-    go.textContent = t("Signing in…");
-    try {
-      await invoke(loginOver ? "login_again" : "sign_in");
-    } catch (e) {
-      if (here()) failed(e);
-    }
-    go.disabled = false;
-    go.textContent = t("Sign in with a browser on this computer");
+  // in a window of ours (Settings > General, off at first), or the browser
+  const own = $("welcome-here");
+  own.hidden = !webHere();
+  const signIn = (b, label, inOurs) => {
+    b.textContent = label;
+    b.onclick = async () => {
+      err.hidden = true;
+      own.disabled = go.disabled = true;
+      b.textContent = t("Signing in…");
+      try {
+        await invoke(loginOver ? "login_again" : "sign_in", { here: inOurs });
+      } catch (e) {
+        if (here()) failed(e);
+      }
+      own.disabled = go.disabled = false;
+      b.textContent = label;
+    };
   };
+  signIn(own, t("Sign in in a ttuyrmsh window"), true);
+  signIn(go, t("Sign in with a browser on this computer"), false);
   // a code lives 15 minutes: an expired one is followed by a new one
   const byCode = async () => {
     try {

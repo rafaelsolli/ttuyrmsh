@@ -412,7 +412,7 @@ $("mail-more").addEventListener("click", (e) => {
       });
     } },
     "-",
-    { icon: "microsoft-outlook-logo", label: t("Open Outlook on the web"), act: () => invoke("open_url", { url: "https://outlook.office.com/mail/" }).catch((er) => toast(String(er))) },
+    { icon: "microsoft-outlook-logo", label: t("Open Outlook on the web"), act: () => (webHere() ? invoke("web_outlook") : invoke("open_url", { url: "https://outlook.office.com/mail/" })).catch((er) => toast(String(er))) },
   ], e.currentTarget);
 });
 $("mail-find").addEventListener("click", () => {

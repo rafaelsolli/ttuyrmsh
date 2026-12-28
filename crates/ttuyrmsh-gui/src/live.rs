@@ -802,17 +802,26 @@ fn login_over(h: &AppHandle, why: &str) {
 /// Signs in again in a browser window of its own, as `ttuyrmsh login`, as
 /// the same person: the new login replaces the old one for every window.
 #[tauri::command]
-pub async fn login_again(h: AppHandle) -> Result<(), String> {
-    use ttuyrmsh_core::{auth, browser};
+pub async fn login_again(h: AppHandle, here: bool) -> Result<(), String> {
+    use ttuyrmsh_core::auth;
     let app = h.state::<App>();
     let b = live(&app)?;
     let tenant = b.session.lock().await.tenant.clone();
     let pkce = auth::Pkce::new();
     let url = auth::authorize_url(&tenant, &pkce);
-    let redirect = browser::capture_redirect(&url, Duration::from_secs(600)).await.map_err(err)?;
+    let redirect = redirect(&h, &url, here).await?;
     let code = auth::extract_code(&redirect).map_err(err)?;
     let tokens = auth::redeem_code(&b.http, &tenant, &code, &pkce.verifier).await.map_err(err)?;
     renewed(&h, &b, &tenant, tokens).await
+}
+
+/// Where a sign-in ended: in a window of ours (`here`, web.rs) or in the
+/// Chrome or Edge of this computer.
+async fn redirect(h: &AppHandle, url: &str, here: bool) -> Result<String, String> {
+    if here {
+        return crate::web::capture_redirect(h, url).await;
+    }
+    ttuyrmsh_core::browser::capture_redirect(url, Duration::from_secs(600)).await.map_err(err)
 }
 
 /// A new login in the old one's place, for the same person only.
@@ -832,12 +841,12 @@ async fn renewed(h: &AppHandle, b: &Backend, tenant: &str, tokens: ttuyrmsh_core
 /// window of its own (Edge on Windows, Chrome or Chromium elsewhere), as
 /// `ttuyrmsh login`. Kept, then the app starts again, signed in.
 #[tauri::command]
-pub async fn sign_in(h: AppHandle) -> Result<(), String> {
-    use ttuyrmsh_core::{auth, browser};
+pub async fn sign_in(h: AppHandle, here: bool) -> Result<(), String> {
+    use ttuyrmsh_core::auth;
     let http = chatsvc::http_client();
     let pkce = auth::Pkce::new();
     let url = auth::authorize_url(SIGN_IN_TENANT, &pkce);
-    let redirect = browser::capture_redirect(&url, Duration::from_secs(600)).await.map_err(err)?;
+    let redirect = redirect(&h, &url, here).await?;
     let code = auth::extract_code(&redirect).map_err(err)?;
     let tokens = auth::redeem_code(&http, SIGN_IN_TENANT, &code, &pkce.verifier).await.map_err(err)?;
     signed_in(h, &http, tokens).await
@@ -897,6 +906,7 @@ pub async fn sign_out(h: AppHandle) -> Result<(), String> {
         std::fs::write(mark, s.me).map_err(|e| e.to_string())?;
     }
     Session::delete().map_err(err)?;
+    let _ = crate::web::web_forget(h.clone()).await;
     eprintln!("ttuyrmsh-gui: signed out; starting again");
     h.restart()
 }

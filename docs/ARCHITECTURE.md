@@ -74,6 +74,7 @@ The API the client speaks is written down in
 | session (tokens) | `~/.config/ttuyrmsh/session.json`, mode 0600 |
 | cache | `~/.local/share/ttuyrmsh/cache.db`, mode 0600 |
 | login browser profile | `~/.cache/ttuyrmsh/browser-profile` |
+| the GUI's own web window (a trial, off at first) | `~/.cache/ttuyrmsh/web-profile` |
 | drafts, nicknames, tags, due dates | in the cache |
 
 ## The GUI

@@ -21,6 +21,7 @@ mod list;
 mod mail;
 mod storage;
 mod updates;
+mod web;
 mod panels;
 mod people;
 mod live;
@@ -750,6 +751,19 @@ fn no_gpu_driver_here() {
     std::env::remove_var(LIST);
 }
 
+/// The app's commands are the main window's: the web window (`web`) shows
+/// other people's pages. Tauri refuses those already; this does not depend
+/// on it.
+fn only_main(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if invoke.message.webview_ref().label() != "main" {
+            invoke.resolver.reject("refused");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 /// Who signed out last (`live::sign_out`), next to the session.
 pub(crate) const SIGNED_OUT: &str = "signed-out";
 
@@ -785,6 +799,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     no_gpu_driver_here();
     forget_another_accounts_chats();
+    web::at_start(Session::load().is_ok());
     let cache = Cache::open_default().expect("the ttuyrmsh cache: run ttuyrmsh once first");
     let me = Session::load().map(|s| s.me).unwrap_or_default();
     let app = App {
@@ -832,7 +847,9 @@ fn main() {
 
     tauri::Builder::default()
         .manage(app)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(only_main(tauri::generate_handler![
+            web::web_outlook,
+            web::web_forget,
             chats,
             messages,
             ready,
@@ -1009,10 +1026,14 @@ fn main() {
             live::card_view,
             live::card_action,
             live::active,
-        ])
+        ]))
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("media", |ctx, req, responder| {
             let h = ctx.app_handle().clone();
+            // the web window's pages get none of it: some is fetched with your token
+            if ctx.webview_label() != "main" {
+                return responder.respond(tauri::http::Response::builder().status(403).body(Vec::new()).unwrap_or_default());
+            }
             let path = req.uri().path().to_string();
             tauri::async_runtime::spawn(async move {
                 responder.respond(live::media_response(&h, &path).await);
@@ -1063,6 +1084,9 @@ fn main() {
             live::start(a.handle().clone());
             mail::start(a.handle().clone());
             storage::start(a.handle().clone());
+            if let Ok(what) = std::env::var("TTUYRMSH_GUI_WEB_PROBE") {
+                web::probe(a.handle().clone(), what);
+            }
             if !offline {
                 updates::start(a.handle().clone());
             }

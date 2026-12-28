@@ -286,6 +286,27 @@ function microsoftAccount(what) {
   return group(t("Account"), what, me, view);
 }
 
+// Microsoft's pages in a window of ours, not the browser (web.rs): a trial
+function webWindow() {
+  const now = addButton(t("Sign in there now"), async () => {
+    now.disabled = true;
+    try {
+      await invoke("login_again", { here: true });
+      toast(t("Signed in"));
+    } catch (e) {
+      toast(t("Not signed in: {why}", { why: String(e) }));
+    }
+    now.disabled = false;
+  });
+  now.hidden = !webHere();
+  return group(t("Microsoft's pages (experimental)"), null,
+    toggle(t("Sign in without a browser"), t("The sign-in and Outlook on the web open in a small ttuyrmsh window. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies."), webHere(), (on) => {
+      PREF.set("webHere", on ? "1" : "0");
+      now.hidden = !on;
+      if (!on) invoke("web_forget").catch((e) => toast(t("Couldn't: {0}", { 0: e })));
+    }), now);
+}
+
 // the services' accounts, as Rust has them (work.rs)
 const readAccounts = () => invoke("work_accounts").catch(() => ({ jira: [], github: [], claude_key: false, claude_found: false, claude_command: "" }));
 
@@ -369,6 +390,7 @@ const SECTION_BODY = {
           location.reload();
         })),
       group(t("Do not disturb"), t("With your status on Do not disturb, Presenting or Focusing, only @mentions notify, as in Teams."), el("span")),
+      webWindow(),
       group(t("On this computer"), t("A copy of what you see, so the app opens at once and search works offline. Everything here can be read again from Microsoft's services. How long each platform keeps is in its own section."), store),
     ];
   },
