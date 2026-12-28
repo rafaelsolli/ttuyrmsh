@@ -2409,6 +2409,9 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .music[hidden], .music [hidden] { display: none; }
 .mu-bar { display: flex; align-items: center; gap: 0; flex: none; margin-left: 4px; }
 .music .mu-bar .icon-btn { opacity: 1; width: 28px; }
+/* the column at its narrowest: the title whole with all of them out */
+.music.open { container-type: inline-size; }
+@container (max-width: 310px) { .music .pane-head .icon-btn:not(.mu-play) { width: 24px; } .music .mu-bar, .music .mu-bar .mu-play { margin: 0; } }
 /* hidden, the others leave their room to the title */
 .music:not(:hover) .pane-head > .icon-btn:not(.on, :focus-visible) { width: 0; margin-left: -2px; overflow: hidden; }
 .mu-bar .ico { width: 20px; height: 20px; }
@@ -2427,6 +2430,7 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 #mu-list > .sec { height: 32px; margin: 0; }
 #mu-list > .sec:not(.shut) { color: var(--fg); font-weight: 600; }
 #mu-list > .sec.on .t { color: var(--brand); }
+#mu-list > .sec.on .more { display: inline-flex; color: var(--brand); }
 #mu-list > .sec .more .ico { width: 14px; height: 14px; }
 #mu-list .rows { list-style: none; margin: 0; padding: 0 0 8px; }
 #mu-list .nothing { list-style: none; }

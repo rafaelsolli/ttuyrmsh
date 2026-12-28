@@ -155,6 +155,14 @@ pub async fn act(http: &Client, cache: &Cache, act: &Act) -> Result<()> {
             let on = if player::state().ready() { here(http, cache).await? } else { open_devices(http, cache).await?.into_iter().next().ok_or(NoDevice)?.id };
             asking!(http, cache, |api| api.act(act, Some(&on)).await).map_err(|e| if e.is::<NoDevice>() { anyhow!("your Spotify device doesn't answer: open Spotify on it") } else { e })?;
         }
+        // Spotify refuses a play while it plays and a pause while it is paused
+        // (someone's screen was late): it is as asked, so nothing went wrong
+        Err(e) if matches!(act, Act::Play | Act::Pause) && !e.is::<NoDevice>() => {
+            let now = playing(http, cache).await.ok().flatten().is_some_and(|p| p.playing);
+            if now != matches!(act, Act::Play) {
+                return Err(e);
+            }
+        }
         r => r?,
     }
     if let Act::Like { uri, on } = act {

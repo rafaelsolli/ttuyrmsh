@@ -8,6 +8,8 @@
 let musicAccount = null;  // { name, client }
 let musicNow = null;      // what plays (spotify.rs, Playing), or none
 let musicSeen = 0;        // when `musicNow` was read: the song goes on from there
+let musicHope = null;     // { ok, until }: what a button just did, until Spotify says it too
+let musicLiked = false;   // it plays the liked songs from here: to Spotify they are no list
 let musicTimer = null;
 let musicAsk = 0;         // each question's number: a late answer to an old one is dropped
 let musicLists = null;    // { all: your playlists, error, at }
@@ -43,12 +45,15 @@ async function readMusic() {
   try {
     const r = await invoke("music_now");
     if (n !== musicAsk) return;
-    const was = [musicNow && musicNow.item && musicNow.item.uri, musicNow && musicNow.context].join();
-    musicNow = r.playing;
-    musicSeen = Date.now();
     musicError = "";
-    next = r.next_ms;
-    if ([musicNow && musicNow.item && musicNow.item.uri, musicNow && musicNow.context].join() !== was) musicSongChanged();
+    // Spotify is late to say what it was just told: what was asked stays on screen
+    if (musicHope && !musicHope.ok(r.playing) && Date.now() < musicHope.until) next = 1000;
+    else {
+      musicHope = null;
+      musicNow = r.playing;
+      musicSeen = Date.now();
+      next = r.next_ms;
+    }
   } catch (e) {
     if (n !== musicAsk) return;
     musicError = String(e);
@@ -57,30 +62,71 @@ async function readMusic() {
   musicTimer = setTimeout(readMusic, next);
 }
 
-function musicSongChanged() {
-  const uri = musicNow && musicNow.item && musicNow.item.uri;
-  for (const li of document.querySelectorAll(".mu-row")) li.classList.toggle("on", li.dataset.uri === uri);
-  for (const li of document.querySelectorAll("#mu-list > .sec")) li.classList.toggle("on", !!musicNow && li.dataset.sec === musicNow.context);
+// the list it plays from
+const musicFrom = () => (musicNow && (musicNow.context || (musicLiked ? "liked" : null))) || null;
+
+// what plays, in the lists: the song, and its list with a pause in the play's place
+function markMusic() {
+  const uri = musicNow && musicNow.item && musicNow.item.uri, from = musicFrom();
+  for (const li of document.querySelectorAll(".mu-row")) li.classList.toggle("on", !!uri && li.dataset.uri === uri);
+  for (const li of document.querySelectorAll("#mu-list > .sec")) {
+    const on = !!from && li.dataset.sec === from, playing = on && musicNow.playing;
+    li.classList.toggle("on", on);
+    const b = li.querySelector(".more");
+    b.title = playing ? t("Pause") : t("Play");
+    b.setAttribute("aria-label", b.title);
+    b.replaceChildren(icon(playing ? "pause-fill" : "play-fill"));
+  }
 }
 
 // does it, shows it at once (`now`: what changes), then asks how it ended up
 async function musicDo(act, now) {
-  if (now && musicNow) {
-    musicNow = { ...musicNow, at_ms: musicAt(), ...now };
+  const was = musicNow, liked = musicLiked;
+  const starts = act.do === "start" || act.do === "songs";
+  if (starts) {
+    // `now` may say which song; else it is known once Spotify tells
+    const list = act.do === "songs" ? null : act.context || (act.uri.startsWith("spotify:track:") ? null : act.uri);
+    now = { item: null, liked: false, playing: true, at_ms: 0, context: list, ...now };
+    musicLiked = act.do === "songs";
+  }
+  if (now && (musicNow || starts)) {
+    musicNow = { device: {}, shuffle: false, repeat: "off", ...musicNow, at_ms: musicAt(), ...now };
     musicSeen = Date.now();
     drawMusic();
   }
   clearTimeout(musicTimer);
-  musicAsk++;
+  const n = ++musicAsk;
   // this computer's player takes a few seconds to start
   const slow = setTimeout(() => toast(t("Starting the music…")), 1500);
+  let done = true;
   try {
     await invoke("music_act", { act });
   } catch (e) {
+    done = false;
     toast(t("Couldn't: {0}", { 0: t(String(e)) }));
   }
   clearTimeout(slow);
-  // Spotify takes a moment to say what it just did
+  if (n !== musicAsk) return; // another button since: it asks
+  const uri = was && was.item && was.item.uri;
+  musicHope = null;
+  if (done) {
+    const ok = {
+      play: (p) => p && p.playing,
+      pause: (p) => !p || !p.playing,
+      next: (p) => p && p.item && p.item.uri !== uri,
+      previous: (p) => p && p.item && (p.item.uri !== uri || p.at_ms < 3000),
+      shuffle: (p) => p && p.shuffle === act.on,
+      repeat: (p) => p && p.repeat === act.mode,
+      start: (p) => p && p.playing && p.item && (now.context ? p.context === now.context : p.item.uri === act.uri || !act.uri.startsWith("spotify:track:")),
+      songs: (p) => p && p.playing && p.item && act.uris.includes(p.item.uri),
+    }[act.do];
+    if (ok) musicHope = { ok, until: Date.now() + (starts || act.do === "play" ? 10000 : 4000) };
+    if (starts) musicSeen = Date.now();
+  } else {
+    musicNow = was;
+    musicLiked = liked;
+    drawMusic();
+  }
   clearTimeout(musicTimer);
   musicTimer = setTimeout(readMusic, 600);
 }
@@ -173,6 +219,7 @@ function drawMusic() {
   );
   box.classList.toggle("open", !musicShut());
   $("mu-line").hidden = !song;
+  markMusic();
   drawMusicLine();
 }
 
@@ -212,7 +259,6 @@ function musicRow(e, run, extra) {
   const li = el("li", "mu-row");
   li.dataset.uri = e.uri;
   li.title = [e.name, e.by].filter(Boolean).join(" · ");
-  if (musicNow && musicNow.item && musicNow.item.uri === e.uri) li.classList.add("on");
   const pic = el("span", "mu-cover" + (e.kind === "artist" ? " round" : ""));
   if (e.cover) {
     const img = el("img");
@@ -287,17 +333,17 @@ async function readMusicSongs(uri) {
 // from `song` on, or from the start; the liked ones are no playlist to
 // Spotify: it gets that song and those after it
 async function playMusicList(uri, song) {
-  if (uri !== "liked") return musicDo(song ? { do: "start", uri: song.uri, context: uri } : { do: "start", uri });
+  if (uri !== "liked") return musicDo(song ? { do: "start", uri: song.uri, context: uri } : { do: "start", uri }, song && { item: song });
   const got = musicSongs.get(uri) || await readMusicSongs(uri);
   const at = song ? got.songs.indexOf(song) : 0;
   const uris = got.songs.slice(at, at + 50).map((s) => s.uri);
-  if (uris.length) musicDo({ do: "songs", uris });
+  if (uris.length) musicDo({ do: "songs", uris }, { item: got.songs[at] });
   else toast(got.error ? t("Couldn't: {0}", { 0: t(got.error) }) : t("No songs here"));
 }
 
 function musicSection(of) {
   const open = musicOpen.has(of.uri);
-  const head = el("li", "sec" + (open ? "" : " shut") + (musicNow && musicNow.context === of.uri ? " on" : ""));
+  const head = el("li", "sec" + (open ? "" : " shut"));
   head.dataset.sec = of.uri;
   head.title = [of.name, of.by].filter(Boolean).join(" · ");
   head.append(
@@ -306,7 +352,9 @@ function musicSection(of) {
     el("span", "t", of.name),
     musicButton("play-fill", t("Play"), (e) => {
       e.stopPropagation();
-      playMusicList(of.uri);
+      if (musicFrom() !== of.uri) playMusicList(of.uri);
+      else if (musicNow.playing) musicDo({ do: "pause" }, { playing: false });
+      else musicDo({ do: "play" }, { playing: true });
     }, "more"),
   );
   head.addEventListener("click", () => {
@@ -357,7 +405,7 @@ function drawMusicLists() {
       out.push(el("li", "mu-kind", title));
       for (const e of of) {
         if (kind === "playlist" || kind === "album") out.push(...musicSection(e));
-        else out.push(musicRow(e, () => musicDo({ do: "start", uri: e.uri }), kind === "track" ? [musicQueueButton(e)] : []));
+        else out.push(musicRow(e, () => musicDo({ do: "start", uri: e.uri }, kind === "track" ? { item: e } : null), kind === "track" ? [musicQueueButton(e)] : []));
       }
     }
   } else {
@@ -369,6 +417,7 @@ function drawMusicLists() {
   }
   box.replaceChildren(...out);
   box.scrollTop = top;
+  markMusic();
 }
 
 async function searchMusic(words) {
