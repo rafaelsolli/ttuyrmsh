@@ -109,6 +109,15 @@ while True:
         if word == "mute":
             state["muted"] = not state["muted"]
             say(type="muted", muted=state["muted"])
+        elif word in ("sound", "hand"):
+            state[word] = not state.get(word, word == "sound")
+            say(type=word, **{"on" if word == "sound" else "up": state[word]})
+        elif word.startswith("react "):
+            say(type="reaction", who="me", name=word[6:])
+        elif word.startswith("mute-person "):
+            for p in people:
+                p["muted"] = p.get("muted") or p["mri"] == word[12:]
+            say(type="people", people=people)
         elif word in ("camera", "screen"):
             state[word] = not state[word]
             say(type=word, on=state[word])

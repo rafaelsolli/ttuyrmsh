@@ -2310,6 +2310,21 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-grid:empty { display: none; }
 .call-tile { position: relative; aspect-ratio: 16 / 9; border-radius: 8px; clip-path: inset(0 round 8px); background: #1b1a24; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .call-tile:hover { outline: 2px solid var(--brand); outline-offset: -2px; }
+/* who speaks: over the picture, which would hide an outline of the tile */
+.call-tile.speaking::after { content: ""; position: absolute; inset: 0; border-radius: 8px; box-shadow: inset 0 0 0 3px #7f85f5; pointer-events: none; }
+.call-mark { margin-right: 3px; }
+.call-mark .ico { margin-right: 0; }
+.call-hand { position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 2px; padding: 2px 5px; border-radius: 10px; background: #ffd35c; color: #3b2c00; font-size: 12px; font-weight: 600; }
+.call-hand .ico { width: 14px; height: 14px; }
+.call-tile-more { position: absolute; right: 4px; top: 4px; width: 26px; height: 22px; border-radius: 4px; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.6); color: #fff; }
+.call-tile-more .ico { width: 16px; height: 16px; }
+.call-tile:hover .call-tile-more, .call-tile-more:focus-visible { display: inline-flex; }
+.call-float { position: absolute; bottom: 8%; font-size: 30px; line-height: 1; pointer-events: none; animation: call-float 4s ease-out forwards; }
+@keyframes call-float { 0% { transform: translateY(30%) scale(.4); opacity: 0; } 12% { transform: none; opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-160%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .call-float { animation: none; } }
+.call-reactions { display: flex; gap: 2px; padding: 2px 4px; }
+.call-reactions button { width: 38px; height: 38px; border-radius: 6px; font-size: 22px; line-height: 1; }
+.call-reactions button:hover { background: var(--hover, rgba(255,255,255,.08)); }
 .call-tile .call-avatar { width: 40px; height: 40px; font-size: 15px; }
 .call-stage .call-tile .call-avatar { width: 80px; height: 80px; font-size: 28px; }
 .call-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -2319,15 +2334,15 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-lobby[hidden] { display: none; }
 .call-lobby span { flex: 1; min-width: 0; }
 .call-lobby .btn { height: 26px; padding: 0 10px; font-size: 13px; }
-.call-ctrls { flex: none; display: flex; justify-content: center; gap: 8px; padding: 8px 12px 12px; }
-.call-btn { width: 44px; height: 40px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--hover, rgba(255,255,255,.08)); }
+.call-ctrls { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 8px 8px 12px; }
+.call-btn { width: 38px; height: 40px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--hover, rgba(255,255,255,.08)); }
 .call-btn:hover { filter: brightness(1.2); }
 .call-btn.off { color: #e0566e; }
 /* a button and, at its right, the arrow to choose which camera, sound or
    screen: one shape, each half lit by itself */
 .call-split { display: flex; border-radius: 8px; background: var(--hover, rgba(255,255,255,.08)); }
-.call-split .call-btn { width: 40px; border-radius: 8px 0 0 8px; background: none; }
-.call-more { width: 20px; border-radius: 0 8px 8px 0; display: inline-flex; align-items: center; justify-content: center; color: var(--fg-icon); box-shadow: inset 1px 0 0 var(--line); }
+.call-split .call-btn { width: 34px; border-radius: 8px 0 0 8px; background: none; }
+.call-more { width: 18px; border-radius: 0 8px 8px 0; display: inline-flex; align-items: center; justify-content: center; color: var(--fg-icon); box-shadow: inset 1px 0 0 var(--line); }
 .call-more .ico { width: 12px; height: 12px; }
 .call-split .call-btn:hover, .call-more:hover, .call-more.open { background: var(--hover, rgba(255,255,255,.08)); filter: none; }
 .call-split:has(.call-btn.on) { background: var(--brand); }
@@ -2343,7 +2358,7 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-btn.answer { background: #237b4b; color: #fff; }
 .call-btn.answer:hover { background: #1c633c; filter: none; }
 /* a 1:1 is sound only: no camera, no screen */
-body.call-one .call-split:has(#call-cam, #call-share) { display: none; }
+body.call-one :is(.call-split:has(#call-cam, #call-share), #call-react) { display: none; }
 .ring-card { display: flex; align-items: center; gap: 10px; margin: 8px 12px; padding: 10px 12px; border-radius: 8px; background: var(--brand-bg); }
 .ring-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .ring-text b { font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

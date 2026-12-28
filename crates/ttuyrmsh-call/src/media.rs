@@ -75,6 +75,10 @@ pub struct Media {
     speaker: String,
     /// the microphone is open: another one picked opens at once
     microphone_open: bool,
+    /// the call is not heard here
+    silent: bool,
+    /// when the last sound packet we looked at came
+    last_voice: i64,
     gathered: Arc<Gathered>,
     /// the other side is someone's computer, not Teams' mixer: our SDP says
     /// where to reach us
@@ -192,7 +196,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, gathered, direct: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, silent: false, last_voice: 0, gathered, direct: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -681,6 +685,46 @@ impl Media {
     /// The microphone off: what goes out is silence.
     pub fn mute(&self, muted: bool) {
         self.track.set_enabled(!muted);
+    }
+
+    /// The call heard here or not; the others notice nothing.
+    pub fn silence(&mut self, silent: bool) {
+        self.silent = silent;
+        self.apply_silence();
+    }
+
+    /// Again after an offer: a new connection comes with sound of its own.
+    pub fn apply_silence(&self) {
+        for peer in [Some(&self.peer), self.old.as_ref()].into_iter().flatten() {
+            for r in peer.receivers() {
+                if let Some(MediaStreamTrack::Audio(t)) = r.track() {
+                    t.set_enabled(!self.silent);
+                }
+            }
+        }
+    }
+
+    /// The sources that speak now; none of a mixer's, but the one we talk
+    /// to (a 1:1's sound): true.
+    pub fn voices(&mut self) -> (Vec<u32>, bool) {
+        const RECENT_MS: i64 = 400;
+        // -dBov: 0 loudest, 127 silence
+        const LOUD: u8 = 60;
+        let all: Vec<_> = self.peer.receivers().into_iter().filter(|r| matches!(r.track(), Some(MediaStreamTrack::Audio(_)))).flat_map(|r| r.sources()).collect();
+        let newest = all.iter().map(|s| s.timestamp_ms).max().unwrap_or(0);
+        // in a silence no packets come: the last ones are no news
+        if newest == self.last_voice {
+            return (Vec::new(), false);
+        }
+        self.last_voice = newest;
+        let mixed = all.iter().any(|s| s.contributing);
+        let speak: Vec<u32> = all
+            .iter()
+            .filter(|s| s.contributing == mixed && newest - s.timestamp_ms <= RECENT_MS && s.audio_level.map_or(s.contributing, |l| l <= LOUD))
+            .map(|s| s.source_id)
+            .collect();
+        let alone = !mixed && !speak.is_empty();
+        (speak, alone)
     }
 
     pub async fn counts(&self) -> Counts {

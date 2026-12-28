@@ -10,7 +10,7 @@
 // program can't run calls, or Settings ▸ Calendar says so.
 
 let callMenuFor = ""; // whose arrow was clicked, until its devices come
-let callOn = null; // { title, since, step, muted, camera, lobby: [], people: [], focus }
+let callOn = null; // { title, since, step, muted, silent, hand, camera, lobby: [], people: [], speaking: [], focus }
 let callCan = false;
 if (LIVE) invoke("call_available").then((v) => ((callCan = v), drawCallButton())).catch(() => {});
 const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
@@ -29,7 +29,7 @@ async function joinCall(what, title, orElse) {
 }
 
 function startCall(what) {
-  callOn = { since: 0, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: t("Connecting…"), ...what };
+  callOn = { since: 0, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], focus: null, step: t("Connecting…"), ...what };
   if (!agenda.open) setAgenda(true);
   drawCall();
   drawCallTiles();
@@ -171,8 +171,22 @@ listen("call", ({ payload: e }) => {
     else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
     else if (e.text.startsWith("the microphone: ")) toast(t("Couldn't use that microphone: {0}", { 0: e.text.slice(16) }));
     else if (e.text.startsWith("the speaker: ")) toast(t("Couldn't use that speaker: {0}", { 0: e.text.slice(13) }));
+    else if (e.text.startsWith("could not mute them")) toast(t("Couldn't turn their microphone off: only who organizes or presents can"));
+    else if (e.text === "someone turned your microphone off") toast(t("Someone turned your microphone off"));
+    else if (e.text.startsWith("the hand: ")) toast(t("Couldn't raise or lower your hand: {0}", { 0: e.text.slice(10) }));
+    else if (e.text.startsWith("the reaction: ")) toast(t("Couldn't send the reaction: {0}", { 0: e.text.slice(14) }));
     else if (e.text.startsWith("the screen: ") && e.text !== "the screen: cancelled") toast(t("Couldn't share the screen: {0}", { 0: e.text.slice(12) }));
-  } else if (e.type === "muted") callOn.muted = e.muted;
+  } else if (e.type === "muted") {
+    callOn.muted = e.muted;
+    drawCallTiles();
+  } else if (e.type === "sound") callOn.silent = !e.on;
+  else if (e.type === "hand") {
+    callOn.hand = e.up;
+    drawCallTiles();
+  } else if (e.type === "speaking") {
+    callOn.speaking = e.who;
+    return showSpeaking();
+  } else if (e.type === "reaction") return showReaction(e.who, e.name);
   else if (e.type === "screen") {
     callOn.sharing = e.on;
     drawCallTiles();
@@ -181,6 +195,9 @@ listen("call", ({ payload: e }) => {
     drawCallTiles();
   } else if (e.type === "people") {
     const had = new Set(callOn.people.filter((p) => p.screen).map((p) => p.mri));
+    const lit = new Set(callOn.people.filter((p) => p.spotlight).map((p) => p.mri));
+    const hands = new Set(callOn.people.filter((p) => p.hand != null).map((p) => p.mri));
+    for (const p of e.people) if (p.hand != null && !hands.has(p.mri)) toast(t("{0} raised their hand", { 0: p.name || t("A guest") }));
     callOn.people = e.people;
     // a line that changed hands: not the last person's picture on the next one
     for (const p of e.people)
@@ -194,6 +211,10 @@ listen("call", ({ payload: e }) => {
     // a screen just shared goes big, as in Teams
     const fresh = e.people.find((p) => p.screen && !had.has(p.mri));
     if (fresh) callOn.focus = "screen:" + fresh.mri;
+    // someone shown to everyone goes big too, but not over a screen
+    const shown = e.people.find((p) => p.spotlight && !lit.has(p.mri));
+    if (shown && !(callOn.focus || "").startsWith("screen:")) callOn.focus = shown.mri;
+    else if (!shown && lit.has(callOn.focus) && !e.people.some((p) => p.spotlight && p.mri === callOn.focus)) callOn.focus = null;
     drawCallTiles();
   } else if (e.type === "lobby") callOn.lobby = e.names;
   else if (e.type === "ended" || e.type === "exit") {
@@ -203,6 +224,7 @@ listen("call", ({ payload: e }) => {
     if ($("menu")?.classList.contains("call-menu")) closeMenu();
     callPictures.clear();
     callOwners.clear();
+    callFloats.clear();
     callLooked = "";
     if (loginOver) showWelcome();
     toast(CALL_ENDS[why] ? t(CALL_ENDS[why]) : why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
@@ -224,6 +246,14 @@ function drawCall() {
   mic.classList.toggle("off", callOn.muted);
   mic.title = callOn.muted ? t("Turn the microphone on") : t("Turn the microphone off");
   mic.querySelector("use").setAttribute("href", "icons.svg#" + (callOn.muted ? "microphone-slash" : "microphone"));
+  const sound = $("call-sound");
+  sound.classList.toggle("off", callOn.silent);
+  sound.title = callOn.silent ? t("Hear the call again") : t("Mute the call here: only you stop hearing it");
+  sound.querySelector("use").setAttribute("href", "icons.svg#" + (callOn.silent ? "speaker-slash" : "speaker-high"));
+  const react = $("call-react");
+  react.classList.toggle("on", callOn.hand);
+  react.title = callOn.hand ? t("Your hand is up: lower it, or react") : t("React or raise your hand");
+  react.querySelector("use").setAttribute("href", "icons.svg#" + (callOn.hand ? "hand-palm" : "smiley"));
   const cam = $("call-cam");
   cam.classList.toggle("off", !callOn.camera);
   cam.title = callOn.camera ? t("Turn the camera off") : t("Turn the camera on");
@@ -238,9 +268,11 @@ function drawCall() {
 
 // a tile: the picture over the person's photo or initials, the name below;
 // a click makes it the big one, again puts it back
-function callTile(key, name, who, line, video, screen, waits) {
+// seat: { muted, hand, spotlight } of who it shows (none: a screen)
+function callTile(key, name, who, line, video, screen, waits, seat) {
   const tile = el("div", "call-tile" + (screen ? " screen" : ""));
   tile.dataset.line = line;
+  tile.dataset.key = key;
   tile.title = callOn.focus === key ? t("Back with the others") : t("Show bigger");
   // a screen: its icon until the first picture, never the person's face
   const a = screen ? icon("monitor") : avatar(name || "?", "one", null, who, true);
@@ -254,7 +286,41 @@ function callTile(key, name, who, line, video, screen, waits) {
   const label = el("span", "call-name", name);
   // their camera is on, but nine others' are shown: a click brings it
   if (waits) label.prepend(icon("video-camera"));
+  if (seat && seat.spotlight) label.prepend(callMark("star", t("Shown to everyone")));
+  if (seat && seat.muted) label.prepend(callMark("microphone-slash", t("Microphone off")));
   tile.append(a, img, label);
+  if (seat && seat.hand != null) {
+    const hand = el("span", "call-hand");
+    hand.title = t("Hand raised");
+    hand.append(icon("hand-palm"));
+    if (seat.place) hand.append(String(seat.place));
+    tile.append(hand);
+  }
+  // what can be done about someone: the dots when the mouse is over, or a right click
+  if (seat && key !== "me" && !callOn.person) {
+    const more = el("button", "call-tile-more");
+    more.title = t("More options");
+    more.setAttribute("aria-label", more.title);
+    more.append(icon("dots-three"));
+    const open = (at) =>
+      showMenu(
+        [
+          { label: callOn.focus === key ? t("Back with the others") : t("Show bigger"), icon: "arrows-out-simple", act: () => tile.click() },
+          { label: seat.muted ? t("Microphone already off") : t("Turn their microphone off"), icon: "microphone-slash", off: seat.muted, act: () => callSend("mute-person " + key) },
+        ],
+        at,
+      );
+    more.addEventListener("click", (e) => {
+      e.stopPropagation();
+      open(more);
+    });
+    tile.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      open({ x: e.clientX, y: e.clientY });
+    });
+    tile.append(more);
+  }
+  tile.classList.toggle("speaking", !screen && callOn.speaking.includes(key));
   tile.classList.toggle("video", video);
   tile.addEventListener("click", () => {
     callOn.focus = callOn.focus === key ? null : key;
@@ -263,15 +329,45 @@ function callTile(key, name, who, line, video, screen, waits) {
   return tile;
 }
 
+function callMark(name, title) {
+  const mark = el("span", "call-mark");
+  mark.title = title;
+  mark.append(icon(name));
+  return mark;
+}
+
+// who speaks: a ring around them, the tiles left as they are
+function showSpeaking() {
+  for (const tile of document.querySelectorAll("#callpane .call-tile:not(.screen)")) tile.classList.toggle("speaking", callOn.speaking.includes(tile.dataset.key));
+}
+
+// a reaction floats over who sent it, and goes
+const CALL_REACTIONS = [["like", "👍"], ["heart", "❤️"], ["applause", "👏"], ["laugh", "😆"], ["surprised", "😮"]];
+const callFloats = new Map(); // key → the emojis still floating
+function showReaction(who, name) {
+  const emoji = (CALL_REACTIONS.find(([n]) => n === name) || [])[1];
+  if (!emoji) return;
+  const float = el("span", "call-float", emoji);
+  float.style.left = 20 + Math.random() * 55 + "%";
+  callFloats.set(who, [...(callFloats.get(who) || []), float].slice(-6));
+  document.querySelector(`#callpane .call-tile[data-key="${CSS.escape(who)}"]`)?.append(float);
+  setTimeout(() => {
+    float.remove();
+    callFloats.set(who, (callFloats.get(who) || []).filter((f) => f !== float));
+  }, 4000);
+}
+
 function drawCallTiles() {
   if (!callOn) return;
   const cams = new Set(); // the others' cameras that come in
-  const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera)]];
+  const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera, false, false, { muted: callOn.muted, hand: callOn.hand ? 0 : null })]];
+  // whose hand went up first
+  const queue = callOn.people.filter((p) => p.hand != null).sort((a, b) => a.hand - b.hand).map((p) => p.mri);
   if (callOn.sharing) all.push(["screen:me", callTile("screen:me", t("Your screen"), null, "screen", true, true)]);
   for (const p of callOn.people) {
     const name = p.name || t("A guest");
     if (p.screen) all.unshift(["screen:" + p.mri, callTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
-    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line, false, p.camera && !p.line)]);
+    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line, false, p.camera && !p.line, { ...p, place: queue.length > 1 ? queue.indexOf(p.mri) + 1 : 0 })]);
     if (p.line) cams.add(p.mri);
   }
   const big = all.find(([k]) => k === callOn.focus);
@@ -282,6 +378,8 @@ function drawCallTiles() {
   const rest = all.filter((x) => x !== big && !inGrid.includes(x)).sort((a, b) => cams.has(b[0]) - cams.has(a[0]));
   $("call-cams").replaceChildren(...inGrid.map(([, tile]) => tile));
   $("call-grid").replaceChildren(...rest.map(([, tile]) => tile));
+  // a redraw keeps what floats
+  for (const [who, floats] of callFloats) if (floats.length) document.querySelector(`#callpane .call-tile[data-key="${CSS.escape(who)}"]`)?.append(...floats);
   fitCams();
   // whose camera is big: it comes sharper, and always has a line
   const look = callOn.people.some((p) => p.mri === callOn.focus) ? callOn.focus : "";
@@ -337,6 +435,32 @@ const callSend = (what) => invoke("call_send", { what }).catch((e) => toast(Stri
 $("call-cam").addEventListener("click", () => callSend("camera"));
 $("call-mic").addEventListener("click", () => callSend("mute"));
 $("call-share").addEventListener("click", () => callSend("screen"));
+$("call-sound").addEventListener("click", () => callSend("sound"));
+$("call-react").addEventListener("click", () => {
+  const row = el("div", "call-reactions");
+  const names = { like: t("Like"), heart: t("Love"), applause: t("Applause"), laugh: t("Laugh"), surprised: t("Surprised") };
+  for (const [name, emoji] of CALL_REACTIONS) {
+    const b = el("button", null, emoji);
+    b.title = names[name];
+    b.setAttribute("aria-label", names[name]);
+    // the row stays: several in a row, as in Teams
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callSend("react " + name);
+    });
+    row.append(b);
+  }
+  showMenu([row, "-", { label: callOn.hand ? t("Lower your hand") : t("Raise your hand"), icon: "hand-palm", act: () => callSend("hand") }], $("call-react"));
+  overCall($("call-react"));
+});
+
+// the open menu goes over its button, its width now known
+function overCall(button) {
+  const menu = $("menu"), r = button.getBoundingClientRect();
+  menu.classList.add("call-menu");
+  menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, r.top - menu.offsetHeight - 4) + "px";
+}
 
 // ---- which microphone, speaker, camera, screen: the arrow at a button's right -----
 
@@ -354,7 +478,7 @@ function callPicked() {
   }
 }
 
-for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", t("Choose what to share")], ["call-mic", t("Choose the microphone and the speaker")]]) {
+for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", t("Choose what to share")], ["call-mic", t("Choose the microphone")], ["call-sound", t("Choose the speaker")]]) {
   const more = $(id + "-more");
   more.title = title;
   more.setAttribute("aria-label", title);
@@ -381,7 +505,8 @@ function callMenu(d) {
   const pick = (what, list, now) => list.map((x) => row(x.id ? x.name : x.name ? t("System default ({0})", { 0: x.name }) : t("System default"), x.id === now, () => callPick(what, x.id)));
   const part = (title, rows, none) => [el("div", "mh", title), ...(rows.length ? rows : [{ label: none, off: true, act() {} }])];
   let items;
-  if (id === "call-mic") items = [...part(t("Microphone"), pick("microphone", d.microphones, d.microphone), t("No microphone found")), "-", ...part(t("Speaker"), pick("speaker", d.speakers, d.speaker), t("No speaker found"))];
+  if (id === "call-mic") items = part(t("Microphone"), pick("microphone", d.microphones, d.microphone), t("No microphone found"));
+  else if (id === "call-sound") items = part(t("Speaker"), pick("speaker", d.speakers, d.speaker), t("No speaker found"));
   else if (id === "call-cam") items = part(t("Camera"), pick("webcam", d.cameras, d.camera), t("No camera found"));
   else {
     const share = (kind, icon, label, n) => ({ label, icon, act: () => callSend("share " + kind + (n ? " " + n : "")) });
@@ -397,11 +522,7 @@ function callMenu(d) {
   const shut = document.body.classList.contains("agenda-shut");
   showMenu(items, shut ? $(id) : more.parentElement);
   const menu = $("menu");
-  menu.classList.add("call-menu");
-  // over the button, its width now known
-  const r = (shut ? $(id) : more.parentElement).getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
-  menu.style.top = Math.max(8, r.top - menu.offsetHeight - 4) + "px";
+  overCall(shut ? $(id) : more.parentElement);
   for (const m of document.querySelectorAll(".call-more")) m.classList.toggle("open", m === more);
   new MutationObserver((_, o) => {
     if (menu.isConnected) return;

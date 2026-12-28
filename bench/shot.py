@@ -436,7 +436,7 @@ SCENES = {
     # a meeting in the call pane: eleven people, ten cameras (nine come in), made up
     "call": """
 (async () => {
-  callOn = { title: "Weekly sync", since: Date.now() - 754e3, muted: true, camera: false, sharing: false, lobby: [], people: [], focus: null, step: "" };
+  callOn = { title: "Weekly sync", since: Date.now() - 754e3, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], focus: null, step: "" };
   const names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga"];
   const people = names.map((name, i) => ({ mri: "8:orgid:p" + i, name, camera: i < 10, line: i < 9 ? String(i + 2) : null, screen: null }));
   window.__emit("call", { type: "people", people });
@@ -456,6 +456,22 @@ SCENES = {
   return true;
 })()
 """,
+    # microphones off, hands up, who speaks, a reaction; then each one's menu
+    **{"callpeople" + k: """
+(async () => {
+  startCall({ title: "Weekly sync", muted: false, camera: false });
+  window.__emit("call", { type: "step", text: "in the meeting" });
+  const p = (n, name, more) => ({ mri: "8:orgid:p" + n, name, camera: false, line: null, screen: null, muted: false, hand: null, spotlight: false, ...more });
+  window.__emit("call", { type: "people", people: [p(0, "Ana Souza", { hand: 7 }), p(1, "Bia Lima", { muted: true }), p(2, "Caio Prado", { muted: true, hand: 3 }), p(3, "Davi Reis", { spotlight: %s })] });
+  window.__emit("call", { type: "speaking", who: ["8:orgid:p0"] });
+  window.__emit("call", { type: "reaction", who: "8:orgid:p1", name: "heart" });
+  window.__emit("call", { type: "hand", up: %s });
+  window.__emit("call", { type: "sound", on: false });
+  await new Promise((r) => setTimeout(r, 900));
+  %s
+  return true;
+})()
+""" % v for k, v in {"": ("false", "true", ""), "-react": ("false", "false", 'document.getElementById("call-react").click();'), "-who": ("true", "false", """document.querySelector('.call-tile[data-key="8:orgid:p0"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 1100, clientY: 200 }));""")}.items()},
     # someone calls us, and a 1:1 call under way
     "ring": """
 (async () => {
@@ -480,7 +496,7 @@ SCENES = {
   await new Promise((r) => setTimeout(r, 200));
   return true;
 })()
-""" % v for k, v in {"mic": ("false", "mic", "true"), "cam": ("false", "cam", "true"), "share": ("true", "share", "true"), "windows": ("false", "share", "false")}.items()},
+""" % v for k, v in {"mic": ("false", "mic", "true"), "sound": ("false", "sound", "true"), "cam": ("false", "cam", "true"), "share": ("true", "share", "true"), "windows": ("false", "share", "false")}.items()},
     "callone": """
 (async () => {
   callCan = true;
