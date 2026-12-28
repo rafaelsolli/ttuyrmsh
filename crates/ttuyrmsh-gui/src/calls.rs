@@ -38,6 +38,28 @@ fn exe() -> Option<PathBuf> {
     found.clone()
 }
 
+/// Where the last call's log is: one call only, on this computer only.
+/// Times, events and codes; no names, addresses, links, sound or pictures.
+const LAST_LOG: &str = "last-call.log";
+
+fn log_path(name: &str) -> Option<PathBuf> {
+    Some(ttuyrmsh_core::session::cache_dir().ok()?.join(name))
+}
+
+/// A log to start, empty and only ours to read; none when it can't be
+/// written: the call goes on without it.
+fn new_log(name: &str) -> Option<String> {
+    let path = log_path(name)?;
+    ttuyrmsh_core::session::write_private(&path, b"").ok()?;
+    path.to_str().map(str::to_string)
+}
+
+/// A ring's own log: it becomes the last call's once answered, so one that
+/// was not takes nothing away.
+fn ring_log(id: u64) -> String {
+    format!("ring-{id}.log")
+}
+
 #[tauri::command(async)]
 pub fn call_available() -> bool {
     exe().is_some()
@@ -127,7 +149,12 @@ fn run(h: AppHandle, args: &[&str]) -> Result<(), String> {
     if running.is_some() {
         return Err("you are in a call already".into());
     }
-    *running = Some(start(args, move |v| tell(&h, v))?);
+    let log = new_log(LAST_LOG);
+    let mut args = args.to_vec();
+    if let Some(l) = &log {
+        args.extend(["--log", l.as_str()]);
+    }
+    *running = Some(start(&args, move |v| tell(&h, v))?);
     Ok(())
 }
 
@@ -170,7 +197,12 @@ pub fn ring(h: &AppHandle, payload: &serde_json::Value) -> Option<u64> {
     let mut why = String::new();
     // held until it is kept: a call that ends at once is taken away after
     let mut rings = RINGS.lock().ok()?;
-    let mut input = start(&["--ring", VIDEO[0], VIDEO[1], VIDEO[2]], move |v| {
+    let log = new_log(&ring_log(id));
+    let mut args = vec!["--ring", VIDEO[0], VIDEO[1], VIDEO[2]];
+    if let Some(l) = &log {
+        args.extend(["--log", l.as_str()]);
+    }
+    let mut input = start(&args, move |v| {
         if ours.load(Ordering::SeqCst) {
             return tell(&h, v);
         }
@@ -180,6 +212,9 @@ pub fn ring(h: &AppHandle, payload: &serde_json::Value) -> Option<u64> {
             None => {
                 if let Ok(mut r) = RINGS.lock() {
                     r.remove(&id);
+                }
+                if let Some(p) = log_path(&ring_log(id)) {
+                    let _ = std::fs::remove_file(p);
                 }
                 let _ = h.emit("ring-end", serde_json::json!({ "id": id, "why": why }));
             }
@@ -201,6 +236,9 @@ pub fn call_answer(ring: u64) -> Result<(), String> {
         if running.is_none() {
             let (mut input, taken) = RINGS.lock().map_err(|e| e.to_string())?.remove(&ring).ok_or("it stopped ringing")?;
             taken.store(true, Ordering::SeqCst);
+            if let (Some(from), Some(to)) = (log_path(&ring_log(ring)), log_path(LAST_LOG)) {
+                let _ = std::fs::rename(from, to);
+            }
             writeln!(input, "answer").and_then(|_| input.flush()).map_err(|e| e.to_string())?;
             *running = Some(input);
             return Ok(());

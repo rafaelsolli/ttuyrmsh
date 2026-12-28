@@ -37,6 +37,11 @@ impl Log {
         }
     }
 
+    /// `what`, and an error's words without what could be data in them.
+    pub fn why(&self, what: &str, error: &str) {
+        self.line(&format!("{what}: {}", words(error)));
+    }
+
     /// `what`, with the body's shape.
     pub fn body(&self, what: &str, body: &Value) {
         if self.0.is_some() {
@@ -55,6 +60,19 @@ impl Log {
 /// A field's name, unless it is data (people's ids are keys in a roster).
 fn is_name(key: &str) -> bool {
     key.len() <= 40 && key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && key.chars().filter(char::is_ascii_digit).count() < 4
+}
+
+/// Words only: an address, a link, an id or a long number becomes "·". What
+/// Teams wrote after an HTTP status goes: it may name people.
+fn words(text: &str) -> String {
+    let end = text.find("HTTP ").and_then(|i| text[i..].find(':').map(|j| i + j));
+    let text = &text[..end.unwrap_or(text.len())];
+    let word = |w: &str| {
+        let inner = w.trim_matches(|c: char| ":,.;()'\"".contains(c));
+        let data = inner.len() > 30 || inner.contains([':', '/', '@', '=']) || inner.chars().filter(char::is_ascii_digit).count() > 4 || inner.matches('.').count() > 1;
+        if data { "·".to_string() } else { w.to_string() }
+    };
+    text.split_whitespace().take(60).map(word).collect::<Vec<_>>().join(" ")
 }
 
 fn plain(text: &str) -> bool {
@@ -145,6 +163,13 @@ mod tests {
             assert!(!s.contains(gone), "{gone} in {s}");
         }
         assert!(s.contains("isMuted=true") && s.contains("(* ×2)") && s.contains("code=0") && s.contains("CallEndReasonLocalUserInitiated"), "{s}");
+    }
+
+    #[test]
+    fn an_error_keeps_its_words_only() {
+        let s = words("could not reach (https://x.example/secret?t=1): 8:orgid:1b2c at 10.0.0.7 ana@example.com, the connection was lost");
+        assert_eq!(s, "could not reach · · at · · the connection was lost");
+        assert_eq!(words("call: offering our camera: HTTP 403 Forbidden: Ana Lima may not"), "call: offering our camera: HTTP 403 Forbidden");
     }
 
     #[test]

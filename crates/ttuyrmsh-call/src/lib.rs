@@ -298,7 +298,10 @@ pub async fn ring(
     tell: impl Fn(Update),
 ) -> Result<()> {
     let outcome = ring_and_talk(http, me, payload, source, video, length, &mut commands, &log, &tell).await;
-    log.line(if outcome.is_ok() { "ended" } else { "ended by an error" });
+    match &outcome {
+        Ok(_) => log.line("ended"),
+        Err(e) => log.why("ended by an error", &format!("{e:#}")),
+    }
     tell(Update::Ended(match &outcome {
         Ok(why) => why.clone(),
         Err(e) => format!("{e:#}"),
@@ -499,8 +502,11 @@ async fn place(
         Ok(why) => why.clone(),
         Err(e) => format!("{e:#}"),
     };
-    // an error's text may carry what Teams answered: the log has its code above
-    log.line(if outcome.is_ok() { "ended" } else { "ended by an error" });
+    // an error's text may carry what Teams answered: the log leaves that out
+    match &outcome {
+        Ok(_) => log.line("ended"),
+        Err(e) => log.why("ended by an error", &format!("{e:#}")),
+    }
     tell(Update::Ended(why));
     outcome.map(|_| ())
 }
@@ -827,7 +833,7 @@ async fn run(
         ($why:expr) => {{
             offered = None;
             clashes = 0;
-            log.line("video: our camera's offer came to nothing");
+            log.why("video: our camera's offer came to nothing", &$why.to_string());
             stop_show!();
             if media.sends_video() {
                 media.stop_video();
