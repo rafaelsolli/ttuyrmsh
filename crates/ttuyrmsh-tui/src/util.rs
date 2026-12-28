@@ -1,5 +1,6 @@
 //! Formatting and desktop helpers shared by the CLI and the TUI.
 
+#[cfg(not(target_os = "macos"))]
 use std::process::{Command, Stdio};
 
 use ttuyrmsh_core::chatsvc::ConversationKind;

@@ -95,8 +95,19 @@ fn command(args: Vec<String>) -> std::process::Command {
         None => {
             let mut c = std::process::Command::new(&line[0]);
             c.args(&line[1..]);
-            #[cfg(unix)]
+            #[cfg(all(unix, not(target_os = "macos")))]
             std::os::unix::process::CommandExt::process_group(&mut c, 0);
+            // macOS has no setsid program, only the call
+            #[cfg(target_os = "macos")]
+            {
+                extern "C" {
+                    fn setsid() -> std::ffi::c_int;
+                }
+                // SAFETY: setsid is safe to call between fork and exec
+                unsafe {
+                    std::os::unix::process::CommandExt::pre_exec(&mut c, || if setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+                }
+            }
             c
         }
     };
@@ -629,6 +640,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("ttuyrmsh-talk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // as pwd tells it: a Mac's /var is a link to /private/var
+        let dir = dir.canonicalize().unwrap();
         let fake = dir.join("claude");
         // it answers with its folder, arguments and how many lines it got
         std::fs::write(&fake, "#!/bin/sh\nn=$(wc -l)\nprintf '{\"type\":\"result\",\"result\":\"in %s: %s (%s)\\\\n<reply>Oi, Ana!</reply>\",\"session_id\":\"s-9\"}\\n{\"type\":\"rate_limit_event\"}\\n' \"$(pwd)\" \"$1 $5 $6\" $n\n").unwrap();
@@ -681,7 +694,12 @@ mod tests {
         // its child went with it
         let child = std::fs::read_to_string(&mark).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
-        assert!(!Path::new(&format!("/proc/{}", child.trim())).exists(), "the child of a stopped ask still runs");
+        let runs = if cfg!(target_os = "macos") {
+            std::process::Command::new("ps").args(["-p", child.trim()]).output().unwrap().status.success()
+        } else {
+            Path::new(&format!("/proc/{}", child.trim())).exists()
+        };
+        assert!(!runs, "the child of a stopped ask still runs");
         assert!(!stop(&frame_tag(f.id)) && progress(&frame_tag(f.id)).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

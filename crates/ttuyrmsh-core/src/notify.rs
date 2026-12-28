@@ -110,6 +110,7 @@ struct Group {
     last: Instant,
     /// The notification service's id of the card showing the group (0: none
     /// known yet), to replace it by.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     id: u32,
 }
 
@@ -197,6 +198,7 @@ enum Card {
     Alone,
     /// The conversation's group card: `replace` it when one is showing,
     /// else start it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Group { chat: String, replace: bool },
 }
 
