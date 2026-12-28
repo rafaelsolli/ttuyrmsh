@@ -416,6 +416,11 @@ enum Cmd {
         #[arg(long)]
         on_reply: Option<String>,
     },
+    /// Spotify: what plays, and its controls (they need Premium)
+    Spotify {
+        #[command(subcommand)]
+        what: Option<Spotify>,
+    },
     /// Your calendar from now on: what is next, with join links
     Agenda {
         /// How many days ahead
@@ -485,6 +490,64 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum Spotify {
+    /// What plays now (also with no command)
+    Status,
+    /// Connect your account, with the Client ID of an app you make at
+    /// developer.spotify.com/dashboard (redirect URI http://127.0.0.1:8898/callback)
+    Login { client_id: String },
+    /// Forget the account here
+    Logout,
+    Play,
+    Pause,
+    Next,
+    Previous,
+    /// The volume, 0 to 100
+    Volume {
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
+        percent: u8,
+    },
+}
+
+/// `ttuyrmsh spotify`.
+async fn spotify(http: &Client, what: Spotify) -> Result<()> {
+    use ttuyrmsh_core::{music, spotify as sp};
+    let cache = ttuyrmsh_core::cache::Cache::open_default()?;
+    let act = match what {
+        Spotify::Login { client_id } => {
+            let login = sp::Login::start(&client_id).await?;
+            println!("say yes in the browser; if it doesn't open: {}", login.url);
+            let _ = ttuyrmsh_core::system::open_url(&login.url);
+            println!("connected: {}", music::finish(http, &cache, &client_id, login).await?);
+            return Ok(());
+        }
+        Spotify::Logout => {
+            music::forget(&cache)?;
+            println!("forgotten here; to take the access back: https://www.spotify.com/account/apps");
+            return Ok(());
+        }
+        Spotify::Status => {
+            match music::playing(http, &cache).await? {
+                Some(p) => {
+                    let song = p.item.map_or("something Spotify doesn't name".into(), |i| if i.by.is_empty() { i.name } else { format!("{} · {}", i.name, i.by) });
+                    println!("{} {song} ({})", if p.playing { "playing:" } else { "paused:" }, p.device.name);
+                }
+                None => println!("nothing playing"),
+            }
+            return Ok(());
+        }
+        Spotify::Play => sp::Act::Play,
+        Spotify::Pause => sp::Act::Pause,
+        Spotify::Next => sp::Act::Next,
+        Spotify::Previous => sp::Act::Previous,
+        Spotify::Volume { percent } => sp::Act::Volume { percent },
+    };
+    // the music would outlive this command, with nothing to stop its player
+    ttuyrmsh_core::player::not_here();
+    music::act(http, &cache, &act).await
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -506,6 +569,7 @@ async fn main() -> Result<()> {
             println!("session removed");
             Ok(())
         }
+        Cmd::Spotify { what } => spotify(&http, what.unwrap_or(Spotify::Status)).await,
         Cmd::Update { check, auto, file } => update(check, auto, file).await,
         Cmd::Whoami => {
             let s = load(&http).await?;

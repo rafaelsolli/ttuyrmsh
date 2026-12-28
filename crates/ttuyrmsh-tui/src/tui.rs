@@ -28,6 +28,7 @@ mod msgbox;
 mod reminders;
 mod calls;
 mod meeting;
+mod music;
 mod work;
 mod boards;
 mod agenda;
@@ -222,6 +223,11 @@ enum Msg {
     CallPicture(String, Vec<u8>),
     CallDecoded(String, u16, u16, Result<ratatui_image::protocol::Protocol>),
     CallTick,
+    /// Spotify: what plays (none: not connected), an action done (what to
+    /// say), a list of the library with its question's number (music.rs)
+    Music(Option<Result<Option<ttuyrmsh_core::spotify::Playing>>>),
+    MusicDone(Result<Option<String>>),
+    MusicList(u64, Result<(Vec<ttuyrmsh_core::spotify::Entry>, bool)>),
     /// a task list's items, an item in full (work.rs)
     WorkItems(String, Result<Vec<ttuyrmsh_core::work::Item>>),
     WorkDetail(String, String, Result<ttuyrmsh_core::work::Detail>),
@@ -574,6 +580,8 @@ struct App {
     meeting: Option<meeting::Meeting>,
     /// your task lists (work.rs)
     work: work::WorkState,
+    /// Spotify (music.rs)
+    music: music::MusicState,
     mail_board: boards::Board,
     task_board: boards::Board,
     /// ✦ talking to Claude about the open chat, and what only you see
@@ -1038,6 +1046,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         agenda: Default::default(),
         meeting: None,
         work: Default::default(),
+        music: Default::default(),
         mail_board: Default::default(),
         task_board: Default::default(),
         talkback: Default::default(),
@@ -1081,6 +1090,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     app.load_saved();
     app.load_reminders();
     app.load_work();
+    app.start_music();
     app.start_agenda();
     {
         let tx = app.tx.clone();
@@ -1132,6 +1142,8 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     set_mouse(false);
     write_raw(TITLE_POP);
     ratatui::restore();
+    // the music this terminal plays goes with it
+    ttuyrmsh_core::player::stop();
     // no longer one of your devices: presence moves on at once
     if app.backend.pushed.load(std::sync::atomic::Ordering::Relaxed) {
         let gone = async {
@@ -1500,6 +1512,9 @@ impl App {
             Msg::CallPicture(line, jpeg) => self.on_call_picture(line, jpeg),
             Msg::CallDecoded(line, c, r, res) => self.on_call_decoded(line, c, r, res),
             Msg::CallTick => {}
+            Msg::Music(res) => self.on_music(res),
+            Msg::MusicDone(res) => self.on_music_done(res),
+            Msg::MusicList(n, res) => self.on_music_list(n, res),
             Msg::WorkItems(id, res) => self.on_work_items(id, res),
             Msg::WorkDetail(list, key, res) => self.on_work_detail(list, key, res),
             Msg::WorkActed(list, key, res) => self.on_work_acted(list, key, res),
@@ -1742,6 +1757,13 @@ impl App {
         if self.card.is_some() {
             return self.key_card(k);
         }
+        // F6 to F9: Spotify's library and buttons
+        if self.key_music(k.code) {
+            return;
+        }
+        if self.music.panel.is_some() && !ctrl {
+            return self.key_music_panel(k);
+        }
         if self.shared.is_some() && !ctrl {
             return self.key_shared(k);
         }
@@ -1846,6 +1868,9 @@ impl App {
         let (x, y) = (m.column, m.row);
         let inside = |r: Rect| r.contains(ratatui::layout::Position { x, y });
         match m.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.music.panel.is_some() && inside(self.chat_area) => {
+                self.scroll_music(m.kind == MouseEventKind::ScrollUp);
+            }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if self.shared.is_some() && inside(self.chat_area) => {
                 self.scroll_shared(m.kind == MouseEventKind::ScrollUp);
             }
@@ -1880,6 +1905,10 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left | MouseButton::Right) if self.card.is_some() => {
                 self.click_card(x, y);
+            }
+            MouseEventKind::Down(MouseButton::Left) if self.click_music(x, y) => {}
+            MouseEventKind::Down(MouseButton::Left) if self.music.panel.is_some() && !inside(self.list_area) => {
+                self.click_music_panel(x, y);
             }
             MouseEventKind::Down(MouseButton::Left) if self.shared.is_some() && !inside(self.list_area) => {
                 self.click_shared(x, y);
@@ -2062,6 +2091,10 @@ impl App {
         if let Some(m) = self.meeting.as_mut() {
             m.area = Rect::default();
         }
+        // Spotify's buttons: at the foot of the agenda's pane, or of the
+        // whole right side when there is none
+        let pane_shown = !self.agenda.hidden && f.area().width >= agenda::WIDE;
+        let right = if pane_shown { right } else { self.draw_music_line(f, right) };
         // a meeting: in the agenda's place, wider; over the chat when narrow
         // and picked (F3), else a line above it
         let mut meeting_over = None;
@@ -2074,6 +2107,7 @@ impl App {
             } else if f.area().width >= agenda::WIDE {
                 let wide = (right.width * 2 / 5).clamp(agenda::PANE_WIDTH, 90);
                 let [chat, pane] = Layout::horizontal([Constraint::Min(20), Constraint::Length(wide)]).areas(right);
+                let pane = self.draw_music_line(f, pane);
                 self.draw_meeting(f, pane);
                 chat
             } else if self.focus == Focus::Agenda {
@@ -2089,6 +2123,7 @@ impl App {
             right
         } else if f.area().width >= agenda::WIDE {
             let [chat, pane] = Layout::horizontal([Constraint::Min(20), Constraint::Length(agenda::PANE_WIDTH)]).areas(right);
+            let pane = self.draw_music_line(f, pane);
             if self.has_board(boards::Which::Tasks) {
                 let h = self.board_height(boards::Which::Tasks, pane.height, 0.45);
                 let [ag, tasks] = Layout::vertical([Constraint::Min(8), Constraint::Length(h)]).areas(pane);
@@ -2110,6 +2145,7 @@ impl App {
             self.draw_meeting(f, area);
         }
         self.draw_shared(f);
+        self.draw_music_panel(f);
         self.draw_status(f, status);
         self.draw_text_selection(f.buffer_mut());
         self.draw_chat_menu(f);
@@ -2204,7 +2240,7 @@ impl App {
                 }
                 Focus::MailBoard => "E-MAIL · ↑↓ pick · Enter open the folder or the thread · t the tasks · c or Esc the chats",
                 Focus::TaskBoard => "TASKS · ↑↓ pick · Enter open the list or the item · r read the lists again · e the e-mail · c or Esc the chats · (lists are made in the GUI's Settings)",
-                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J answer or join a call (Alt+N decline) · n new chat · o meeting/web · F5 settings and new versions · r reload · z compact · q quit",
+                Focus::List => "↑↓/jk move · e e-mail · t tasks · Enter open · / or Ctrl+K search chats, groups and people (or click 🔍) · Alt+↑↓ previous/next chat · f unread/chats/meetings · m chat menu (or right-click) · s your status · Alt+J answer or join a call (Alt+N decline) · n new chat · o meeting/web · F5 settings and new versions · F6 Spotify · r reload · z compact · q quit",
                 Focus::Filter => "type to filter chats, groups and people (a nickname or the real name) · #tag your tags · Enter open (or start a chat with a person) · Esc clear",
                 Focus::Members => "↑↓ pick · Enter rename / add / chat with them / leave · Delete or x remove someone (twice) · n nickname · # tags (only here) · Esc close",
                 Focus::Search => "type words · ↑↓ pick · Enter open the chat at that message · Ctrl+F (later) back to these results · Esc close",

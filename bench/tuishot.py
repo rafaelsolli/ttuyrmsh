@@ -115,7 +115,7 @@ def main():
             with open(f"{home}/config/ttuyrmsh/update.json", "w") as f:
                 json.dump({"checked_ms": int(time.time() * 1000), "latest": {"version": a.new_version, "page": "https://example.com", "files": []}}, f)
         # TTUYRMSH_CALL_EXE: a made-up call (bench/fakecall.py)
-        env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE", "FAKECALL_CAMERAS", "TTUYRMSH_FAKE_RING") if k in os.environ}
+        env = {k: os.environ[k] for k in ("PATH", "TTUYRMSH_CALL_EXE", "FAKECALL_CAMERAS", "TTUYRMSH_FAKE_RING", "TTUYRMSH_FAKE_MUSIC") if k in os.environ}
         env.update(HOME=home, TERM="xterm-256color", LANG="C.UTF-8", COLORTERM="truecolor",
                    XDG_DATA_HOME=f"{home}/data", XDG_CACHE_HOME=f"{home}/cache", XDG_CONFIG_HOME=f"{home}/config",
                    # every request dies here: nothing leaves the machine

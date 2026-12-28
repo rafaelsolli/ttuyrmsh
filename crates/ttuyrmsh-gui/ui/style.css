@@ -2393,3 +2393,53 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .sig-paper:focus{outline:2px solid var(--brand)}
 .sig-paper img{max-width:min(100%,420px);height:auto}
 .sig-acts{display:flex;gap:8px}
+
+/* Spotify (music.js): the media buttons at the foot of the right column,
+   what comes next opening above them */
+.music { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 36%; border-top: 1px solid var(--line); margin-top: auto; }
+.music[hidden], .music [hidden] { display: none; }
+.mu-bar { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 8px; flex: none; }
+.mu-gap { flex: 1; }
+.mu-bar .ico { width: 20px; height: 20px; }
+.mu-bar .mu-side, .mu-bar .mu-lib { color: var(--fg-icon); }
+.mu-bar .mu-lib.bad { color: var(--red); }
+.mu-bar .mu-play { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: var(--on-brand); }
+.mu-bar .mu-play:hover:not(:disabled) { background: var(--brand); color: var(--on-brand); filter: brightness(1.1); }
+.mu-bar .mu-play .ico { width: 16px; height: 16px; }
+.mu-line { flex: none; height: 8px; margin: -4px 0; position: relative; z-index: 1; cursor: pointer; display: flex; align-items: center; }
+.mu-line > span { display: block; height: 2px; background: var(--brand); }
+.mu-line:hover > span { height: 4px; }
+.mu-next { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; }
+.mu-next-head { padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
+.mu-vol { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; }
+.mu-vol .ico { width: 20px; height: 20px; color: var(--fg-icon); flex: none; }
+.mu-vol input { flex: 1; min-width: 120px; accent-color: var(--brand); }
+body.agenda-shut .music { max-height: none; }
+body.agenda-shut .mu-bar { flex-direction: column; height: auto; padding: 8px 0; }
+body.agenda-shut :is(.mu-next, .mu-line, .mu-gap, .mu-side) { display: none; }
+/* a song's or a playlist's row, there and in the library */
+.mu-list { list-style: none; margin: 0; padding: 0; }
+.mu-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; padding-right: 8px; }
+.mu-row:hover { background: var(--hover); }
+.mu-go { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 6px 8px; text-align: left; }
+.mu-cover { width: 36px; height: 36px; flex: none; border-radius: 4px; overflow: hidden; background: var(--line); color: var(--fg2); display: flex; align-items: center; justify-content: center; }
+.mu-cover.round { border-radius: 50%; }
+.mu-cover img { width: 100%; height: 100%; object-fit: cover; }
+.mu-cover .ico { width: 18px; height: 18px; }
+.mu-what { min-width: 0; display: flex; flex-direction: column; }
+.mu-what > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mu-what b { font-weight: 400; }
+.mu-what span { font-size: 12px; color: var(--fg2); }
+.mu-row.on .mu-what b { color: var(--brand); font-weight: 600; }
+.mu-ms { font-size: 12px; color: var(--fg2); font-variant-numeric: tabular-nums; }
+.mu-add { opacity: 0; }
+.mu-row:hover .mu-add, .mu-add:focus-visible { opacity: 1; }
+.mu-head > .ico { width: 24px; height: 24px; color: var(--fg-icon); flex: none; }
+.mu-head .field { flex: 1; min-width: 0; background: var(--bg); color: var(--fg); }
+.mu-body { max-width: 712px; margin: 0 auto; padding: 0 24px; }
+.mu-title { margin: 20px 8px 8px; font-size: 14px; font-weight: 600; }
+.mu-of { display: flex; align-items: center; gap: 8px; padding: 16px 0 8px; }
+.mu-of .mu-title { flex: 1; min-width: 0; margin: 0; font-size: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mu-more { margin: 12px 8px; }
+/* Settings ▸ Music: the player's three steps */
+.mu-step > .ico { width: 20px; height: 20px; }

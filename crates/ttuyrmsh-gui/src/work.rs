@@ -18,7 +18,7 @@ use ttuyrmsh_core::worklists::{self, Jira, WorkList, ACCOUNT, LIST};
 /// rows a list shows
 const MAX: usize = 50;
 
-fn http() -> &'static ttuyrmsh_core::reqwest::Client {
+pub(crate) fn http() -> &'static ttuyrmsh_core::reqwest::Client {
     static HTTP: OnceLock<ttuyrmsh_core::reqwest::Client> = OnceLock::new();
     HTTP.get_or_init(ttuyrmsh_core::chatsvc::http_client)
 }

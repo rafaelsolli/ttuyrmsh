@@ -219,7 +219,7 @@ operation pointing at the Rust that calls it. Open it in
   and them. This project is not affiliated with or endorsed by Microsoft.
 - **There is no server of ours.** Tokens and the cache stay on your machine,
   in files only you can read. It talks to Microsoft; to GitHub, for updates
-  (you can turn that off) and your lists there; to Jira, if you add it; and to
+  (you can turn that off) and your lists there; to Jira and to Spotify, if you add them; and to
   Claude, about what you ask.
 - **It can break.** The APIs are undocumented and change now and then; the fix
   comes as an update.

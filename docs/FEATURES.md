@@ -75,6 +75,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Call history                                    | ✅ | ✅ | ✅ | — |
 | Task lists: Jira issues, GitHub issues and pull requests | — | ◐ a board under the agenda, set up in the GUI | ✅ | ✅ `list_tasks`, `read_task` · `ttuyrmsh tasks` |
 | Act on a task: comment, move (Jira's transitions, close or reopen), approve or request changes | — | ✅ c m a x | ✅ | ✅ `task_action` · `ttuyrmsh tasks --comment/--move/--approve` |
+| Spotify: the media buttons, what comes next, your library and its search (your own Client ID; needs Premium); with your Soloist key, the music plays on this computer too (set up in the window) | — | ✅ F6 to F9 | ✅ at the foot of the right column | ◐ `ttuyrmsh spotify` (no MCP tool) |
 | Sign in, and Outlook on the web, in a small window of the app (experimental, off at first) | — | — | ✅ Settings › General | — |
 | E-mail signatures (Outlook's own): which go on new mail and replies, a new one from a card, change, delete | — Outlook | ✅ F5 | ✅ Settings › E-mail | ✅ `signatures`, `signature_action` · `ttuyrmsh signatures` |
 | Calls and meetings (audio, video, screen)       | ✅ | ◐ meetings, up to 9 cameras at once; 1:1, sound only | ◐ meetings, up to 9 cameras at once; 1:1, sound only | ◐ `ttuyrmsh call --meeting`, `--to`, `--wait`, `--status`, `--check` · `call_status` |

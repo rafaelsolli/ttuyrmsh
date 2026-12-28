@@ -51,6 +51,7 @@ pub mod search;
 pub mod session;
 pub mod share;
 pub mod signatures;
+pub mod spotify;
 pub mod sync;
 pub mod teams;
 pub mod trouter;

@@ -77,6 +77,7 @@ const SECTIONS = [
   ["mail", "envelope-simple", t("E-mail")],
   ["agenda", "calendar-blank", t("Agenda")],
   ["tasks", "kanban", t("Tasks")],
+  ["music", "music-notes", t("Music")],
   ["ai", "sparkle", t("AI")],
   ["keys", "keyboard", t("Keyboard shortcuts")],
   ["about", "info", t("About ttuyrmsh")],
@@ -518,6 +519,7 @@ const SECTION_BODY = {
     draw();
     return [jira, github];
   },
+  music: () => musicSettings(), // music.js
   // Claude: how it answers (an API key, or the claude program's login);
   // its features once it can
   ai: () => {
