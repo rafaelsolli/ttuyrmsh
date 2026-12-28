@@ -414,6 +414,8 @@ to be confirmed with `inventory`):
        `RcmNotFound`, now taken as done). The GUI keeps it out of its
        list meanwhile, as the TUI did. The stream pages (backwardLink):
        up to 4 pages are read.
+       A message saved twice within a moment has two records, and taking
+       it away turns only one: the record changed last (`version`) tells.
      - emoji out as Teams': text emoji become Teams' own pictures
        (`<span class="animated-emoticon-20-{id}"><img itemtype=".../Emoji"
        itemid="{id}" src="…/emoticons/{id}/default/20_f.png" alt="🙂">`)

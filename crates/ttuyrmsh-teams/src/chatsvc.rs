@@ -557,6 +557,38 @@ pub struct ChatClient {
     cache: Option<std::sync::Arc<dyn Store>>,
 }
 
+/// The messages saved now, out of `48:saved`'s records. A message saved
+/// twice at once has two, and taking it away turns only one of them to
+/// `unSaved`: the record changed last tells.
+fn saved_from(records: &[Value]) -> Vec<SavedRef> {
+    let num = |v: &Value| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
+    let mut last: std::collections::HashMap<(&str, u64), (u64, &Value)> = std::collections::HashMap::new();
+    for m in records {
+        let a = &m["properties"]["activity"];
+        if a["activityType"] != "savedMessage" {
+            continue;
+        }
+        let (Some(conversation), Some(message)) = (a["sourceThreadId"].as_str(), num(&a["sourceMessageId"])) else { continue };
+        let changed = num(&m["version"]).or_else(|| num(&m["id"])).unwrap_or(0);
+        let e = last.entry((conversation, message)).or_insert((changed, m));
+        if changed > e.0 {
+            *e = (changed, m);
+        }
+    }
+    let mut out: Vec<SavedRef> = last
+        .into_iter()
+        .filter(|(_, (_, m))| m["properties"]["activity"]["activitySubtype"] == "saved")
+        .map(|((conversation, message), (_, m))| SavedRef {
+            conversation: conversation.to_string(),
+            message_id: message.to_string(),
+            topic: m["properties"]["activity"]["sourceThreadTopic"].as_str().filter(|t| !t.is_empty()).map(str::to_string),
+            saved_ms: num(&m["id"]).unwrap_or(0),
+        })
+        .collect();
+    out.sort_by_key(|r| std::cmp::Reverse(r.saved_ms));
+    out
+}
+
 impl ChatClient {
     pub fn new(http: reqwest::Client, session: &Session) -> Self {
         Self {
@@ -785,8 +817,8 @@ impl ChatClient {
     }
 
     /// Saved messages, most recently saved first. The `48:saved` stream has
-    /// one record per message ever saved, turned from `saved` to `unSaved`
-    /// a few seconds after it is taken away; past its first 200 records,
+    /// one record per message ever saved (two at times, see `saved_from`),
+    /// turned from `saved` to `unSaved` a few seconds after it is taken away; past its first 200 records,
     /// three older pages (800 records in all).
     pub async fn saved(&self) -> Result<Vec<SavedRef>> {
         let mut v = self
@@ -801,30 +833,7 @@ impl ChatClient {
             v = self.get_json(&path).await?;
             records.extend(v["messages"].as_array().cloned().unwrap_or_default());
         }
-        let mut out = Vec::new();
-        for m in &records {
-            let a = &m["properties"]["activity"];
-            if a["activityType"] != "savedMessage" || a["activitySubtype"] != "saved" {
-                continue;
-            }
-            let (Some(conversation), Some(message_id)) = (
-                a["sourceThreadId"].as_str(),
-                a["sourceMessageId"].as_u64().map(|n| n.to_string()).or_else(|| a["sourceMessageId"].as_str().map(str::to_string)),
-            ) else {
-                continue;
-            };
-            if out.iter().any(|r: &SavedRef| r.message_id == message_id) {
-                continue;
-            }
-            out.push(SavedRef {
-                conversation: conversation.to_string(),
-                message_id,
-                topic: a["sourceThreadTopic"].as_str().filter(|t| !t.is_empty()).map(str::to_string),
-                saved_ms: m["id"].as_str().and_then(|i| i.parse().ok()).unwrap_or(0),
-            });
-        }
-        out.sort_by_key(|r| std::cmp::Reverse(r.saved_ms));
-        Ok(out)
+        Ok(saved_from(&records))
     }
 
     /// Your reminders, the soonest first; done ones after, the latest done
@@ -1490,6 +1499,21 @@ fn parse_horizons(v: &Value) -> Vec<(String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_twice_and_taken_away_once_is_gone() {
+        let rec = |id: u64, version: u64, sub: &str, msg: u64| {
+            json!({ "id": id.to_string(), "version": version.to_string(), "properties": { "activity": {
+                "activityType": "savedMessage", "activitySubtype": sub, "sourceThreadId": "19:a@thread.v2", "sourceMessageId": msg } } })
+        };
+        let ids = |r: &[Value]| saved_from(r).into_iter().map(|r| r.message_id).collect::<Vec<_>>();
+        // message 1 has two records, one turned to unSaved later
+        let mut r = vec![rec(300, 300, "saved", 2), rec(201, 900, "unSaved", 1), rec(200, 200, "saved", 1), rec(400, 400, "saved", 3)];
+        assert_eq!(ids(&r), ["3", "2"]);
+        // saved again after that: back
+        r.push(rec(950, 950, "saved", 1));
+        assert_eq!(ids(&r), ["1", "3", "2"]);
+    }
 
     #[test]
     fn a_one_on_one_id_names_its_two_people() {
