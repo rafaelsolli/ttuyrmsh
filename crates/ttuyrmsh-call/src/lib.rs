@@ -5,6 +5,7 @@ mod error;
 pub mod log;
 pub mod camera;
 mod candidates;
+mod clip;
 mod devices;
 mod screen;
 mod media;
@@ -61,6 +62,8 @@ pub enum Update {
     Speaking(Vec<String>),
     /// someone's reaction ("me": ours), by its name in [`REACTIONS`]
     Reaction(String, String),
+    /// a clip of ours in the camera's place, and one in the microphone's
+    Playing { picture: bool, sound: bool },
     Ended(String),
 }
 
@@ -129,6 +132,11 @@ pub enum Command {
     ToggleHand,
     /// one of [`REACTIONS`]
     React(String),
+    /// this file in the camera's place for a while (a film with its sound,
+    /// the .wav beside it); none: what is there goes
+    Show(Option<std::path::PathBuf>),
+    /// this one in the microphone's place
+    Play(Option<std::path::PathBuf>),
 }
 
 /// The most cameras of others at once.
@@ -619,6 +627,62 @@ async fn run(
             }
         });
     };
+    // clips of ours: each one's number, so an old one's end stops no new one
+    let (clip_tx, mut clip_rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+    let (mut clips, mut shown, mut played): (u32, u32, u32) = (0, 0, 0);
+    // the sound that plays is the film's
+    let mut film_sound = false;
+    macro_rules! tell_playing {
+        () => {
+            tell(Update::Playing { picture: media.showing(), sound: media.playing() })
+        };
+    }
+    macro_rules! stop_play {
+        () => {
+            if media.stop_play() {
+                log.line("our sound ended");
+                film_sound = false;
+                if muted {
+                    say_muted(true, &mut said);
+                }
+                tell_playing!();
+            }
+        };
+    }
+    macro_rules! stop_show {
+        () => {
+            if media.stop_show() {
+                log.line("our clip ended");
+                // off, or its size again
+                say_camera(media.sends_video(), &media, &camera_at, &ask_at, &mut camera_asks);
+                if film_sound {
+                    stop_play!();
+                }
+                tell_playing!();
+            }
+        };
+    }
+    macro_rules! play {
+        ($path:expr) => {{
+            clips += 1;
+            let (n, done) = (clips, clip_tx.clone());
+            let on = media.playing();
+            match media.play($path, Box::new(move || { let _ = done.send(n); })) {
+                Ok(()) => {
+                    played = n;
+                    log.line("a sound of ours plays");
+                    if muted && !on {
+                        say_muted(false, &mut said);
+                    }
+                    true
+                }
+                Err(e) => {
+                    tell(Update::Step(format!("the clip: {e:#}")));
+                    false
+                }
+            }
+        }};
+    }
     // who was there as we came in
     if roster_lobby(&conversation.roster, &mut lobby) {
         tell(Update::Lobby(lobby.clone().into_iter().collect()));
@@ -760,6 +824,7 @@ async fn run(
                 },
                 Command::Camera(id) => {
                     let Some(VideoOut::Camera(had)) = camera_out.clone() else { continue };
+                    stop_show!();
                     let cameras: Vec<Device> = devices::cameras().into_iter().map(|(c, _)| c).collect();
                     if !cameras.iter().any(|c| c.id == id) {
                         log.line("the camera picked is not here");
@@ -792,6 +857,7 @@ async fn run(
                         tell(Update::Step("no camera in this call".into()));
                         continue;
                     };
+                    stop_show!();
                     let on = !media.sends_video();
                     let done: Result<()> = if on { media.send_video(out.clone()) } else { media.stop_video(); Ok(()) };
                     match done {
@@ -857,7 +923,41 @@ async fn run(
                         Err(e) => tell(Update::Step(format!("the reaction: {e:#}"))),
                     }
                 }
+                Command::Show(None) => stop_show!(),
+                Command::Play(None) => stop_play!(),
+                Command::Show(_) | Command::Play(_) if connected_at.is_none() => tell(Update::Step("the clip: the call isn't up yet".into())),
+                Command::Show(Some(path)) => {
+                    clips += 1;
+                    let (n, done) = (clips, clip_tx.clone());
+                    match media.show(&path, Box::new(move || { let _ = done.send(n); })) {
+                        Ok(()) => {
+                            shown = n;
+                            log.line("a clip of ours in the camera's place");
+                            say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
+                            if film_sound {
+                                stop_play!();
+                            }
+                            let sound = path.with_extension("wav");
+                            if sound.is_file() {
+                                film_sound = play!(&sound);
+                            }
+                            tell_playing!();
+                        }
+                        Err(e) => tell(Update::Step(format!("the clip: {e:#}"))),
+                    }
+                }
+                Command::Play(Some(path)) => {
+                    if play!(&path) {
+                        film_sound = false;
+                    }
+                    tell_playing!();
+                }
+                // over a sound of ours it stops that: a muted microphone doesn't open
+                Command::ToggleMute if media.playing() && muted => stop_play!(),
                 Command::ToggleMute => {
+                    // first: the microphone comes back already so
+                    media.mute(!muted);
+                    stop_play!();
                     muted = !muted;
                     media.mute(muted);
                     log.line(if muted { "microphone off" } else { "microphone on" });
@@ -868,6 +968,13 @@ async fn run(
                 }
             },
             Some(why) = failed.recv() => bail!(why),
+            Some(n) = clip_rx.recv() => {
+                if n == shown {
+                    stop_show!();
+                } else if n == played {
+                    stop_play!();
+                }
+            }
             Some(mut d) = devices_rx.recv() => {
                 media.sound_devices(&mut d);
                 tell(Update::Devices(d));
@@ -1108,6 +1215,9 @@ async fn run(
                                 tell(Update::Hand(up.is_some()));
                             }
                             hand = up;
+                            if us.server_muted && !was.server_muted && media.playing() {
+                                stop_play!();
+                            }
                             if us.server_muted && !was.server_muted && !muted {
                                 muted = true;
                                 media.mute(true);
@@ -1263,6 +1373,31 @@ mod tests {
             }
         }
         assert!(heard.0 > 20 && heard.1 > 20, "heard {heard:?}, {} and {}", caller.connected(), called.connected());
+        // a sound in the microphone's place: far louder than the tone, then
+        // over by itself, and the tone again
+        let loud: Vec<u8> = (0..48_000u32).flat_map(|n| (((n as f64 * 660.0 * std::f64::consts::TAU / 48_000.0).sin() * 30_000.0) as i16).to_le_bytes()).collect();
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\0\0\0\0".to_vec();
+        wav.extend(loud);
+        let path = std::env::temp_dir().join(format!("ttuyrmsh-loud-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        caller.mute(true);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        caller.play(&path, Box::new(move || { let _ = tx.send(()); })).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut most = 0f64;
+        let over = loop {
+            tokio::select! {
+                end = rx.recv() => break end,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => most = most.max(called.counts().await.level_in as f64),
+            }
+        };
+        assert!(over.is_some() && most > 0.5, "the loudest heard: {most}");
+        assert!(caller.stop_play() && !caller.stop_play());
+        // the microphone was off, and is
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let after = called.counts().await.level_in;
+        assert!(after < 0.05, "still heard: {after}");
+        assert!(caller.show(&path, Box::new(|| {})).is_err());
     }
 
     /// Which device each stream of ours is on, as PipeWire links them:

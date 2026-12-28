@@ -8,9 +8,10 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -21,23 +22,31 @@ static RUNNING: Mutex<Option<ChildStdin>> = Mutex::new(None);
 /// are then the running call's).
 static RINGS: Mutex<BTreeMap<u64, (ChildStdin, Arc<AtomicBool>)>> = Mutex::new(BTreeMap::new());
 
-/// Whether the program next to us can run calls (built with them).
+/// The program that runs calls: the first one built with them (the one next
+/// to us may not be, in a developer's build). Asked again until there is one.
+fn exe() -> Option<PathBuf> {
+    static FOUND: Mutex<Option<PathBuf>> = Mutex::new(None);
+    let mut found = FOUND.lock().ok()?;
+    if !found.as_ref().is_some_and(|p| p.is_file()) {
+        *found = crate::claude::tui_exes().find(|p| {
+            let mut cmd = Command::new(p);
+            cmd.args(["call", "--help"]).stdin(Stdio::null()).stderr(Stdio::null());
+            ttuyrmsh_core::system::no_window(&mut cmd);
+            cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--ring"))
+        });
+    }
+    found.clone()
+}
+
 #[tauri::command(async)]
 pub fn call_available() -> bool {
-    static CAN: OnceLock<bool> = OnceLock::new();
-    *CAN.get_or_init(|| {
-        let Some(exe) = crate::claude::tui_exe() else { return false };
-        let mut cmd = Command::new(exe);
-        cmd.args(["call", "--help"]).stdin(Stdio::null()).stderr(Stdio::null());
-        ttuyrmsh_core::system::no_window(&mut cmd);
-        cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("--ring"))
-    })
+    exe().is_some()
 }
 
 /// Starts `ttuyrmsh call <args> --events`: its input, and each of its news
 /// to `news`; None once it ended.
 fn start(args: &[&str], mut news: impl FnMut(Option<serde_json::Value>) + Send + 'static) -> Result<ChildStdin, String> {
-    let exe = crate::claude::tui_exe().ok_or("the ttuyrmsh program (it runs calls) isn't installed")?;
+    let exe = exe().ok_or("the ttuyrmsh program (it runs calls) isn't installed")?;
     let mut cmd = Command::new(exe);
     cmd.arg("call").args(args).arg("--events");
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -211,17 +220,23 @@ pub fn call_decline(ring: u64) -> Result<(), String> {
 /// "look <mri>" (whose camera is shown big; alone, nobody's), "sound" (heard
 /// here or not), "hand" (up or down), "react <name>", "mute-person <mri>", "hangup";
 /// "devices" (what there is to call with, told as `devices`), and the picks:
-/// "microphone <id>", "speaker <id>", "webcam <id>", "share screen|window <id>".
+/// "microphone <id>", "speaker <id>", "webcam <id>", "share screen|window <id>";
+/// "show" and "play" stop what clips::clip_play started.
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
     let word = what.split(' ').next().unwrap_or_default();
     let says_what = ["look", "microphone", "speaker", "webcam", "share", "mute-person", "react"].contains(&word) && !what.contains(['\n', '\r']);
-    if !says_what && !["mute", "sound", "hand", "camera", "screen", "devices", "admit", "hangup"].contains(&what.as_str()) {
+    if !says_what && !["mute", "sound", "hand", "camera", "screen", "devices", "admit", "hangup", "show", "play"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }
+    say(|input| writeln!(input, "{what}"))
+}
+
+/// A line to the running call.
+pub fn say(line: impl FnOnce(&mut ChildStdin) -> std::io::Result<()>) -> Result<(), String> {
     let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
     let input = running.as_mut().ok_or("no call runs")?;
-    writeln!(input, "{what}").and_then(|_| input.flush()).map_err(|e| e.to_string())
+    line(input).and_then(|_| input.flush()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

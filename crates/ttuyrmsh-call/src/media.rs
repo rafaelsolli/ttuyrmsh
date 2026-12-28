@@ -62,6 +62,12 @@ pub struct Media {
     camera_size: (u32, u32),
     /// the most the mixer takes of our camera, as it last said
     camera_ask: crate::signal::PictureAsk,
+    /// a clip is in the camera's place: the camera goes on, unseen
+    covered: Arc<AtomicBool>,
+    /// that clip: its track, its switch, its size
+    shown: Option<(RtcVideoTrack, Arc<AtomicBool>, (u32, u32))>,
+    /// a clip in the microphone's place, and whether that one was open
+    played: Option<(RtcAudioTrack, Arc<AtomicBool>, bool)>,
     /// our camera's line: it is offered sending, a picture or not
     camera_line: Option<RtpTransceiver>,
     /// the shared screens' line (others', and ours)
@@ -196,7 +202,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, silent: false, last_voice: 0, gathered, direct: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), covered: Default::default(), shown: None, played: None, camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, silent: false, last_voice: 0, gathered, direct: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -269,7 +275,7 @@ impl Media {
                 let (w, h) = crate::camera::WANT;
                 let pulse = crate::camera::Pulse::default();
                 let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, false);
-                self.camera_size = crate::camera::start(device, source.clone(), running.clone(), pulse.clone(), pictures)?;
+                self.camera_size = crate::camera::start(device, source.clone(), running.clone(), pulse.clone(), self.covered.clone(), pictures)?;
                 self.camera_pulse = Some(pulse);
                 source
             }
@@ -369,21 +375,112 @@ impl Media {
         }
     }
 
+    /// A clip in the camera's place, on or off; `ended` is told when it
+    /// comes to its end by itself (call [`Media::stop_show`] then).
+    pub fn show(&mut self, path: &std::path::Path, ended: crate::clip::Ended) -> Result<()> {
+        let Some(line) = self.camera_line.clone() else { bail!("this call takes no picture of ours") };
+        let picture = crate::clip::picture(path)?;
+        self.stop_show();
+        let size = picture.size;
+        let source = NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false);
+        let track = self.factory.create_video_track("clip", source.clone());
+        line.sender().set_track(Some(MediaStreamTrack::Video(track.clone()))).map_err(|e| anyhow!("{e}"))?;
+        let running = Arc::new(AtomicBool::new(true));
+        self.covered.store(true, Ordering::Relaxed);
+        self.shown = Some((track, running.clone(), size));
+        let _ = self.fit_camera();
+        if let Err(e) = crate::clip::show(picture, source, running, self.pictures(), ended) {
+            self.stop_show();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// The camera back in its place (or nothing, if it is off). False: no
+    /// clip was there.
+    pub fn stop_show(&mut self) -> bool {
+        let Some((_, running, _)) = self.shown.take() else { return false };
+        running.store(false, Ordering::Relaxed);
+        if let Some(line) = &self.camera_line {
+            let _ = line.sender().set_track(self.camera.as_ref().map(|(t, _)| MediaStreamTrack::Video(t.clone())));
+        }
+        self.covered.store(false, Ordering::Relaxed);
+        let _ = self.fit_camera();
+        true
+    }
+
+    pub fn showing(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// A sound in the microphone's place, as [`Media::show`]. The microphone
+    /// closes meanwhile: WebRTC would send what it hears in the same line.
+    pub fn play(&mut self, path: &std::path::Path, ended: crate::clip::Ended) -> Result<()> {
+        let samples = crate::clip::sound(path)?;
+        self.stop_play();
+        let options = AudioSourceOptions { echo_cancellation: false, noise_suppression: false, auto_gain_control: false };
+        let source = NativeAudioSource::new(options, crate::clip::RATE, 1, 0);
+        let track = self.factory.create_audio_track("clip", source.clone());
+        let open = std::mem::take(&mut self.microphone_open);
+        if open {
+            self.factory.set_adm_recording_enabled(false);
+            self.factory.stop_recording();
+        }
+        let running = Arc::new(AtomicBool::new(true));
+        self.played = Some((track.clone(), running.clone(), open));
+        if let Err(e) = self.say_with(&track) {
+            self.stop_play();
+            return Err(e);
+        }
+        tokio::spawn(crate::clip::play(samples, source, running, ended));
+        Ok(())
+    }
+
+    /// The microphone back, muted or not as it was. False: nothing played.
+    pub fn stop_play(&mut self) -> bool {
+        let Some((_, running, open)) = self.played.take() else { return false };
+        running.store(false, Ordering::Relaxed);
+        let _ = self.say_with(&self.track);
+        if open {
+            self.open_microphone();
+        }
+        true
+    }
+
+    pub fn playing(&self) -> bool {
+        self.played.is_some()
+    }
+
+    /// What goes out in our voice's line.
+    fn say_with(&self, track: &RtcAudioTrack) -> Result<()> {
+        for peer in [Some(&self.peer), self.old.as_ref()].into_iter().flatten() {
+            // told by what it receives: asking a sender with no track (a camera
+            // that is off) for its track crashes libwebrtc's wrapper
+            for t in peer.transceivers() {
+                if matches!(t.receiver().track(), Some(MediaStreamTrack::Audio(_))) {
+                    t.sender().set_track(Some(MediaStreamTrack::Audio(track.clone()))).map_err(|e| anyhow!("{e}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The mixer's ask of our camera: its size, and a whole picture at once
     /// if it waits for one (someone new watches).
     pub fn camera_asked(&mut self, ask: crate::signal::PictureAsk) -> Result<()> {
         let whole = ask.whole;
         self.camera_ask = ask;
         self.fit_camera()?;
-        if let (Some(line), true, true) = (&self.camera_line, whole, self.camera.is_some()) {
+        if let (Some(line), true, true) = (&self.camera_line, whole, self.camera.is_some() || self.shown.is_some()) {
             line.sender().generate_key_frame(&[]).map_err(|e| anyhow!("the camera: {e}"))?;
         }
         Ok(())
     }
 
     fn fit_camera(&self) -> Result<()> {
-        let Some(line) = self.camera_line.as_ref().filter(|_| self.camera.is_some()) else { return Ok(()) };
-        let (by, fps) = self.camera_ask.fit(self.camera_size.0, self.camera_size.1);
+        let Some(line) = self.camera_line.as_ref().filter(|_| self.camera.is_some() || self.shown.is_some()) else { return Ok(()) };
+        let (w, h) = self.camera_size();
+        let (by, fps) = self.camera_ask.fit(w, h);
         let mut p = line.sender().parameters();
         for e in &mut p.encodings {
             e.scale_resolution_down_by = Some(by);
@@ -401,9 +498,9 @@ impl Media {
         Ok(())
     }
 
-    /// The size our camera sends.
+    /// The size our camera sends, or the clip in its place.
     pub fn camera_size(&self) -> (u32, u32) {
-        self.camera_size
+        self.shown.as_ref().map_or(self.camera_size, |(_, _, size)| *size)
     }
 
     /// The offer for a new call: one audio line and, if we take video, a
@@ -535,7 +632,7 @@ impl Media {
                 }
             }
             if first {
-                peer.add_track(MediaStreamTrack::Audio(self.track.clone()), &["microphone"]).map_err(|e| fail("audio", e.to_string()))?;
+                peer.add_track(MediaStreamTrack::Audio(self.played.as_ref().map_or(&self.track, |(t, ..)| t).clone()), &["microphone"]).map_err(|e| fail("audio", e.to_string()))?;
             }
             let answer = peer.create_answer(AnswerOptions::default()).await.map_err(|e| fail("our answer", e.to_string()))?.to_string();
             let desc = SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| fail("our answer", format!("{e:?}")))?;
@@ -769,6 +866,9 @@ impl Drop for Media {
     fn drop(&mut self) {
         if let Some(t) = &self.tone {
             t.store(false, Ordering::Relaxed);
+        }
+        for running in [self.shown.take().map(|(_, r, _)| r), self.played.take().map(|(_, r, _)| r)].into_iter().flatten() {
+            running.store(false, Ordering::Relaxed);
         }
         self.stop_video();
         self.stop_screen();

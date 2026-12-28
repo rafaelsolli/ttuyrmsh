@@ -29,7 +29,7 @@ async function joinCall(what, title, orElse) {
 }
 
 function startCall(what) {
-  callOn = { since: 0, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], focus: null, step: t("Connecting…"), ...what };
+  callOn = { since: 0, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], clip: {}, focus: null, step: t("Connecting…"), ...what };
   if (!agenda.open) setAgenda(true);
   drawCall();
   drawCallTiles();
@@ -171,6 +171,7 @@ listen("call", ({ payload: e }) => {
     else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
     else if (e.text.startsWith("the microphone: ")) toast(t("Couldn't use that microphone: {0}", { 0: e.text.slice(16) }));
     else if (e.text.startsWith("the speaker: ")) toast(t("Couldn't use that speaker: {0}", { 0: e.text.slice(13) }));
+    else if (e.text.startsWith("the clip: ")) toast(t("Couldn't play it: {0}", { 0: e.text.slice(10) }));
     else if (e.text.startsWith("could not mute them")) toast(t("Couldn't turn their microphone off: only who organizes or presents can"));
     else if (e.text === "someone turned your microphone off") toast(t("Someone turned your microphone off"));
     else if (e.text.startsWith("the hand: ")) toast(t("Couldn't raise or lower your hand: {0}", { 0: e.text.slice(10) }));
@@ -216,10 +217,12 @@ listen("call", ({ payload: e }) => {
     if (shown && !(callOn.focus || "").startsWith("screen:")) callOn.focus = shown.mri;
     else if (!shown && lit.has(callOn.focus) && !e.people.some((p) => p.spotlight && p.mri === callOn.focus)) callOn.focus = null;
     drawCallTiles();
-  } else if (e.type === "lobby") callOn.lobby = e.names;
+  } else if (e.type === "playing") clipNews(e);
+  else if (e.type === "lobby") callOn.lobby = e.names;
   else if (e.type === "ended" || e.type === "exit") {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
+    clipQuiet();
     callMenuFor = "";
     if ($("menu")?.classList.contains("call-menu")) closeMenu();
     callPictures.clear();
@@ -261,6 +264,9 @@ function drawCall() {
   const share = $("call-share");
   share.classList.toggle("on", callOn.sharing);
   share.title = callOn.sharing ? t("Stop sharing") : t("Share your screen");
+  const clip = callOn.clip;
+  $("call-clip").hidden = !clip.picture && !clip.sound;
+  $("call-clip-text").textContent = clip.picture ? t("Everyone sees “{0}”", { 0: clipName(clip.picture) }) : clip.sound ? t("Everyone hears “{0}”", { 0: clipName(clip.sound) }) : "";
   const n = callOn.lobby.length;
   $("call-lobby").hidden = !n;
   $("call-lobby-text").textContent = n === 1 ? t("{0} is waiting in the lobby", { 0: callOn.lobby[0] || t("A guest") }) : t("{0} waiting in the lobby", { 0: n });
@@ -360,7 +366,7 @@ function showReaction(who, name) {
 function drawCallTiles() {
   if (!callOn) return;
   const cams = new Set(); // the others' cameras that come in
-  const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera, false, false, { muted: callOn.muted, hand: callOn.hand ? 0 : null })]];
+  const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera || callOn.clip.picture, false, false, { muted: callOn.muted, hand: callOn.hand ? 0 : null })]];
   // whose hand went up first
   const queue = callOn.people.filter((p) => p.hand != null).sort((a, b) => a.hand - b.hand).map((p) => p.mri);
   if (callOn.sharing) all.push(["screen:me", callTile("screen:me", t("Your screen"), null, "screen", true, true)]);
@@ -483,8 +489,10 @@ for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", 
   more.title = title;
   more.setAttribute("aria-label", title);
   // asked each time: something may have been plugged in
-  const ask = () => {
+  const ask = async () => {
     callMenuFor = id;
+    const kind = CLIP_KINDS[id];
+    if (kind) clips[kind] = await invoke("clip_list", { kind }).catch(() => []);
     callSend("devices");
   };
   let wasOpen = false;
@@ -496,6 +504,162 @@ for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", 
   });
 }
 
+// ---- a clip in the camera's place, or in the microphone's ----------------------------
+
+const CLIP_KINDS = { "call-cam": "camera", "call-mic": "sound" };
+const clips = { camera: [], sound: [] }; // the files kept, by name
+const CLIP_MOST = 30; // seconds of a video or a sound
+const clipName = (file) => file.replace(/\.[^.]*$/, "");
+let clipAsked = {}; // what we last asked to play: { picture, sound }
+let clipHeard = null; // what plays here too, so we know what they hear
+
+function clipRows(kind) {
+  const camera = kind === "camera";
+  const rows = clips[kind].map((file) => {
+    const box = el("div", "clip-row");
+    const it = { label: clipName(file), icon: !camera ? "music-notes" : /\.(film|gif)$/.test(file) ? "film-strip" : "image", act: () => clipPlay(kind, file) };
+    const del = el("button", "clip-del");
+    del.title = t("Delete “{0}”", { 0: clipName(file) });
+    del.setAttribute("aria-label", del.title);
+    del.append(icon("trash"));
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      confirmDialog(t("Delete “{0}”? Your original file stays where it is.", { 0: clipName(file) }), t("Delete"), () => invoke("clip_remove", { kind, name: file }).catch((x) => toast(String(x))));
+    });
+    box.append(menuItem(it, box), del);
+    return box;
+  });
+  const add = { label: camera ? t("Add a picture, GIF or video…") : t("Add a sound…"), icon: "plus", act: () => clipPick(kind) };
+  return ["-", el("div", "mh", camera ? t("Show for a while, instead of the camera") : t("Play, instead of the microphone")), ...rows, add];
+}
+
+async function clipPlay(kind, file) {
+  const what = kind === "camera" ? "picture" : "sound";
+  clipAsked = what === "picture" ? { picture: file } : { ...clipAsked, sound: file };
+  try {
+    const sound = await invoke("clip_play", { kind, name: file });
+    if (!sound) return;
+    clipQuiet();
+    const ctx = new AudioContext();
+    clipHeard = ctx;
+    const from = ctx.createBufferSource(), vol = ctx.createGain();
+    from.buffer = await ctx.decodeAudioData(Uint8Array.from(atob(sound), (c) => c.charCodeAt(0)).buffer);
+    vol.gain.value = 0.5;
+    from.connect(vol).connect(ctx.destination);
+    // stopped meanwhile
+    if (clipHeard === ctx) from.start();
+  } catch (e) {
+    toast(t("Couldn't play it: {0}", { 0: e.message || e }));
+  }
+}
+
+function clipQuiet() {
+  clipHeard?.close().catch(() => {});
+  clipHeard = null;
+}
+
+function clipNews(e) {
+  const had = callOn.clip.picture;
+  callOn.clip = { picture: e.picture && (clipAsked.picture || "…"), sound: e.sound && (clipAsked.sound || clipAsked.picture || "…") };
+  if (!e.sound) clipQuiet();
+  // the camera's own picture, not the clip's last one
+  if (!e.picture && had) callPictures.delete("me");
+  drawCallTiles();
+}
+$("call-clip-stop").textContent = t("Stop");
+$("call-clip-stop").addEventListener("click", () => {
+  if (callOn.clip.picture) callSend("show");
+  if (callOn.clip.sound) callSend("play");
+});
+
+function clipPick(kind) {
+  const input = el("input");
+  input.type = "file";
+  input.accept = kind === "camera" ? "image/png,image/jpeg,image/gif,image/webp,video/*" : "audio/*,video/*";
+  input.addEventListener("change", () => input.files[0] && clipAdd(kind, input.files[0]));
+  input.click();
+}
+
+const clip64 = (bytes) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+// a sound as the call plays it: 48 kHz, mono, 16 bits; none in it: null
+async function clipSound(file) {
+  const all = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(await file.arrayBuffer());
+  const length = Math.floor(Math.min(all.duration, CLIP_MOST) * 48000);
+  if (!length) return null;
+  const ctx = new OfflineAudioContext(1, length, 48000);
+  const from = ctx.createBufferSource();
+  from.buffer = all;
+  from.connect(ctx.destination);
+  from.start();
+  const one = (await ctx.startRendering()).getChannelData(0);
+  const out = new Int16Array(one.length);
+  for (let i = 0; i < one.length; i++) out[i] = Math.max(-1, Math.min(1, one[i])) * 32767;
+  return clip64(new Uint8Array(out.buffer));
+}
+
+// a video as pictures with their times: it plays once, unseen, and each
+// moment is drawn (so it takes as long as it lasts)
+async function clipFrames(file) {
+  const video = el("video"), url = URL.createObjectURL(file);
+  video.muted = true;
+  video.playsInline = true;
+  try {
+    await new Promise((ok, no) => {
+      video.onloadeddata = ok;
+      video.onerror = () => no(new Error(t("this computer can't open that video")));
+      setTimeout(() => no(new Error(t("this computer can't open that video"))), 15000);
+      video.src = url;
+    });
+    const canvas = el("canvas"), by = Math.min(640 / video.videoWidth, 360 / video.videoHeight);
+    canvas.width = Math.max(2, Math.round(video.videoWidth * by));
+    canvas.height = Math.max(2, Math.round(video.videoHeight * by));
+    const draw = canvas.getContext("2d"), frames = [];
+    await video.play();
+    let last = -1, moved = Date.now();
+    while (!video.ended && video.currentTime < CLIP_MOST) {
+      if (video.currentTime > last) {
+        last = video.currentTime;
+        moved = Date.now();
+        draw.drawImage(video, 0, 0, canvas.width, canvas.height);
+        frames.push([Math.round(last * 1000), canvas.toDataURL("image/jpeg", 0.8).split(",")[1]]);
+      } else if (Date.now() - moved > 8000) throw new Error(t("this computer can't open that video"));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    return frames;
+  } finally {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function clipAdd(kind, file) {
+  try {
+    if (file.size > 300e6) throw new Error(t("the file is too big"));
+    const add = { kind, name: file.name };
+    if (kind === "sound") {
+      add.sound = await clipSound(file).catch(() => null);
+      if (!add.sound) throw new Error(t("this computer can't open that sound"));
+    } else if (file.type.startsWith("image/")) add.data = clip64(new Uint8Array(await file.arrayBuffer()));
+    else {
+      toast(t("Preparing the video: it takes as long as it lasts, up to {0} s", { 0: CLIP_MOST }));
+      // no sound in it is no error
+      [add.frames, add.sound] = await Promise.all([clipFrames(file), clipSound(file).catch(() => null)]);
+    }
+    const name = await invoke("clip_add", add);
+    toast(kind === "camera" ? t("“{0}” is in the camera's menu", { 0: clipName(name) }) : t("“{0}” is in the microphone's menu", { 0: clipName(name) }));
+  } catch (e) {
+    toast(t("Couldn't add it: {0}", { 0: e.message || e }));
+  }
+}
+
 // the devices came: the menu of the arrow that asked, the ones in use ticked
 function callMenu(d) {
   const id = callMenuFor;
@@ -505,9 +669,9 @@ function callMenu(d) {
   const pick = (what, list, now) => list.map((x) => row(x.id ? x.name : x.name ? t("System default ({0})", { 0: x.name }) : t("System default"), x.id === now, () => callPick(what, x.id)));
   const part = (title, rows, none) => [el("div", "mh", title), ...(rows.length ? rows : [{ label: none, off: true, act() {} }])];
   let items;
-  if (id === "call-mic") items = part(t("Microphone"), pick("microphone", d.microphones, d.microphone), t("No microphone found"));
+  if (id === "call-mic") items = [...part(t("Microphone"), pick("microphone", d.microphones, d.microphone), t("No microphone found")), ...clipRows("sound")];
   else if (id === "call-sound") items = part(t("Speaker"), pick("speaker", d.speakers, d.speaker), t("No speaker found"));
-  else if (id === "call-cam") items = part(t("Camera"), pick("webcam", d.cameras, d.camera), t("No camera found"));
+  else if (id === "call-cam") items = [...part(t("Camera"), pick("webcam", d.cameras, d.camera), t("No camera found")), ...clipRows("camera")];
   else {
     const share = (kind, icon, label, n) => ({ label, icon, act: () => callSend("share " + kind + (n ? " " + n : "")) });
     // the system's picker shows them; else they are listed here

@@ -50,13 +50,13 @@ impl Pulse {
 /// Opens the camera and feeds `source` from it on a thread of its own
 /// (a camera stays on the thread that opened it) until `running` goes
 /// off; the size it gives, or why it would not open.
-pub fn start(device: Option<String>, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, pictures: Option<Arc<crate::media::video::Pictures>>) -> Result<(u32, u32)> {
+pub fn start(device: Option<String>, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, covered: Arc<AtomicBool>, pictures: Option<Arc<crate::media::video::Pictures>>) -> Result<(u32, u32)> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new().name("camera".into()).spawn(move || match open(device.as_deref()) {
         Ok((camera, w, h)) => {
             let _ = tx.send(Ok((w, h)));
             pulse.beat();
-            pump(camera, source, running, pulse, pictures);
+            pump(camera, source, running, pulse, covered, pictures);
         }
         Err(e) => {
             let _ = tx.send(Err(e));
@@ -84,8 +84,9 @@ pub fn open(device: Option<&str>) -> Result<(Camera, u32, u32)> {
     Ok((camera, r.width(), r.height()))
 }
 
-/// Reads `camera` into `source` until `running` goes off.
-pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, pictures: Option<Arc<crate::media::video::Pictures>>) {
+/// Reads `camera` into `source` until `running` goes off; what it sees goes
+/// nowhere while `covered` (a clip is in its place).
+pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBool>, pulse: Pulse, covered: Arc<AtomicBool>, pictures: Option<Arc<crate::media::video::Pictures>>) {
     let started = Instant::now();
     let mut failures = 0u32;
     while running.load(Ordering::Relaxed) {
@@ -104,6 +105,9 @@ pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBo
                 continue;
             }
         };
+        if covered.load(Ordering::Relaxed) {
+            continue;
+        }
         let r = frame.resolution();
         let (w, h) = (r.width() & !1, r.height() & !1);
         if w < 2 || h < 2 {

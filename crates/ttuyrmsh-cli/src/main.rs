@@ -1476,7 +1476,8 @@ fn events() -> bool {
 }
 
 /// A program's pick of what to call with: "microphone <id>", "speaker <id>"
-/// (alone, the system's), "webcam <id>", "share screen" or "share window",
+/// (alone, the system's), "webcam <id>", "show <file>" and "play <file>" (a
+/// clip in the camera's or the microphone's place; alone, it stops), "share screen" or "share window",
 /// with the number of the one where the system doesn't ask.
 #[cfg(feature = "calls")]
 fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
@@ -1489,6 +1490,8 @@ fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
         "webcam" => Command::Camera(rest.into()),
         "mute-person" if !rest.is_empty() => Command::MutePerson(rest.into()),
         "react" => Command::React(rest.into()),
+        "show" => Command::Show((!rest.is_empty()).then(|| rest.into())),
+        "play" => Command::Play((!rest.is_empty()).then(|| rest.into())),
         "share" => {
             let (kind, id) = rest.split_once(' ').unwrap_or((rest, ""));
             let id = if id.is_empty() { None } else { Some(id.parse().ok()?) };
@@ -1607,7 +1610,7 @@ fn keep_status(u: &ttuyrmsh_call::Update) {
         }
         Update::Step(s) if s == "in the meeting" || s == "in the call" => (r.since_ms, r.step) = (Some(ms), String::new()),
         Update::Step(s) if r.since_ms.is_none() => r.step = s.clone(),
-        Update::Step(_) | Update::Devices(_) | Update::Sound(_) | Update::Hand(_) | Update::Speaking(_) | Update::Reaction(..) => {}
+        Update::Step(_) | Update::Devices(_) | Update::Sound(_) | Update::Hand(_) | Update::Speaking(_) | Update::Reaction(..) | Update::Playing { .. } => {}
         Update::Counts(_) => r.since_ms = r.since_ms.or(Some(ms)),
         Update::Muted(m) => r.muted = *m,
         Update::Camera(on) => r.camera = *on,
@@ -1652,6 +1655,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
                     "picker": d.picker, "screens": shown(&d.screens), "windows": shown(&d.windows),
                 })
             }
+            Update::Playing { picture, sound } => serde_json::json!({ "type": "playing", "picture": picture, "sound": sound }),
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
         use std::io::Write;
@@ -1681,6 +1685,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Sound(on) => eprintln!("· the call's sound {}", if on { "ON" } else { "off" }),
         Update::Hand(up) => eprintln!("· your hand is {}", if up { "UP" } else { "down" }),
         Update::Reaction(_, name) => eprintln!("· a reaction: {name}"),
+        Update::Playing { picture, sound } => eprintln!("· your clips: {}", match (picture, sound) { (true, true) => "a film", (true, false) => "a picture", (false, true) => "a sound", _ => "none" }),
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }

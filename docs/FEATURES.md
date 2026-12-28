@@ -80,6 +80,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | E-mail signatures (Outlook's own): which go on new mail and replies, a new one from a card, change, delete | — Outlook | ✅ F5 | ✅ Settings › E-mail | ✅ `signatures`, `signature_action` · `ttuyrmsh signatures` |
 | Calls and meetings (audio, video, screen)       | ✅ | ◐ meetings, up to 9 cameras at once; 1:1, sound only | ◐ meetings, up to 9 cameras at once; 1:1, sound only | ◐ `ttuyrmsh call --meeting`, `--to`, `--wait`, `--status`, `--check` · `call_status` |
 | Choose the microphone, speaker, camera, screen or window during a call | ✅ | — the system's | ✅ the arrow at each button | — |
+| A picture, GIF or video for a while in the camera's place; a sound in the microphone's | — | — | ✅ only here: the arrow at the camera and at the microphone (1:1: sounds) | — |
 | Mute the call here · who has the microphone off, who speaks, who is spotlighted | ✅ | — | ✅ meetings; 1:1: mute here, who speaks | — |
 | Raise your hand, react, turn someone's microphone off | ✅ | — | ✅ meetings (someone's microphone: their tile's ⋯ or a right click) | — |
 | Desktop notifications (messages, calls, meetings) | ✅ | ✅ | ✅ | — |

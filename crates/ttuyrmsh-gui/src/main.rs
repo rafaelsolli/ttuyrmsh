@@ -16,6 +16,7 @@ mod alerts;
 mod calls;
 mod apps;
 mod claude;
+mod clips;
 mod find;
 mod list;
 mod mail;
@@ -966,6 +967,10 @@ fn main() {
             calls::call_answer,
             calls::call_decline,
             calls::call_send,
+            clips::clip_list,
+            clips::clip_add,
+            clips::clip_remove,
+            clips::clip_play,
             work::work_item,
             work::work_set_claude_command,
             mail::mail_saved,

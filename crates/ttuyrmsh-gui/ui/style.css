@@ -2352,6 +2352,12 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-menu .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .call-menu .mi { flex: none; }
 .call-menu .mi > .ico:first-child { width: 16px; height: 16px; }
+.clip-row { display: flex; align-items: center; }
+.clip-row .mi { flex: 1; min-width: 0; }
+.clip-del { flex: none; width: 28px; height: 28px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; opacity: 0; }
+.clip-row:hover .clip-del, .clip-del:focus-visible { opacity: .75; }
+.clip-del:hover { opacity: 1; color: #e0566e; }
+.clip-del .ico { width: 15px; height: 15px; }
 .call-menu .pad { width: 16px; margin-right: 4px; flex: none; }
 .call-btn.leave { background: #c4314b; color: #fff; }
 .call-btn.leave:hover { background: #a72840; filter: none; }

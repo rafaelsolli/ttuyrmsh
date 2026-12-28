@@ -110,6 +110,7 @@ MOCK = """
     (window.__asked ||= []).push(cmd);
     if (window.__OUT && ["sections", "saved_ids", "scheduled_list", "me", "presence", "reminders_list", "agenda", "activity_list", "teams_settings", "mail_folders", "chat_info"].includes(cmd)) throw "token endpoint: invalid_grant — AADSTS70043";
     switch (cmd) {
+      case "clip_list": return a.kind === "sound" ? ["risada.wav", "tambores.wav"] : ["já volto.png", "dancinha.gif", "abertura com um nome bem comprido mesmo, daqueles.film"];
       case "chats": return data.chats;
       case "sign_in_code": return ["https://login.microsoft.com/device", "K7PQ2XWN9"];
       case "qr_code": return [29, "1111111001011100100100111111110000010110100111111001000001101110100010111010110010111011011101000011111000100101110110111010101100100111001011101100000100010010000111010000011111111010101010101010111111100000000011111101100100000000101010100001001111011000100101101000010100011010011100100110111111111101000110010110111000011000101100111100111100101100101011100000110000100101110101101101001001000111001001100000100010101001000101010110001100000100110011011100101001100111101110101101111001011011001010011101010001110011011001001011110100000011010001101001001011110010110000011010100101100110000111101111100000000000010101100100010001011111111110011110101101101011011100000100010011011101000110111011101011110010010011111000110111010000001101100100110111101110101110101000001001110011000001001110101110111110001011111110100101001101111100011"];
@@ -508,6 +509,7 @@ SCENES = {
   startCall({ title: "Weekly sync", muted: false, camera: true, sharing: %s });
   window.__emit("call", { type: "step", text: "in the meeting" });
   document.getElementById("call-%s-more").click();
+  await new Promise((r) => setTimeout(r, 50));
   window.__emit("call", { type: "devices", microphone: "", speaker: "Headset Pro", camera: "Webcam", picker: %s,
     microphones: [{ id: "", name: "Built-in Microphone" }, { id: "Built-in Microphone", name: "Built-in Microphone" }, { id: "Headset Pro", name: "Headset Pro" }],
     speakers: [{ id: "", name: "Speakers" }, { id: "Speakers", name: "Speakers" }, { id: "Headset Pro", name: "Headset Pro" }, { id: "x", name: "A display with quite a long name, HDMI / DisplayPort 3 Output" }],
@@ -517,6 +519,21 @@ SCENES = {
   return true;
 })()
 """ % v for k, v in {"mic": ("false", "mic", "true"), "sound": ("false", "sound", "true"), "cam": ("false", "cam", "true"), "share": ("true", "share", "true"), "windows": ("false", "share", "false")}.items()},
+    # a clip of ours in the camera's place
+    "callclip": """
+(async () => {
+  startCall({ title: "Weekly sync", muted: true });
+  window.__emit("call", { type: "step", text: "in the meeting" });
+  window.__emit("call", { type: "people", people: [{ mri: "8:orgid:p0", name: "Ana Souza", camera: false, line: null, screen: null, muted: false, hand: null, spotlight: false }] });
+  await clipPlay("camera", "dancinha.gif");
+  window.__emit("call", { type: "playing", picture: true, sound: false });
+  const c = Object.assign(document.createElement("canvas"), { width: 320, height: 180 }), d = c.getContext("2d");
+  d.fillStyle = "#5b5fc7"; d.fillRect(0, 0, 320, 180); d.fillStyle = "#fff4ce"; d.arc(160, 90, 50, 0, 7); d.fill();
+  window.__emit("call", { type: "picture", line: "me", jpeg: c.toDataURL("image/jpeg").split(",")[1] });
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""",
     "callone": """
 (async () => {
   callCan = true;
