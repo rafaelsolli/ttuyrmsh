@@ -36,12 +36,17 @@ pub fn start(device: Option<String>, source: NativeVideoSource, running: Arc<Ato
     rx.recv().map_err(|_| anyhow!("the camera: its thread died"))?
 }
 
-/// Opens the camera (`device`: its number, or its path on Linux; none:
-/// the first) and returns the size it gives.
+/// Opens the camera (`device`: its name, its number, or its path on Linux;
+/// none, or one that isn't here: the first) and returns the size it gives.
 pub fn open(device: Option<&str>) -> Result<(Camera, u32, u32)> {
     let index = match device {
-        None => CameraIndex::Index(0),
-        Some(d) => d.parse::<u32>().map(CameraIndex::Index).unwrap_or_else(|_| CameraIndex::String(d.to_string())),
+        Some(d) if d.starts_with('/') => CameraIndex::String(d.to_string()),
+        Some(d) if d.parse::<u32>().is_ok() => CameraIndex::Index(d.parse()?),
+        _ => {
+            let cameras = crate::devices::cameras();
+            let named = cameras.iter().find(|(c, _)| Some(c.id.as_str()) == device).or(cameras.first());
+            named.map_or(CameraIndex::Index(0), |(_, index)| index.clone())
+        }
     };
     let want = CameraFormat::new(Resolution::new(WANT.0, WANT.1), FrameFormat::YUYV, 30);
     let mut camera = Camera::new(index, RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(want))).map_err(|e| anyhow!("the camera: {e}"))?;

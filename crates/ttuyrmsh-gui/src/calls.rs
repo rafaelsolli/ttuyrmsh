@@ -3,7 +3,7 @@
 //! here), a process of its own, so the media stack (WebRTC) is loaded only
 //! while a call runs and never in the GUI. Its news come as JSON lines,
 //! emitted to the page as `call`; the page's asks go back as words (mute,
-//! camera, screen, admit, look, hangup). The GUI closing closes its input:
+//! camera, screen, admit, look, hangup, and the devices: call_send). The GUI closing closes its input:
 //! the call hangs up (one still ringing goes on ringing elsewhere).
 
 use std::collections::BTreeMap;
@@ -165,11 +165,14 @@ pub fn call_decline(ring: u64) -> Result<(), String> {
 }
 
 /// An ask of the running call: "mute", "camera", "screen" (on/off), "admit",
-/// "look <mri>" (whose camera is shown big; alone, nobody's), "hangup".
+/// "look <mri>" (whose camera is shown big; alone, nobody's), "hangup";
+/// "devices" (what there is to call with, told as `devices`), and the picks:
+/// "microphone <id>", "speaker <id>", "webcam <id>", "share screen|window <id>".
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
-    let look = what == "look" || (what.starts_with("look ") && !what.contains(['\n', '\r']));
-    if !look && !["mute", "camera", "screen", "admit", "hangup"].contains(&what.as_str()) {
+    let word = what.split(' ').next().unwrap_or_default();
+    let says_what = ["look", "microphone", "speaker", "webcam", "share"].contains(&word) && !what.contains(['\n', '\r']);
+    if !says_what && !["mute", "camera", "screen", "devices", "admit", "hangup"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }
     let mut running = RUNNING.lock().map_err(|e| e.to_string())?;

@@ -458,6 +458,21 @@ SCENES = {
   return true;
 })()
 """,
+    # the arrows' menus: made-up devices, as the call tells them
+    **{"callmenu-" + k: """
+(async () => {
+  startCall({ title: "Weekly sync", muted: false, camera: true, sharing: %s });
+  window.__emit("call", { type: "step", text: "in the meeting" });
+  document.getElementById("call-%s-more").click();
+  window.__emit("call", { type: "devices", microphone: "", speaker: "Headset Pro", camera: "Webcam", picker: %s,
+    microphones: [{ id: "", name: "Built-in Microphone" }, { id: "Built-in Microphone", name: "Built-in Microphone" }, { id: "Headset Pro", name: "Headset Pro" }],
+    speakers: [{ id: "", name: "Speakers" }, { id: "Speakers", name: "Speakers" }, { id: "Headset Pro", name: "Headset Pro" }, { id: "x", name: "A display with quite a long name, HDMI / DisplayPort 3 Output" }],
+    cameras: [{ id: "Webcam", name: "Webcam" }, { id: "USB Camera", name: "USB Camera" }],
+    screens: [{ id: "1", name: "" }, { id: "2", name: "" }], windows: [{ id: "7", name: "Quarterly plan.odt" }] });
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""" % v for k, v in {"mic": ("false", "mic", "true"), "cam": ("false", "cam", "true"), "share": ("true", "share", "true"), "windows": ("false", "share", "false")}.items()},
     "callone": """
 (async () => {
   callCan = true;

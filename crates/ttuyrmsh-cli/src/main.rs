@@ -225,7 +225,7 @@ enum Cmd {
         /// For another program (the GUI, the TUI): take the ring it got from the push (its details, JSON, in the first line of stdin), and wait for "answer" or "decline"
         #[arg(long, requires = "events", conflicts_with_all = ["test", "meeting", "to", "wait"])]
         ring: bool,
-        /// Only see that calls can run here (the media stack, microphones, speakers): calls nobody, needs no sign-in
+        /// Only see that calls can run here (the media stack, microphones, speakers, cameras): calls nobody, needs no sign-in
         #[arg(long, conflicts_with_all = ["test", "meeting"])]
         check: bool,
         /// Who is in the call running now (in the app, the terminal or here), whose cameras are on, who waits in the lobby
@@ -252,13 +252,13 @@ enum Cmd {
         /// With --video: send a moving test picture as our camera (a test: the camera stays shut)
         #[arg(long, requires = "video")]
         test_picture: bool,
-        /// With --video: send our webcam (this one: its number, or its path on Linux; bare, the first)
+        /// With --video: send our webcam (this one: its name, its number, or its path on Linux; bare, the first)
         #[arg(long, requires = "video", num_args = 0..=1, default_missing_value = "")]
         camera: Option<String>,
         /// With --camera or --test-picture: join with it off (c and Enter, or "camera" with --events, turns it on)
         #[arg(long, requires = "video")]
         camera_off: bool,
-        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, camera, screen, admit, look <who>, answer, decline, hangup; its end hangs up)
+        /// For another program (the GUI): what happens as JSON lines on stdout; asks as lines on stdin (mute, camera, screen, share screen|window [number], devices, microphone|speaker|webcam <name>, admit, look <who>, answer, decline, hangup; its end hangs up)
         #[arg(long)]
         events: bool,
         /// Seconds to stay once the call connects [default: 50 (the bot plays you back from about 25 on), 4 hours in a meeting]
@@ -520,13 +520,14 @@ async fn main() -> Result<()> {
         Cmd::Call { check: true, json, .. } => {
             let found = ttuyrmsh_call::check().await?;
             if json {
-                println!("{}", serde_json::json!({ "calls": true, "microphones": found.microphones, "speakers": found.speakers }));
+                println!("{}", serde_json::json!({ "calls": true, "microphones": found.microphones, "speakers": found.speakers, "cameras": found.cameras }));
                 return Ok(());
             }
             let list = |names: &[String]| if names.is_empty() { "none found".to_string() } else { names.join(", ") };
             println!("calls can run here");
             println!("microphones: {}", list(&found.microphones));
             println!("speakers: {}", list(&found.speakers));
+            println!("cameras: {}", list(&found.cameras));
             Ok(())
         }
         #[cfg(feature = "calls")]
@@ -1410,6 +1411,31 @@ fn events() -> bool {
     EVENTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A program's pick of what to call with: "microphone <id>", "speaker <id>"
+/// (alone, the system's), "webcam <id>", "share screen" or "share window",
+/// with the number of the one where the system doesn't ask.
+#[cfg(feature = "calls")]
+fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
+    use ttuyrmsh_call::{Command, Share};
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let rest = rest.trim();
+    Some(match word {
+        "microphone" => Command::Microphone(rest.into()),
+        "speaker" => Command::Speaker(rest.into()),
+        "webcam" => Command::Camera(rest.into()),
+        "share" => {
+            let (kind, id) = rest.split_once(' ').unwrap_or((rest, ""));
+            let id = if id.is_empty() { None } else { Some(id.parse().ok()?) };
+            Command::Share(match kind {
+                "screen" => Share::Screen(id),
+                "window" => Share::Window(id),
+                _ => return None,
+            })
+        }
+        _ => return None,
+    })
+}
+
 /// The keys of a call: Enter turns the microphone on and off, Ctrl+C hangs
 /// up; with --events, a program's words instead.
 #[cfg(feature = "calls")]
@@ -1426,6 +1452,8 @@ fn call_keys() -> ttuyrmsh_call::Commands {
                 let command = match line {
                     // whose camera is shown big (its mri; alone, nobody's)
                     _ if line == "look" || line.starts_with("look ") => Command::Look(line.get(5..).map(str::to_string)),
+                    _ if picks(line).is_some() => picks(line).unwrap_or(Command::Devices),
+                    "devices" => Command::Devices,
                     "mute" => Command::ToggleMute,
                     "admit" => Command::AdmitLobby,
                     "camera" => Command::ToggleCamera,
@@ -1512,6 +1540,7 @@ fn keep_status(u: &ttuyrmsh_call::Update) {
         Update::Step(s) if s == "in the meeting" || s == "in the call" => (r.since_ms, r.step) = (Some(ms), String::new()),
         Update::Step(s) if r.since_ms.is_none() => r.step = s.clone(),
         Update::Step(_) => {}
+        Update::Devices(_) => {}
         Update::Counts(_) => r.since_ms = r.since_ms.or(Some(ms)),
         Update::Muted(m) => r.muted = *m,
         Update::Camera(on) => r.camera = *on,
@@ -1538,6 +1567,17 @@ fn call_news(u: ttuyrmsh_call::Update) {
             Update::Camera(on) => serde_json::json!({ "type": "camera", "on": on }),
             Update::Screen(on) => serde_json::json!({ "type": "screen", "on": on }),
             Update::People(people) => serde_json::json!({ "type": "people", "people": people.iter().map(|p| serde_json::json!({ "mri": p.mri, "name": p.name, "camera": p.camera, "line": p.line, "screen": p.screen })).collect::<Vec<_>>() }),
+            Update::Devices(d) => {
+                let of = |l: &[ttuyrmsh_call::Device]| l.iter().map(|d| serde_json::json!({ "id": d.id, "name": d.name })).collect::<Vec<_>>();
+                // the numbers as text: a script's can't hold 64 bits
+                let shown = |l: &[ttuyrmsh_call::Shareable]| l.iter().map(|s| serde_json::json!({ "id": s.id.to_string(), "name": s.title })).collect::<Vec<_>>();
+                serde_json::json!({
+                    "type": "devices",
+                    "microphones": of(&d.microphones), "speakers": of(&d.speakers), "cameras": of(&d.cameras),
+                    "microphone": d.microphone, "speaker": d.speaker, "camera": d.camera,
+                    "picker": d.picker, "screens": shown(&d.screens), "windows": shown(&d.windows),
+                })
+            }
             Update::Ended(why) => serde_json::json!({ "type": "ended", "why": why }),
         };
         use std::io::Write;
@@ -1563,6 +1603,7 @@ fn call_news(u: ttuyrmsh_call::Update) {
         Update::Camera(on) => eprintln!("· camera {}", if on { "ON" } else { "off" }),
         Update::Screen(on) => eprintln!("· screen {}", if on { "SHARED" } else { "not shared" }),
         Update::People(people) => eprintln!("· in the call: {}", people.iter().map(|p| format!("{}{}", if p.name.is_empty() { "a guest" } else { &p.name }, match (&p.line, &p.screen) { (_, Some(_)) => " (sharing a screen)", (Some(_), _) => " (camera)", _ => "" })).collect::<Vec<_>>().join(", ")),
+        Update::Devices(_) => {}
         Update::Ended(why) => eprintln!("call ended: {why}"),
     }
 }
@@ -1750,5 +1791,21 @@ mod tests {
         assert!(callee(&me, &me).is_err());
         assert!(callee("19:abc@thread.v2", &me).is_err());
         assert!(callee("48:notes", &me).is_err());
+    }
+}
+
+#[cfg(all(test, feature = "calls"))]
+mod call_words_in {
+    use ttuyrmsh_call::{Command, Share};
+
+    #[test]
+    fn a_program_picks_what_to_call_with() {
+        assert_eq!(super::picks("microphone Headset Pro (2)"), Some(Command::Microphone("Headset Pro (2)".into())));
+        assert_eq!(super::picks("speaker"), Some(Command::Speaker(String::new())));
+        assert_eq!(super::picks("share screen"), Some(Command::Share(Share::Screen(None))));
+        assert_eq!(super::picks("share window 18446744073709551615"), Some(Command::Share(Share::Window(Some(u64::MAX)))));
+        assert_eq!(super::picks("share window x"), None);
+        // the camera's switch, not a pick
+        assert_eq!(super::picks("camera"), None);
     }
 }

@@ -24,6 +24,23 @@ def say(**v):
     sys.stdout.flush()
 
 
+had = {"microphone": "", "speaker": "", "webcam": "Webcam"}
+
+
+def devices(word):
+    """What there is to call with, and the picks of it."""
+    what, _, which = word.partition(" ")
+    if what in had:
+        had[what] = which
+    elif word == "devices":
+        of = lambda *names: [{"id": n, "name": n} for n in names]
+        say(type="devices", microphone=had["microphone"], speaker=had["speaker"], camera=had["webcam"], picker=True, screens=[], windows=[],
+            microphones=[{"id": "", "name": "Built-in"}] + of("Built-in", "Headset"), speakers=[{"id": "", "name": "Speakers"}] + of("Speakers", "Headset"), cameras=of("Webcam", "USB Camera"))
+    else:
+        return False
+    return True
+
+
 def picture(line, w, h, t, a, b, text):
     img = Image.new("RGB", (w, h), a)
     d = ImageDraw.Draw(img)
@@ -71,6 +88,8 @@ if "--to" in sys.argv or "--ring" in sys.argv:
         if word == "mute":
             muted = not muted
             say(type="muted", muted=muted)
+        else:
+            devices(word)
     say(type="ended", why="hung up")
     sys.exit(0)
 state = {"muted": True, "camera": False, "screen": False, "lobby": ["Mia Reis"]}
@@ -100,6 +119,11 @@ while True:
                 last = [p for p in people if p["line"]][-1]
                 who["line"], last["line"] = last["line"], None
                 say(type="people", people=people)
+        elif word.startswith("share "):
+            state["screen"] = True
+            say(type="screen", on=True)
+        elif devices(word):
+            pass
         elif word == "admit" and state["lobby"]:
             say(type="step", text="letting Mia Reis in")
             state["lobby"] = []

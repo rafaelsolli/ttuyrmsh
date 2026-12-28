@@ -5,6 +5,7 @@ mod error;
 pub mod log;
 pub mod camera;
 mod candidates;
+mod devices;
 mod screen;
 mod media;
 pub mod sdp;
@@ -16,6 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 use ttuyrmsh_teams::trouter::{self, Connection};
 
+pub use devices::{Device, Devices, Share, Shareable};
 pub use log::Log;
 pub use media::video::Sink as PictureSink;
 pub use media::{Counts, Source, VideoOut};
@@ -48,6 +50,8 @@ pub enum Update {
     Screen(bool),
     /// who is in the call, when it or their cameras' lines change
     People(Vec<Person>),
+    /// what there is to call with, when asked (Command::Devices)
+    Devices(Devices),
     Ended(String),
 }
 
@@ -93,6 +97,14 @@ pub enum Command {
     ToggleCamera,
     /// our screen shared or not (the system's picker asks which)
     ToggleScreen,
+    /// this of ours shared, in the place of what is
+    Share(Share),
+    /// tell what there is to call with
+    Devices,
+    /// another microphone, speaker or camera, by its [`Device::id`]
+    Microphone(String),
+    Speaker(String),
+    Camera(String),
     /// whose camera is shown big (their mri), or nobody's: it comes sharper,
     /// and in a crowd it always has a line
     Look(Option<String>),
@@ -123,6 +135,11 @@ fn share_out(cameras: &std::collections::BTreeMap<String, u32>, look: Option<&st
         *line = waiting.next().map(asked);
     }
     lines
+}
+
+/// The camera that opens for `picked` (camera::open's rule), by its id.
+fn camera_in_use(cameras: &[Device], picked: Option<&str>) -> String {
+    cameras.iter().find(|c| Some(c.id.as_str()) == picked).or(cameras.first()).map(|c| c.id.clone()).unwrap_or_default()
 }
 
 /// The asks of a call while it runs.
@@ -164,6 +181,7 @@ fn callback_event(path: &str) -> Option<(&str, &str)> {
 pub struct Check {
     pub microphones: Vec<String>,
     pub speakers: Vec<String>,
+    pub cameras: Vec<String>,
 }
 
 /// Starts the media stack and makes an offer with every line a meeting has,
@@ -177,7 +195,8 @@ pub async fn check() -> Result<Check> {
         bail!("call: the media stack made an offer without sound or video");
     }
     let (microphones, speakers) = media.devices();
-    Ok(Check { microphones, speakers })
+    let cameras = devices::cameras().into_iter().map(|(c, _)| c.name).collect();
+    Ok(Check { microphones, speakers, cameras })
 }
 
 /// Teams' test call: the bot plays a greeting, records a few seconds of
@@ -470,7 +489,7 @@ async fn run(
     from: &Participant,
     callbacks: &CallbackLinks,
     media: &mut media::Media,
-    camera_out: Option<VideoOut>,
+    mut camera_out: Option<VideoOut>,
     on_answer: OnAnswer<'_>,
     length: Duration,
     commands: &mut Commands,
@@ -545,7 +564,10 @@ async fn run(
     let mut camera_at: Option<(String, String)> = None;
     // where line changes are told (updateMediaDescriptions), from the answer
     let mut desc_at: Option<String> = None;
-    let (screen_tx, mut screen_rx) = tokio::sync::mpsc::unbounded_channel::<Result<()>>();
+    let (screen_tx, mut screen_rx) = tokio::sync::mpsc::unbounded_channel::<(u32, Result<()>)>();
+    // which picker is the last one opened: an older one's answer is late
+    let mut picks: u32 = 0;
+    let (devices_tx, mut devices_rx) = tokio::sync::mpsc::unbounded_channel::<Devices>();
     let say_screen = |on: bool, media: &media::Media, desc_at: &Option<String>, asks: &mut u32| {
         let (Some(url), Some(mid)) = (desc_at.clone(), media.share_mid()) else { return };
         *asks += 1;
@@ -663,23 +685,74 @@ async fn run(
                         }
                     }
                 }
-                Command::ToggleScreen => {
-                    if media.screen_busy() {
-                        media.stop_screen();
-                        log.line("screen no longer shared");
-                        tell(Update::Screen(false));
-                        say_screen(false, &media, &desc_at, &mut camera_asks);
-                        continue;
-                    }
+                Command::ToggleScreen if media.screen_busy() => {
+                    media.stop_screen();
+                    log.line("screen no longer shared");
+                    tell(Update::Screen(false));
+                    say_screen(false, &media, &desc_at, &mut camera_asks);
+                }
+                Command::ToggleScreen | Command::Share(_) => {
+                    let what = if let Command::Share(what) = command { what } else { Share::Screen(None) };
                     let Some((source, running, ended, pictures)) = media.prepare_screen() else {
                         tell(Update::Step("the screen: this call cannot share one".into()));
                         continue;
                     };
                     tell(Update::Step("choosing a screen".into()));
-                    let chosen = screen_tx.clone();
+                    picks += 1;
+                    let (chosen, pick) = (screen_tx.clone(), picks);
                     tokio::task::spawn_blocking(move || {
-                        let _ = chosen.send(screen::start(source, running, ended, pictures));
+                        let _ = chosen.send((pick, screen::start(what, source, running, ended, pictures)));
                     });
+                }
+                Command::Devices => {
+                    let (found, camera) = (devices_tx.clone(), camera_out.clone());
+                    // cameras and windows can take a moment to list
+                    tokio::task::spawn_blocking(move || {
+                        let mut d = Devices::default();
+                        if let Some(VideoOut::Camera(picked)) = camera {
+                            d.cameras = devices::cameras().into_iter().map(|(c, _)| c).collect();
+                            d.camera = camera_in_use(&d.cameras, picked.as_deref());
+                            (d.picker, d.screens, d.windows) = devices::shareable();
+                        }
+                        let _ = found.send(d);
+                    });
+                }
+                Command::Microphone(id) => match media.pick_microphone(&id) {
+                    Ok(there) => log.line(if there { "another microphone picked" } else { "the microphone picked is not here" }),
+                    Err(e) => tell(Update::Step(format!("the microphone: {e:#}"))),
+                },
+                Command::Speaker(id) => match media.pick_speaker(&id) {
+                    Ok(there) => log.line(if there { "another speaker picked" } else { "the speaker picked is not here" }),
+                    Err(e) => tell(Update::Step(format!("the speaker: {e:#}"))),
+                },
+                Command::Camera(id) => {
+                    let Some(VideoOut::Camera(had)) = camera_out.clone() else { continue };
+                    let cameras: Vec<Device> = devices::cameras().into_iter().map(|(c, _)| c).collect();
+                    if !cameras.iter().any(|c| c.id == id) {
+                        log.line("the camera picked is not here");
+                        continue;
+                    }
+                    let same = camera_in_use(&cameras, had.as_deref()) == id;
+                    camera_out = Some(VideoOut::Camera(Some(id.clone())));
+                    if same || !media.sends_video() {
+                        continue;
+                    }
+                    let size = media.camera_size();
+                    media.stop_video();
+                    if let Err(e) = media.send_video(VideoOut::Camera(Some(id))) {
+                        tell(Update::Step(format!("the camera: {e:#}")));
+                        // back to the one that worked
+                        camera_out = Some(VideoOut::Camera(had.clone()));
+                        if media.send_video(VideoOut::Camera(had)).is_err() {
+                            tell(Update::Camera(false));
+                            say_camera(false, &media, &camera_at, &ask_at, &mut camera_asks);
+                            continue;
+                        }
+                    }
+                    log.line("another camera picked");
+                    if media.camera_size() != size {
+                        say_camera(true, &media, &camera_at, &ask_at, &mut camera_asks);
+                    }
                 }
                 Command::ToggleCamera => {
                     let Some(out) = &camera_out else {
@@ -714,20 +787,28 @@ async fn run(
                 }
             },
             Some(why) = failed.recv() => bail!(why),
-            Some(chosen) = screen_rx.recv() => {
-                // the picker answered (a stop meanwhile already cleared it)
-                if !media.screen_busy() {
+            Some(mut d) = devices_rx.recv() => {
+                media.sound_devices(&mut d);
+                tell(Update::Devices(d));
+            }
+            Some((pick, chosen)) = screen_rx.recv() => {
+                // the picker answered (a stop, or a newer one, meanwhile already cleared it)
+                if !media.picking() || pick != picks {
                     continue;
                 }
+                let shared = media.sharing();
                 match chosen.and_then(|()| media.attach_screen()) {
                     Ok(()) => {
                         log.line("screen shared");
                         tell(Update::Screen(true));
-                        say_screen(true, &media, &desc_at, &mut camera_asks);
+                        if !shared {
+                            say_screen(true, &media, &desc_at, &mut camera_asks);
+                        }
                     }
                     Err(e) => {
-                        media.stop_screen();
-                        tell(Update::Screen(false));
+                        // what was shared before goes on
+                        media.stop_picking();
+                        tell(Update::Screen(shared));
                         tell(Update::Step(format!("the screen: {e:#}")));
                     }
                 }
@@ -1040,6 +1121,67 @@ mod tests {
             }
         }
         assert!(heard.0 > 20 && heard.1 > 20, "heard {heard:?}, {} and {}", caller.connected(), called.connected());
+    }
+
+    /// Which device each stream of ours is on, as PipeWire links them:
+    /// (records from, plays to).
+    #[cfg(target_os = "linux")]
+    fn sound_links() -> (Vec<String>, Vec<String>) {
+        let out = std::process::Command::new("pw-dump").output().unwrap();
+        let all: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let all = all.as_array().unwrap();
+        let name = |id: &serde_json::Value| all.iter().find(|o| o["id"] == *id).and_then(|o| o["info"]["props"]["node.name"].as_str()).unwrap_or_default().to_string();
+        let mut links: std::collections::BTreeSet<(String, String)> = Default::default();
+        for l in all.iter().filter(|o| o["type"] == "PipeWire:Interface:Link") {
+            links.insert((name(&l["info"]["output-node-id"]), name(&l["info"]["input-node-id"])));
+        }
+        let from = links.iter().filter(|(a, _)| a.starts_with("Mic")).map(|(a, _)| a.clone()).collect();
+        (from, links.iter().filter(|(_, b)| b.starts_with("Out")).map(|(_, b)| b.clone()).collect())
+    }
+
+    /// Another microphone and speaker while the call goes on. On made-up
+    /// devices only: `python3 -I bench/sound.py cargo test … -- --ignored sound_devices`.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs bench/sound.py's made-up devices"]
+    async fn sound_devices_change_in_a_call() {
+        use super::{media::Media, signal::Relay, Devices, Source};
+        let wait = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+        let relay = Relay { username: "t".into(), password: "t".into() };
+        let (mut us, mut them) = (Media::new(&relay, Source::Device).unwrap(), Media::new(&relay, Source::Tone).unwrap());
+        let mut d = Devices::default();
+        us.sound_devices(&mut d);
+        let ids = |l: &[super::Device]| l.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+        println!("{d:?}");
+        assert!(ids(&d.microphones).starts_with(&["".into()]) && ids(&d.microphones).contains(&"Mic B".into()), "{d:?}");
+        // before the call: kept for when they open
+        assert!(us.pick_microphone("Mic B").unwrap());
+        assert!(us.pick_speaker("Out B").unwrap());
+        assert!(!us.pick_microphone("gone").unwrap());
+        let offer = us.offer_direct().await.unwrap();
+        let answer = them.take(&offer, false).await.unwrap();
+        us.answered(&answer).await.unwrap();
+        for _ in 0..100 {
+            wait(100).await;
+            if us.connected() == "Connected" {
+                break;
+            }
+        }
+        println!("{}", us.open_microphone());
+        wait(1500).await;
+        assert_eq!(sound_links(), (vec!["Mic B".to_string()], vec!["Out B".to_string()]));
+        for (mic, out) in [("Mic A", "Out A"), ("Mic B", "Out B"), ("Mic A", "Out B")] {
+            assert!(us.pick_microphone(mic).unwrap() && us.pick_speaker(out).unwrap());
+            let before = (us.counts().await.packets_received, them.counts().await.packets_received);
+            wait(1500).await;
+            assert_eq!(sound_links(), (vec![mic.to_string()], vec![out.to_string()]));
+            let after = (us.counts().await.packets_received, them.counts().await.packets_received);
+            assert!(after.0 > before.0 + 20 && after.1 > before.1 + 20, "{before:?} {after:?}");
+        }
+        assert!(us.pick_microphone("").unwrap() && us.pick_speaker("").unwrap());
+        wait(1500).await;
+        let (from, to) = sound_links();
+        assert_eq!((from.len(), to.len()), (1, 1), "{from:?} {to:?}");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 // and Leave at the bottom. Joining opens the browser instead when the
 // program can't run calls, or Settings ▸ Calendar says so.
 
+let callMenuFor = ""; // whose arrow was clicked, until its devices come
 let callOn = null; // { title, since, step, muted, camera, lobby: [], people: [], focus }
 let callCan = false;
 if (LIVE) invoke("call_available").then((v) => ((callCan = v), drawCallButton())).catch(() => {});
@@ -21,6 +22,7 @@ async function joinCall(what, title, orElse) {
   startCall({ title, what });
   try {
     await invoke("call_join", { url: what, mic: false });
+    callPicked();
   } catch (e) {
     callFailed(t("Couldn't join: {0}", { 0: e }));
   }
@@ -67,6 +69,7 @@ $("call-person").addEventListener("click", async () => {
   startCall({ title: c.title, person: c.key, muted: false, people: [{ mri: c.key, name: c.title }] });
   try {
     await invoke("call_person", { conv: c.id });
+    callPicked();
   } catch (e) {
     callFailed(t("Couldn't call: {0}", { 0: e }));
   }
@@ -118,6 +121,7 @@ listen("ring", ({ payload: r }) => {
         // the call we are in ends first, and its pane with it
         await invoke("call_answer", { ring: r.id });
         startCall({ title: r.name, person: r.mri, muted: false, people: [{ mri: r.mri, name: r.name }] });
+        callPicked();
       } catch (e) {
         toast(t("Couldn't answer: {0}", { 0: e }));
       }
@@ -156,6 +160,7 @@ const CALL_ENDS = {
 listen("call", ({ payload: e }) => {
   if (!callOn) return;
   if (e.type === "picture") return showPicture(e.line, e.jpeg);
+  if (e.type === "devices") return callMenu(e);
   if (e.type === "step") {
     if (e.text === "in the meeting" || e.text === "in the call") {
       callOn.since = Date.now();
@@ -164,6 +169,8 @@ listen("call", ({ payload: e }) => {
     else if (e.text.startsWith("letting ")) toast(t("Letting them in"));
     else if (e.text.startsWith("could not let them in")) toast(t("Couldn't let them in"));
     else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
+    else if (e.text.startsWith("the microphone: ")) toast(t("Couldn't use that microphone: {0}", { 0: e.text.slice(16) }));
+    else if (e.text.startsWith("the speaker: ")) toast(t("Couldn't use that speaker: {0}", { 0: e.text.slice(13) }));
     else if (e.text.startsWith("the screen: ") && e.text !== "the screen: cancelled") toast(t("Couldn't share the screen: {0}", { 0: e.text.slice(12) }));
   } else if (e.type === "muted") callOn.muted = e.muted;
   else if (e.type === "screen") {
@@ -192,6 +199,8 @@ listen("call", ({ payload: e }) => {
   else if (e.type === "ended" || e.type === "exit") {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
+    callMenuFor = "";
+    if ($("menu")?.classList.contains("call-menu")) closeMenu();
     callPictures.clear();
     callOwners.clear();
     callLooked = "";
@@ -327,6 +336,79 @@ const callSend = (what) => invoke("call_send", { what }).catch((e) => toast(Stri
 $("call-cam").addEventListener("click", () => callSend("camera"));
 $("call-mic").addEventListener("click", () => callSend("mute"));
 $("call-share").addEventListener("click", () => callSend("screen"));
+
+// ---- which microphone, speaker, camera, screen: the arrow at a button's right -----
+
+// what was picked is kept for the next calls (by name; one not plugged in
+// then: the system's)
+const CALL_PICKS = { microphone: "callMicrophone", speaker: "callSpeaker", webcam: "callCamera" };
+function callPick(what, id) {
+  PREF.set(CALL_PICKS[what], id);
+  callSend(what + " " + id);
+}
+function callPicked() {
+  for (const [what, key] of Object.entries(CALL_PICKS)) {
+    const id = PREF.get(key, "");
+    if (id) callSend(what + " " + id);
+  }
+}
+
+for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", t("Choose what to share")], ["call-mic", t("Choose the microphone and the speaker")]]) {
+  const more = $(id + "-more");
+  more.title = title;
+  more.setAttribute("aria-label", title);
+  // asked each time: something may have been plugged in
+  const ask = () => {
+    callMenuFor = id;
+    callSend("devices");
+  };
+  let wasOpen = false;
+  more.addEventListener("mousedown", () => (wasOpen = more.classList.contains("open") && !!$("menu")), true);
+  more.addEventListener("click", () => (wasOpen ? closeMenu() : ask()));
+  more.parentElement.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    ask();
+  });
+}
+
+// the devices came: the menu of the arrow that asked, the ones in use ticked
+function callMenu(d) {
+  const id = callMenuFor;
+  callMenuFor = "";
+  if (!id || !callOn) return;
+  const row = (label, on, act) => ({ label, icon: on ? "check" : el("span", "pad"), act });
+  const pick = (what, list, now) => list.map((x) => row(x.id ? x.name : x.name ? t("System default ({0})", { 0: x.name }) : t("System default"), x.id === now, () => callPick(what, x.id)));
+  const part = (title, rows, none) => [el("div", "mh", title), ...(rows.length ? rows : [{ label: none, off: true, act() {} }])];
+  let items;
+  if (id === "call-mic") items = [...part(t("Microphone"), pick("microphone", d.microphones, d.microphone), t("No microphone found")), "-", ...part(t("Speaker"), pick("speaker", d.speakers, d.speaker), t("No speaker found"))];
+  else if (id === "call-cam") items = part(t("Camera"), pick("webcam", d.cameras, d.camera), t("No camera found"));
+  else {
+    const share = (kind, icon, label, n) => ({ label, icon, act: () => callSend("share " + kind + (n ? " " + n : "")) });
+    // the system's picker shows them; else they are listed here
+    if (d.picker) items = [share("screen", "monitor", t("A screen…")), share("window", "app-window", t("A window…"))];
+    else {
+      items = part(t("Screens"), d.screens.map((s, n) => share("screen", "monitor", s.name || t("Screen {0}", { 0: n + 1 }), s.id)), t("No screen found"));
+      if (d.windows.length) items.push("-", ...part(t("Windows"), d.windows.map((w) => share("window", "app-window", w.name, w.id))));
+    }
+    if (callOn.sharing) items.push("-", { label: t("Stop sharing"), icon: "x", act: () => callOn && callOn.sharing && callSend("screen") });
+  }
+  const more = $(id + "-more");
+  const shut = document.body.classList.contains("agenda-shut");
+  showMenu(items, shut ? $(id) : more.parentElement);
+  const menu = $("menu");
+  menu.classList.add("call-menu");
+  // over the button, its width now known
+  const r = (shut ? $(id) : more.parentElement).getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, r.top - menu.offsetHeight - 4) + "px";
+  for (const m of document.querySelectorAll(".call-more")) m.classList.toggle("open", m === more);
+  new MutationObserver((_, o) => {
+    if (menu.isConnected) return;
+    more.classList.remove("open");
+    o.disconnect();
+  }).observe(document.body, { childList: true });
+}
+
 $("call-admit").textContent = t("Let in");
 $("call-admit").addEventListener("click", () => callSend("admit"));
 $("call-leave").title = t("Leave");

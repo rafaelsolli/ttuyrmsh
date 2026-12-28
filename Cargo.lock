@@ -6486,6 +6486,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "ttuyrmsh-teams",
+ "v4l",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! Our screen, shared: libwebrtc's desktop capturer on a thread of its
 //! own. On Wayland the system's own picker (the screen-cast portal) asks
 //! which screen or window, and nothing is read before you choose; where
-//! there is no picker (X11, Windows) the first screen goes. Pictures go to
+//! there is no picker (X11, Windows) the one asked for goes, or the first screen. Pictures go to
 //! WebRTC as I420, 1080p at most, about 10 a second.
 
 use std::sync::Arc;
@@ -14,20 +14,25 @@ use libwebrtc::native::yuv_helper::argb_to_i420;
 use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 
+use crate::devices::Share;
 use crate::media::video::Pictures;
 
 const FPS: u32 = 10;
 const MAX_WIDTH: u32 = 1920;
 
-/// Starts sharing into `source` until `running` goes off; returns once a
+/// Starts sharing `what` into `source` until `running` goes off; returns once a
 /// screen was chosen (or why not: the picker cancelled, no capturer).
 /// `ended` is set when the share stops by itself (the source went away,
 /// or the system's own "stop sharing").
-pub fn start(source: NativeVideoSource, running: Arc<AtomicBool>, ended: Arc<AtomicBool>, pictures: Option<Arc<Pictures>>) -> Result<()> {
+pub fn start(what: Share, source: NativeVideoSource, running: Arc<AtomicBool>, ended: Arc<AtomicBool>, pictures: Option<Arc<Pictures>>) -> Result<()> {
     let (tx, rx) = std::sync::mpsc::sync_channel::<Result<()>>(4);
     std::thread::Builder::new().name("screen".into()).spawn(move || {
         libwebrtc::desktop_capturer::ensure_shared_glib_loop();
-        let mut options = DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen);
+        let (kind, id) = match what {
+            Share::Screen(id) => (DesktopCaptureSourceType::Screen, id),
+            Share::Window(id) => (DesktopCaptureSourceType::Window, id),
+        };
+        let mut options = DesktopCapturerOptions::new(kind);
         options.set_include_cursor(true);
         let Some(mut capturer) = DesktopCapturer::new(options) else {
             let _ = tx.send(Err(anyhow!("no screen capture here")));
@@ -41,9 +46,9 @@ pub fn start(source: NativeVideoSource, running: Arc<AtomicBool>, ended: Arc<Ato
         let stop = ended.clone();
         let pics = pictures.clone();
         let feed = source.clone();
-        let first = if delegated { None } else { capturer.get_source_list().into_iter().next() };
+        let first = if delegated { None } else { capturer.get_source_list().into_iter().find(|s| id.is_none_or(|id| s.id() == id)) };
         if !delegated && first.is_none() {
-            let _ = tx.send(Err(anyhow!("no screen to share")));
+            let _ = tx.send(Err(anyhow!(if id.is_some() { "it is no longer there" } else { "no screen to share" })));
             return;
         }
         capturer.start_capture(first, move |result| {

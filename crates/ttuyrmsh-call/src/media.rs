@@ -22,6 +22,7 @@ use libwebrtc::video_stream::native::NativeVideoStream;
 use libwebrtc::video_track::RtcVideoTrack;
 use libwebrtc::MediaType;
 
+use crate::devices::{Device, Devices, listed};
 use crate::candidates::{is_udp_relay, with_candidates, SdpKind};
 use crate::sdp::{self, OfferPlan, SignaledOffer};
 use crate::signal::Relay;
@@ -61,15 +62,24 @@ pub struct Media {
     camera_line: Option<RtpTransceiver>,
     /// the shared screens' line (others', and ours)
     share_line: Option<RtpTransceiver>,
-    /// our screen, while shared (or its picker is open): its track, its
-    /// capture's switch, and whether it stopped by itself
-    screen: Option<(RtcVideoTrack, Arc<AtomicBool>, Arc<AtomicBool>)>,
-    screen_attached: bool,
+    /// our screen, while shared
+    screen: Option<Shown>,
+    /// the one being chosen (its picker is open): it takes `screen`'s place
+    picking: Option<Shown>,
+    /// the microphone and the speaker picked, by id ("": the system's)
+    microphone: String,
+    speaker: String,
+    /// the microphone is open: another one picked opens at once
+    microphone_open: bool,
     gathered: Arc<Gathered>,
     /// the other side is someone's computer, not Teams' mixer: our SDP says
     /// where to reach us
     direct: bool,
 }
+
+/// A screen of ours: its track, its capture's switch, and whether it
+/// stopped by itself.
+type Shown = (RtcVideoTrack, Arc<AtomicBool>, Arc<AtomicBool>);
 
 /// The ways to reach us, as libwebrtc finds them.
 #[derive(Default)]
@@ -158,7 +168,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, screen_attached: false, gathered, direct: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_size: (0, 0), camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, gathered, direct: false })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -238,11 +248,13 @@ impl Media {
     }
 
     /// A source for our screen and what its capture needs (screen::start,
-    /// which waits for the picker: off the runtime).
+    /// which waits for the picker: off the runtime). One shared already stays
+    /// until this one is chosen.
     pub fn prepare_screen(&mut self) -> Option<(NativeVideoSource, Arc<AtomicBool>, Arc<AtomicBool>, Option<Arc<video::Pictures>>)> {
-        if self.screen.is_some() || self.share_line.is_none() {
+        if self.share_line.is_none() {
             return None;
         }
+        self.stop_picking();
         let source = NativeVideoSource::new(VideoResolution { width: 1920, height: 1080 }, true);
         let track = self.factory.create_video_track("screen", source.clone());
         let (running, ended) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
@@ -250,23 +262,31 @@ impl Media {
         if let Some(p) = &pictures {
             p.big("screen");
         }
-        self.screen = Some((track, running.clone(), ended.clone()));
+        self.picking = Some((track, running.clone(), ended.clone()));
         Some((source, running, ended, pictures))
     }
 
     /// The screen was chosen: its picture goes on the share line.
     pub fn attach_screen(&mut self) -> Result<()> {
-        let (Some((track, _, _)), Some(line)) = (&self.screen, &self.share_line) else { bail!("not sharing") };
+        let (Some((track, _, _)), Some(line)) = (&self.picking, &self.share_line) else { bail!("not sharing") };
         line.sender().set_track(Some(MediaStreamTrack::Video(track.clone()))).map_err(|e| anyhow!("the screen: {e}"))?;
-        self.screen_attached = true;
+        if let Some((_, running, _)) = std::mem::replace(&mut self.screen, self.picking.take()) {
+            running.store(false, Ordering::Relaxed);
+        }
         Ok(())
     }
 
-    pub fn stop_screen(&mut self) {
-        if let Some((_, running, _)) = self.screen.take() {
+    /// The one being chosen is given up; what is shared goes on.
+    pub fn stop_picking(&mut self) {
+        if let Some((_, running, _)) = self.picking.take() {
             running.store(false, Ordering::Relaxed);
         }
-        if std::mem::take(&mut self.screen_attached) {
+    }
+
+    pub fn stop_screen(&mut self) {
+        self.stop_picking();
+        if let Some((_, running, _)) = self.screen.take() {
+            running.store(false, Ordering::Relaxed);
             if let Some(line) = &self.share_line {
                 let _ = line.sender().set_track(None);
             }
@@ -275,12 +295,17 @@ impl Media {
 
     /// Our screen goes out now.
     pub fn sharing(&self) -> bool {
-        self.screen_attached
+        self.screen.is_some()
     }
 
     /// Our screen asked for (its picker open, or shared).
     pub fn screen_busy(&self) -> bool {
-        self.screen.is_some()
+        self.screen.is_some() || self.picking.is_some()
+    }
+
+    /// Another screen's picker is open.
+    pub fn picking(&self) -> bool {
+        self.picking.is_some()
     }
 
     /// It stopped by itself (the window closed, the system's "stop").
@@ -486,7 +511,7 @@ impl Media {
     /// The microphone opened, once the call is up (opening it before
     /// blocks libwebrtc's worker, and with it the offer: rusty-teams does
     /// the same). What happened, in words for the log.
-    pub fn open_microphone(&self) -> String {
+    pub fn open_microphone(&mut self) -> String {
         if self.source != Source::Device {
             return "no microphone (a tone)".into();
         }
@@ -495,11 +520,80 @@ impl Media {
             return "no microphone found".into();
         }
         self.factory.set_adm_recording_enabled(true);
-        self.factory.stop_recording();
-        let picked = self.factory.set_recording_device(0);
-        let init = self.factory.init_recording();
-        let started = self.factory.start_recording();
+        self.microphone_open = true;
+        // one picked before and not plugged in now: the system's
+        let index = place(&self.microphones(), &self.microphone).unwrap_or(0);
+        let (picked, init, started) = self.record_from(index);
         format!("microphone: {devices} device(s), picked {picked}, init {init}, started {started}")
+    }
+
+    fn record_from(&self, index: u16) -> (bool, bool, bool) {
+        self.factory.stop_recording();
+        (self.factory.set_recording_device(index), self.factory.init_recording(), self.factory.start_recording())
+    }
+
+    fn play_on(&self, index: u16) -> bool {
+        // a device only changes while nothing plays
+        let playing = self.factory.playout_is_initialized();
+        if playing {
+            self.factory.stop_playout();
+        }
+        let picked = self.factory.set_playout_device(index);
+        picked & (!playing || (self.factory.init_playout() && self.factory.start_playout()))
+    }
+
+    fn microphones(&self) -> Vec<Device> {
+        let f = &self.factory;
+        listed((0..f.recording_devices().max(0) as u16).map(|i| f.recording_device_name(i)), true)
+    }
+
+    fn speakers(&self) -> Vec<Device> {
+        let f = &self.factory;
+        listed((0..f.playout_devices().max(0) as u16).map(|i| f.playout_device_name(i)), true)
+    }
+
+    /// Another microphone, by its id: at once when one is open, else when it
+    /// opens. False: it isn't plugged in, and nothing changes.
+    pub fn pick_microphone(&mut self, id: &str) -> Result<bool> {
+        if self.source != Source::Device || id == self.microphone {
+            return Ok(true);
+        }
+        let all = self.microphones();
+        let Some(index) = place(&all, id) else { return Ok(false) };
+        if self.microphone_open && self.record_from(index) != (true, true, true) {
+            self.record_from(place(&all, &self.microphone).unwrap_or(0));
+            bail!("it did not open");
+        }
+        self.microphone = id.to_string();
+        Ok(true)
+    }
+
+    /// Where the call plays, as [`Media::pick_microphone`].
+    pub fn pick_speaker(&mut self, id: &str) -> Result<bool> {
+        if self.source != Source::Device || id == self.speaker {
+            return Ok(true);
+        }
+        let all = self.speakers();
+        let Some(index) = place(&all, id) else { return Ok(false) };
+        if !self.play_on(index) {
+            self.play_on(place(&all, &self.speaker).unwrap_or(0));
+            bail!("it did not open");
+        }
+        self.speaker = id.to_string();
+        Ok(true)
+    }
+
+    /// The microphones and speakers, and the ones in use.
+    pub fn sound_devices(&self, into: &mut Devices) {
+        if self.source != Source::Device {
+            return;
+        }
+        (into.microphones, into.speakers) = (self.microphones(), self.speakers());
+        (into.microphone, into.speaker) = (self.microphone.clone(), self.speaker.clone());
+        // where the system's choice isn't listed (Windows), the first one records
+        if into.microphone.is_empty() {
+            into.microphone = into.microphones.first().map(|d| d.id.clone()).unwrap_or_default();
+        }
     }
 
     /// The computer's microphones and speakers, by name.
@@ -562,6 +656,11 @@ impl Drop for Media {
             self.factory.release_platform_adm();
         }
     }
+}
+
+/// Where a device is in its list: the number WebRTC knows it by.
+fn place(devices: &[Device], id: &str) -> Option<u16> {
+    devices.iter().position(|d| d.id == id).map(|n| n as u16)
 }
 
 /// A soft 440 Hz tone, beeping on and off, in 10 ms frames.
