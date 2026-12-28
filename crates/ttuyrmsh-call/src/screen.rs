@@ -28,6 +28,7 @@ pub fn start(what: Share, source: NativeVideoSource, running: Arc<AtomicBool>, e
     let (tx, rx) = std::sync::mpsc::sync_channel::<Result<()>>(4);
     std::thread::Builder::new().name("screen".into()).spawn(move || {
         libwebrtc::desktop_capturer::ensure_shared_glib_loop();
+        crate::devices::keep_com();
         let (kind, id) = match what {
             Share::Screen(id) => (DesktopCaptureSourceType::Screen, id),
             Share::Window(id) => (DesktopCaptureSourceType::Window, id),

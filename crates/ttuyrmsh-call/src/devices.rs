@@ -89,9 +89,31 @@ fn gives_colour(index: u32) -> bool {
     captures && device.enum_formats().is_ok_and(|f| f.iter().any(|f| !matches!(&f.fourcc.repr, b"GREY" | b"Y10 " | b"Y16 ")))
 }
 
+#[cfg(windows)]
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoIncrementMTAUsage(cookie: *mut *mut std::ffi::c_void) -> i32;
+}
+
+/// Before any screen capture on Windows: COM stays up for as long as we run.
+/// Our threads don't start it, so it went down with the last one that did
+/// (the sound's), and the capture's library was unloaded while in use.
+pub(crate) fn keep_com() {
+    #[cfg(windows)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let mut cookie = std::ptr::null_mut();
+            // SAFETY: it only writes the cookie, never given back
+            unsafe { CoIncrementMTAUsage(&mut cookie) };
+        });
+    }
+}
+
 /// The screens and the windows to share; none where the system's picker
 /// asks (then true). On a thread that may wait.
 pub(crate) fn shareable() -> (bool, Vec<Shareable>, Vec<Shareable>) {
+    keep_com();
     let of = |kind| {
         let capturer = DesktopCapturer::new(DesktopCapturerOptions::new(kind))?;
         if capturer.has_delegated_picker() {
@@ -119,6 +141,34 @@ mod tests {
         let (picker, screens, windows) = shareable();
         println!("picker {picker}, {} screens, {} windows", screens.len(), windows.len());
         assert!(!picker || (screens.is_empty() && windows.is_empty()));
+    }
+
+    /// The capture's library stays while other threads start and end COM.
+    #[cfg(windows)]
+    #[test]
+    fn the_screens_are_listed_while_com_comes_and_goes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[link(name = "ole32")]
+        unsafe extern "system" {
+            fn CoInitializeEx(reserved: *const std::ffi::c_void, how: u32) -> i32;
+            fn CoUninitialize();
+        }
+        static ON: AtomicBool = AtomicBool::new(true);
+        let other = std::thread::spawn(|| {
+            while ON.load(Ordering::Relaxed) {
+                // SAFETY: each start has its end, on the same thread
+                unsafe {
+                    if CoInitializeEx(std::ptr::null(), 0) >= 0 {
+                        CoUninitialize();
+                    }
+                }
+            }
+        });
+        for _ in 0..50 {
+            shareable();
+        }
+        ON.store(false, Ordering::Relaxed);
+        other.join().unwrap();
     }
 
     #[test]
