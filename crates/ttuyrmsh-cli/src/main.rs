@@ -512,7 +512,7 @@ enum Spotify {
 
 /// `ttuyrmsh spotify`.
 async fn spotify(http: &Client, what: Spotify) -> Result<()> {
-    use ttuyrmsh_core::{music, spotify as sp};
+    use ttuyrmsh_spotify::{self as sp, music};
     let cache = ttuyrmsh_core::cache::Cache::open_default()?;
     let act = match what {
         Spotify::Login { client_id } => {
@@ -544,7 +544,7 @@ async fn spotify(http: &Client, what: Spotify) -> Result<()> {
         Spotify::Volume { percent } => sp::Act::Volume { percent },
     };
     // the music would outlive this command, with nothing to stop its player
-    ttuyrmsh_core::player::not_here();
+    ttuyrmsh_spotify::player::not_here();
     music::act(http, &cache, &act).await
 }
 
@@ -656,10 +656,10 @@ async fn main() -> Result<()> {
         }
         Cmd::Tasks { list, key, comment, to, approve, request_changes, say, limit, json } => {
             let act = match (comment, to, approve, request_changes) {
-                (Some(c), None, false, None) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Comment(c))),
+                (Some(c), None, false, None) => Some(tasks::Do::Act(ttuyrmsh_work::Act::Comment(c))),
                 (None, Some(t), false, None) => Some(tasks::Do::Move(t)),
-                (None, None, true, None) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Review("APPROVE".into(), say.unwrap_or_default()))),
-                (None, None, false, Some(r)) => Some(tasks::Do::Act(ttuyrmsh_core::work::Act::Review("REQUEST_CHANGES".into(), r))),
+                (None, None, true, None) => Some(tasks::Do::Act(ttuyrmsh_work::Act::Review("APPROVE".into(), say.unwrap_or_default()))),
+                (None, None, false, Some(r)) => Some(tasks::Do::Act(ttuyrmsh_work::Act::Review("REQUEST_CHANGES".into(), r))),
                 (None, None, false, None) => None,
                 _ => anyhow::bail!("one thing at a time: --comment, --move, --approve or --request-changes"),
             };

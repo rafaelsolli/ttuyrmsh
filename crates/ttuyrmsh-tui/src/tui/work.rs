@@ -1,5 +1,5 @@
 //! Your task lists in the chat list, as the GUI has them (the same lists:
-//! `ttuyrmsh_core::worklists`, made in the GUI's Settings): each a section
+//! `ttuyrmsh_work::lists`, made in the GUI's Settings): each a section
 //! after the e-mail's, its Jira issues or GitHub issues and pull requests
 //! under it. One opens in the conversation's place: its facts, text,
 //! links, checks, reviews and comments; o opens it on the web.
@@ -7,8 +7,8 @@
 use super::*;
 use chrono::{Local, Utc};
 use std::time::Instant;
-use ttuyrmsh_core::work::{Act, Detail, Item, Move};
-use ttuyrmsh_core::worklists::{self, WorkList};
+use ttuyrmsh_work::lists::{self, WorkList};
+use ttuyrmsh_work::{Act, Detail, Item, Move};
 
 pub(super) const WORK_PREFIX: &str = "work:";
 /// rows a list shows
@@ -29,7 +29,7 @@ pub(super) struct WorkState {
     /// writing at the panel's foot: a comment, or what a review asks
     typing: Option<(Typing, String)>,
     /// the moves offered (m), picked by their number
-    moves: Option<Vec<ttuyrmsh_core::work::Move>>,
+    moves: Option<Vec<ttuyrmsh_work::Move>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -71,7 +71,7 @@ impl App {
     pub(super) fn load_work(&mut self) {
         let Some(cache) = self.backend.cache.clone() else { return };
         self.work.asked = true;
-        let lists = worklists::lists(&cache);
+        let lists = lists::lists(&cache);
         for l in &lists {
             // shut at first: a list can be long
             if !self.work.lists.iter().any(|x| x.id == l.id) {
@@ -92,7 +92,7 @@ impl App {
         self.work.read_at.insert(id.to_string(), Instant::now());
         let (http, tx, id) = (self.backend.http.clone(), self.tx.clone(), id.to_string());
         tokio::spawn(async move {
-            let res = worklists::items(&http, &cache, &id, MAX).await.map(|(items, _)| items);
+            let res = lists::items(&http, &cache, &id, MAX).await.map(|(items, _)| items);
             let _ = tx.send(Msg::WorkItems(id, res));
         });
     }
@@ -192,7 +192,7 @@ impl App {
         self.work.open = Some((list.clone(), key.clone()));
         let (http, tx) = (self.backend.http.clone(), self.tx.clone());
         tokio::spawn(async move {
-            let res = worklists::item(&http, &cache, &list, &key).await.map(|(d, _)| d);
+            let res = lists::item(&http, &cache, &list, &key).await.map(|(d, _)| d);
             let _ = tx.send(Msg::WorkDetail(list, key, res));
         });
     }
@@ -329,7 +329,7 @@ impl App {
         self.status = "sending…".into();
         let (http, tx) = (self.backend.http.clone(), self.tx.clone());
         tokio::spawn(async move {
-            let res = worklists::act(&http, &cache, &list, &key, &act).await;
+            let res = lists::act(&http, &cache, &list, &key, &act).await;
             let _ = tx.send(Msg::WorkActed(list, key, res.map(|_| done)));
         });
     }
@@ -352,7 +352,7 @@ impl App {
         self.status = "reading where it can go…".into();
         let (http, tx) = (self.backend.http.clone(), self.tx.clone());
         tokio::spawn(async move {
-            let res = worklists::moves(&http, &cache, &list, &key).await;
+            let res = lists::moves(&http, &cache, &list, &key).await;
             let _ = tx.send(Msg::WorkMoves(list, key, res));
         });
     }

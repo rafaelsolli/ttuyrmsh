@@ -5,8 +5,8 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 use ttuyrmsh_core::cache::Cache;
 use ttuyrmsh_core::reqwest::Client;
-use ttuyrmsh_core::work::Act;
-use ttuyrmsh_core::{html, worklists};
+use ttuyrmsh_core::html;
+use ttuyrmsh_work::{lists, Act};
 
 pub enum Do {
     Act(Act),
@@ -20,11 +20,11 @@ fn fold(s: &str) -> String {
 
 pub async fn run(http: &Client, list: Option<&str>, key: Option<&str>, act: Option<Do>, limit: usize, json: bool) -> Result<()> {
     let cache = Cache::open_default()?;
-    let all = worklists::lists(&cache);
+    let all = lists::lists(&cache);
     if all.is_empty() {
         bail!("no task lists yet: they are made in the GUI's Settings (or a section's +)");
     }
-    let pick = |which: &str| worklists::find(&cache, which).ok_or_else(|| anyhow!("no list called \"{which}\"; yours: {}", all.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")));
+    let pick = |which: &str| lists::find(&cache, which).ok_or_else(|| anyhow!("no list called \"{which}\"; yours: {}", all.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ")));
     let Some(key) = key else {
         let lists = match list {
             Some(l) => vec![pick(l)?],
@@ -32,7 +32,7 @@ pub async fn run(http: &Client, list: Option<&str>, key: Option<&str>, act: Opti
         };
         let mut out = Vec::new();
         for l in &lists {
-            match worklists::items(http, &cache, &l.id, limit).await {
+            match lists::items(http, &cache, &l.id, limit).await {
                 Ok((items, _)) if json => out.push(json!({ "list": l.name, "source": l.source, "items": items.iter().map(|i| json!({ "key": i.key, "title": i.title, "status": i.status, "who": i.who, "updated": i.updated.to_rfc3339(), "url": i.url })).collect::<Vec<_>>() })),
                 Ok((items, _)) => {
                     println!("{} ({}, {})", l.name, l.source, items.len());
@@ -54,7 +54,7 @@ pub async fn run(http: &Client, list: Option<&str>, key: Option<&str>, act: Opti
         let act = match what {
             Do::Act(a) => a,
             Do::Move(to) => {
-                let moves = worklists::moves(http, &cache, &l.id, key).await?;
+                let moves = lists::moves(http, &cache, &l.id, key).await?;
                 let m = moves
                     .iter()
                     .find(|m| m.id == to)
@@ -63,12 +63,12 @@ pub async fn run(http: &Client, list: Option<&str>, key: Option<&str>, act: Opti
                 Act::Move(m.id.clone())
             }
         };
-        worklists::act(http, &cache, &l.id, key, &act).await?;
+        lists::act(http, &cache, &l.id, key, &act).await?;
         println!("done: {key}");
         return Ok(());
     }
-    let (d, _) = worklists::item(http, &cache, &l.id, key).await?;
-    let moves = worklists::moves(http, &cache, &l.id, key).await.unwrap_or_default();
+    let (d, _) = lists::item(http, &cache, &l.id, key).await?;
+    let moves = lists::moves(http, &cache, &l.id, key).await.unwrap_or_default();
     if json {
         println!("{}", serde_json::to_string_pretty(&json!({ "item": d, "moves": moves }))?);
         return Ok(());

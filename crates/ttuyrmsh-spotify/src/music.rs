@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::Cache;
+use reqwest::Client;
+use ttuyrmsh_core::cache::{Cache, ACCOUNT};
+
 use crate::player;
-use crate::reqwest::Client;
-use crate::spotify::{self, Act, Api, Device, Entry, Login, NoDevice, Playing, SignedOut, Tokens, Wait};
-use crate::worklists::{self, ACCOUNT};
+use crate::api::{self, Act, Api, Device, Entry, Login, NoDevice, Playing, SignedOut, Tokens, Wait};
 
 const KEY: &str = "spotify";
 /// a token this close to its end (ms) is changed first
@@ -30,13 +30,13 @@ pub struct Account {
 }
 
 pub fn account(cache: &Cache) -> Option<Account> {
-    worklists::get::<Account>(cache, ACCOUNT, KEY).filter(|a| !a.refresh.is_empty())
+    cache.own_json::<Account>(ACCOUNT, KEY).filter(|a| !a.refresh.is_empty())
 }
 
 /// Forgets the account here (Spotify's own page takes the access back).
 pub fn forget(cache: &Cache) -> Result<()> {
     *LIKED.lock().unwrap() = None;
-    worklists::put::<Account>(cache, ACCOUNT, KEY, None)
+    cache.set_own_json::<Account>(ACCOUNT, KEY, None)
 }
 
 fn now() -> i64 {
@@ -56,10 +56,10 @@ impl Account {
 /// Ends the sign-in `login` once the browser is back; your name there.
 pub async fn finish(http: &Client, cache: &Cache, client: &str, login: Login) -> Result<String> {
     let t = login.wait(http).await?;
-    let mut a = Account { client: spotify::client_id(client)?, name: String::new(), refresh: String::new(), access: String::new(), until_ms: 0 };
+    let mut a = Account { client: api::client_id(client)?, name: String::new(), refresh: String::new(), access: String::new(), until_ms: 0 };
     a.take(t);
     a.name = Api { http, token: &a.access }.me().await?;
-    worklists::put(cache, ACCOUNT, KEY, Some(&a))?;
+    cache.set_own_json(ACCOUNT, KEY, Some(&a))?;
     Ok(a.name)
 }
 
@@ -78,7 +78,7 @@ async fn token(http: &Client, cache: &Cache, bad: Option<&str>) -> Result<String
     if good(&a) {
         return Ok(a.access);
     }
-    match spotify::refresh(http, &a.client, &a.refresh).await {
+    match api::refresh(http, &a.client, &a.refresh).await {
         Ok(t) => a.take(t),
         // the other program (window, terminal) may have changed it meanwhile
         Err(e) if e.is::<SignedOut>() => match account(cache) {
@@ -87,7 +87,7 @@ async fn token(http: &Client, cache: &Cache, bad: Option<&str>) -> Result<String
         },
         Err(e) => return Err(e),
     }
-    worklists::put(cache, ACCOUNT, KEY, Some(&a))?;
+    cache.set_own_json(ACCOUNT, KEY, Some(&a))?;
     Ok(a.access)
 }
 
@@ -266,7 +266,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn live_lists() {
-        let (http, cache) = (crate::chatsvc::http_client(), Cache::open_default().unwrap());
+        let (http, cache) = (ttuyrmsh_core::chatsvc::http_client(), Cache::open_default().unwrap());
         let whole = |v: &[Entry]| v.iter().filter(|e| !e.name.is_empty() && !e.uri.is_empty()).count();
         println!("playing: {:?}", playing(&http, &cache).await.map(|p| p.map(|p| (p.playing, p.item.is_some(), p.context.is_some()))));
         println!("devices: {:?}", devices(&http, &cache).await.map(|v| v.len()));

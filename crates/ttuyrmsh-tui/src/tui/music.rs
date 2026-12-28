@@ -1,12 +1,11 @@
-//! Spotify (`ttuyrmsh_core::music`), once connected (the GUI's Settings, or
+//! Spotify (`ttuyrmsh_spotify`), once connected (the GUI's Settings, or
 //! `ttuyrmsh spotify login`): a line with the media buttons at the foot of
 //! the right side (F7 back, F8 play or pause, F9 next, or a click), and
 //! your library over the conversation (F6): what comes next, your
 //! playlists, a search.
 
 use super::*;
-use ttuyrmsh_core::music;
-use ttuyrmsh_core::spotify::{Act, Entry, Playing};
+use ttuyrmsh_spotify::{music, Act, Entry, Playing};
 
 /// nobody at the keyboard for this long: asked once a minute at most
 const AWAY: Duration = Duration::from_secs(600);

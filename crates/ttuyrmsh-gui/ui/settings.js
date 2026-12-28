@@ -277,6 +277,51 @@ function addButton(label, run) {
   return b;
 }
 
+// how to make a token: a button to its page, then each step
+function tokenSteps(card, url, label, steps, note) {
+  const how = el("div", "hint wk-how");
+  const go = el("button", "btn small");
+  go.append(icon("arrow-square-out"), el("span", null, label));
+  go.addEventListener("click", () => invoke("open_url", { url }).catch(() => {}));
+  const list = el("ol");
+  for (const s of steps) list.appendChild(el("li", null, t(s)));
+  how.append(go, list);
+  if (note) how.appendChild(el("p", null, t(note)));
+  card.appendChild(how);
+}
+
+function tokenField(card, ph, type = "text") {
+  const i = el("input", "field");
+  i.placeholder = ph;
+  i.type = type;
+  card.appendChild(i);
+  return i;
+}
+
+// Cancel and Save; what Save does fails in the card, not closing it
+function dialogButtons(card, close, save) {
+  const err = el("p", "hint fail");
+  err.hidden = true;
+  card.appendChild(err);
+  const row = el("div", "btns");
+  const cancel = el("button", "btn", t("Cancel"));
+  cancel.addEventListener("click", close);
+  const ok = el("button", "btn primary", t("Save"));
+  row.append(cancel, ok);
+  card.appendChild(row);
+  ok.addEventListener("click", async () => {
+    ok.disabled = true;
+    try {
+      await save();
+      close();
+    } catch (e) {
+      err.textContent = String(e);
+      err.hidden = false;
+    }
+    ok.disabled = false;
+  });
+}
+
 // the Microsoft account you signed in with (its sign-out is on your
 // picture's menu): Teams, Outlook's mail and calendar are all its
 function microsoftAccount(what) {
@@ -308,9 +353,6 @@ function webWindow() {
     }), now);
 }
 
-// the services' accounts, as Rust has them (work.rs)
-const readAccounts = () => invoke("work_accounts").catch(() => ({ jira: [], github: [], claude_key: false, claude_found: false, claude_command: "" }));
-
 // Storage's figures, read once for a section: [box, draw]
 function storageBlock(fill) {
   const box = el("div");
@@ -338,6 +380,43 @@ async function saveKeep(keep, change) {
     toast(t("Couldn't: {0}", { 0: e }));
   }
   if (("mail_days" in change || "mail_mb" in change) && typeof loadFolders === "function") loadFolders();
+}
+
+// Claude's Anthropic API key (Settings ▸ Accounts)
+function addClaudeKey(then) {
+  modal(t("Set an API key"), (card, close) => {
+    card.classList.add("work-dialog");
+    tokenSteps(card, "https://console.anthropic.com/settings/keys", t("Open Anthropic's API keys page"), [
+      "Sign in to the Anthropic Console with the account that pays for the use.",
+      "Click \"Create Key\", name it ttuyrmsh and click \"Add\".",
+      "Copy the key (it starts with sk-ant-): it is shown only once.",
+      "Paste it below. Claude's features run with it from then on.",
+    ]);
+    const key = tokenField(card, "sk-ant-…", "password");
+    dialogButtons(card, close, async () => {
+      await invoke("claude_set_key", { key: key.value });
+      toast(t("API key set"));
+      if (then) then();
+    });
+    setTimeout(() => key.focus(), 0);
+  });
+}
+
+// the command line Claude runs with (Settings ▸ Claude)
+function setClaudeCommand(now, then) {
+  modal(t("Change the command"), (card, close) => {
+    card.classList.add("work-dialog");
+    card.appendChild(el("p", "hint", t("As you would type it in a terminal, without -p: for example claude-pessoal --model opus --effort high. Empty: claude.")));
+    const line = tokenField(card, "claude", "text");
+    line.value = now || "";
+    line.spellcheck = false;
+    dialogButtons(card, close, async () => {
+      await invoke("claude_set_command", { line: line.value });
+      toast(line.value.trim() ? t("Claude runs with: {0}", { 0: line.value.trim() }) : t("Claude runs with claude again"));
+      if (then) then();
+    });
+    setTimeout(() => line.focus(), 0);
+  });
 }
 
 const SECTION_BODY = {
@@ -496,46 +575,24 @@ const SECTION_BODY = {
         sendNotifyPrefs();
       })),
   ],
-  // Jira and GitHub: each its accounts first; its lists once there is one
-  tasks: () => {
-    const jira = el("div");
-    const github = el("div");
-    const draw = async () => {
-      const acc = await readAccounts();
-      const jl = el("div", "acct-list");
-      jl.append(...acc.jira.map((a) => acctLine("kanban", a.email, a.site.replace(/^https?:\/\//, ""), () => invoke("work_remove_jira", { key: a.key }), draw)));
-      const gl = el("div", "acct-list");
-      gl.append(...acc.github.map((a) => acctLine("github-logo", a.login, a.from === "gh" ? t("no token: the gh program's login") : t("token"), a.from === "token" ? () => invoke("work_remove_github", { login: a.login }) : null, draw)));
-      jira.replaceChildren(group(t("Jira"), t("Lists of issues from a JQL filter. One account per site and e-mail, each with an API token."),
-        ...(acc.jira.length ? [jl, featureToggle("jira", t("Show Jira lists"), null, draw)] : [el("p", "hint", t("No Jira account yet."))]),
-        ...(acc.jira.length && featureOn("jira") ? [addButton(t("New Jira list"), () => workListDialog("jira"))] : []),
-        addButton(t("Add a Jira account"), () => addJiraAccount(draw))));
-      github.replaceChildren(group(t("GitHub"), t("Lists of issues and pull requests from a filter. One token per account (the company's, your own…); without one, the gh program's login, if there is one."),
-        ...(acc.github.length ? [gl, featureToggle("github", t("Show GitHub lists"), null, draw)] : [el("p", "hint", t("No GitHub account yet."))]),
-        ...(acc.github.length && featureOn("github") ? [addButton(t("New GitHub list"), () => workListDialog("github"))] : []),
-        addButton(t("Add a GitHub account"), () => addGithubAccount(draw))));
-    };
-    jira.appendChild(el("p", "hint", t("Loading…")));
-    draw();
-    return [jira, github];
-  },
+  tasks: () => workSettings(), // work.js
   music: () => musicSettings(), // music.js
   // Claude: how it answers (an API key, or the claude program's login);
   // its features once it can
   ai: () => {
     const box = el("div");
     const draw = async () => {
-      const acc = await readAccounts();
+      const acc = await invoke("claude_account").catch(() => ({ key: false, found: false, command: "" }));
       const how = el("div", "acct-list");
-      how.appendChild(acc.claude_key
-        ? acctLine("sparkle", t("Anthropic API key"), t("set"), () => invoke("work_set_claude", { key: "" }), draw)
-        : el("p", "hint", acc.claude_found ? t("No API key: Claude runs with the claude program's own login.") : t("No API key, and the claude program isn't installed: Claude's features won't answer.")));
-      const can = acc.claude_key || acc.claude_found;
+      how.appendChild(acc.key
+        ? acctLine("sparkle", t("Anthropic API key"), t("set"), () => invoke("claude_set_key", { key: "" }), draw)
+        : el("p", "hint", acc.found ? t("No API key: Claude runs with the claude program's own login.") : t("No API key, and the claude program isn't installed: Claude's features won't answer.")));
+      const can = acc.key || acc.found;
       const cmd = el("div", "acct-list");
-      cmd.appendChild(acctLine("code", acc.claude_command || "claude", acc.claude_command ? t("your command") : t("the default"), null, draw));
+      cmd.appendChild(acctLine("code", acc.command || "claude", acc.command ? t("your command") : t("the default"), null, draw));
       box.replaceChildren(
         group("Claude", t("Summaries, rewrites and questions about messages and e-mails."), how, addButton(t("Set an API key"), () => addClaudeKey(draw))),
-        group(t("Command"), t("The command line Claude runs with, through your shell: another program (claude-pessoal…), a model, an effort. The app adds its own options after it."), cmd, addButton(t("Change the command"), () => setClaudeCommand(acc.claude_command, draw))),
+        group(t("Command"), t("The command line Claude runs with, through your shell: another program (claude-pessoal…), a model, an effort. The app adds its own options after it."), cmd, addButton(t("Change the command"), () => setClaudeCommand(acc.command, draw))),
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents view.")))] : []),
       );
     };

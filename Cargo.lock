@@ -6593,7 +6593,9 @@ dependencies = [
  "ttuyrmsh-call",
  "ttuyrmsh-core",
  "ttuyrmsh-mcp",
+ "ttuyrmsh-spotify",
  "ttuyrmsh-tui",
+ "ttuyrmsh-work",
  "url",
 ]
 
@@ -6635,6 +6637,8 @@ dependencies = [
  "tauri-plugin-dialog",
  "tokio",
  "ttuyrmsh-core",
+ "ttuyrmsh-spotify",
+ "ttuyrmsh-work",
 ]
 
 [[package]]
@@ -6643,6 +6647,21 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "serde_json",
+ "tokio",
+ "ttuyrmsh-core",
+ "ttuyrmsh-work",
+ "url",
+]
+
+[[package]]
+name = "ttuyrmsh-spotify"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "tokio",
  "ttuyrmsh-core",
@@ -6686,7 +6705,24 @@ dependencies = [
  "serde_json",
  "tokio",
  "ttuyrmsh-core",
+ "ttuyrmsh-spotify",
+ "ttuyrmsh-work",
  "unicode-width",
+ "url",
+]
+
+[[package]]
+name = "ttuyrmsh-work"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ttuyrmsh-core",
  "url",
 ]
 

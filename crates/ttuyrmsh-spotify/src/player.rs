@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 
-use crate::reqwest::Client;
+use reqwest::Client;
 
 const FROM: &str = "https://soloist-builds.spotifycdn.com/";
 const LASTS_DAYS: i64 = 90;
@@ -77,7 +77,7 @@ fn archive() -> Option<&'static str> {
 }
 
 fn home() -> Result<PathBuf> {
-    let dir = crate::cache::default_path()?.parent().context("no data dir")?.join("soloist");
+    let dir = ttuyrmsh_core::cache::default_path()?.parent().context("no data dir")?.join("soloist");
     private(&dir)?;
     Ok(dir)
 }
@@ -128,7 +128,7 @@ fn command() -> Result<Command> {
     let dir = home()?;
     let mut c = Command::new(dir.join(PROGRAM));
     c.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    crate::system::no_window(&mut c);
+    ttuyrmsh_core::system::no_window(&mut c);
     Ok(c)
 }
 
@@ -164,12 +164,12 @@ fn unpack(name: &str, bytes: &[u8]) -> Result<()> {
     // only the program is taken out; Windows' own tar reads .zip too
     let mut tar = Command::new("tar");
     tar.arg("-xf").arg(&file).arg("-C").arg(&new).arg(PROGRAM).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if !crate::system::no_window(&mut tar).status().context("unpacking Spotify's player")?.success() {
+    if !ttuyrmsh_core::system::no_window(&mut tar).status().context("unpacking Spotify's player")?.success() {
         bail!("couldn't unpack Spotify's player");
     }
     let program = new.join(PROGRAM);
     let mut ask = Command::new(&program);
-    let out = crate::system::no_window(ask.arg("--version").stdin(Stdio::null())).output().context("Spotify's player doesn't run here")?;
+    let out = ttuyrmsh_core::system::no_window(ask.arg("--version").stdin(Stdio::null())).output().context("Spotify's player doesn't run here")?;
     let version = String::from_utf8_lossy(&out.stdout).to_string();
     if !out.status.success() || built(&version).is_none() {
         bail!("Spotify's player doesn't run here");

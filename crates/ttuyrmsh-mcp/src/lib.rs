@@ -10,7 +10,8 @@ use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, Co
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
 use ttuyrmsh_core::session::Session;
-use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, signatures, work, worklists};
+use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, signatures};
+use ttuyrmsh_work::{self as work, lists};
 
 /// The protocol version answered when the client asks for none we know.
 const PROTOCOL: &str = "2025-06-18";
@@ -266,10 +267,10 @@ impl Server {
     }
 
     /// A task list by its name or id.
-    fn task_list(&self, which: &str) -> Result<worklists::WorkList> {
+    fn task_list(&self, which: &str) -> Result<lists::WorkList> {
         let cache = self.task_cache()?;
-        worklists::find(&cache, which).ok_or_else(|| {
-            let names: Vec<String> = worklists::lists(&cache).into_iter().map(|l| l.name).collect();
+        lists::find(&cache, which).ok_or_else(|| {
+            let names: Vec<String> = lists::lists(&cache).into_iter().map(|l| l.name).collect();
             anyhow!("no task list called \"{which}\"; yours: {}", if names.is_empty() { "none (they are made in the GUI's Settings)".into() } else { names.join(", ") })
         })
     }
@@ -279,11 +280,11 @@ impl Server {
         let cache = self.task_cache()?;
         let lists = match list {
             Some(l) => vec![self.task_list(l)?],
-            None => worklists::lists(&cache),
+            None => lists::lists(&cache),
         };
         let mut out = Vec::new();
         for l in lists {
-            let items = match worklists::items(&self.http, &cache, &l.id, limit).await {
+            let items = match lists::items(&self.http, &cache, &l.id, limit).await {
                 Ok((items, _)) => json!(items
                     .iter()
                     .map(|i| json!({ "key": i.key, "title": i.title, "status": i.status, "state": i.state, "who": i.who, "kind": i.kind, "updated": i.updated.to_rfc3339(), "url": i.url }))
@@ -297,11 +298,11 @@ impl Server {
 
     /// One issue or pull request in full, its text as Markdown, and the
     /// moves it can make.
-    async fn read_task(&mut self, list: &worklists::WorkList, key: &str) -> Result<Value> {
+    async fn read_task(&mut self, list: &lists::WorkList, key: &str) -> Result<Value> {
         let cache = self.task_cache()?;
-        let (d, _) = worklists::item(&self.http, &cache, &list.id, key).await?;
+        let (d, _) = lists::item(&self.http, &cache, &list.id, key).await?;
         let md = |h: &str| ttuyrmsh_core::tomd::to_markdown(h).text.trim().to_string();
-        let moves = worklists::moves(&self.http, &cache, &list.id, key).await.unwrap_or_default();
+        let moves = lists::moves(&self.http, &cache, &list.id, key).await.unwrap_or_default();
         Ok(json!({
             "key": d.key, "title": d.title, "url": d.url, "status": d.status, "state": d.state, "kind": d.kind,
             "facts": d.facts.iter().map(|(k, v)| json!({ k: v })).collect::<Vec<_>>(),
@@ -320,7 +321,7 @@ impl Server {
 
     /// comment, move (to: a move's id, name or where it goes), approve,
     /// request_changes, review (a review's comment).
-    async fn task_action(&mut self, list: &worklists::WorkList, key: &str, action: &str, text: &str, to: Option<&str>) -> Result<Value> {
+    async fn task_action(&mut self, list: &lists::WorkList, key: &str, action: &str, text: &str, to: Option<&str>) -> Result<Value> {
         let cache = self.task_cache()?;
         let act = match action {
             "comment" => work::Act::Comment(text.to_string()),
@@ -329,7 +330,7 @@ impl Server {
             "review" => work::Act::Review("COMMENT".into(), text.to_string()),
             "move" => {
                 let to = to.ok_or_else(|| anyhow!("move needs to: where (read_task lists the moves)"))?;
-                let moves = worklists::moves(&self.http, &cache, &list.id, key).await?;
+                let moves = lists::moves(&self.http, &cache, &list.id, key).await?;
                 let want = fold(to);
                 let m = moves
                     .iter()
@@ -340,7 +341,7 @@ impl Server {
             }
             other => bail!("unknown action {other:?}"),
         };
-        worklists::act(&self.http, &cache, &list.id, key, &act).await?;
+        lists::act(&self.http, &cache, &list.id, key, &act).await?;
         Ok(json!({ "list": list.name, "key": key, "done": action }))
     }
 

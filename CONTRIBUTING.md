@@ -28,6 +28,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short:
 - a request to Teams → `crates/ttuyrmsh-teams` (and a line in
   [`docs/api/openapi.yaml`](docs/api/openapi.yaml) if it is new);
 - something both apps need → `crates/ttuyrmsh-core`;
+- Spotify → `crates/ttuyrmsh-spotify`; Jira and GitHub → `crates/ttuyrmsh-work`;
 - drawing → `crates/ttuyrmsh-tui` (terminal) or `crates/ttuyrmsh-gui`;
 - a tool for agents → `crates/ttuyrmsh-mcp`; a command for scripts →
   `crates/ttuyrmsh-cli` (the `ttuyrmsh` binary itself).

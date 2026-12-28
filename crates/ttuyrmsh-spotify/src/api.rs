@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
-use crate::auth::Pkce;
+use ttuyrmsh_core::auth::Pkce;
 
 /// What the user registers in their app. With PKCE, Spotify takes any port
 /// of 127.0.0.1 as long as the path is the registered one.

@@ -8,12 +8,62 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use std::path::PathBuf;
 use ttuyrmsh_core::ai::{self, Rewrite, Span, Talk};
-use ttuyrmsh_core::cache::Frame;
+use ttuyrmsh_core::cache::{Frame, ACCOUNT};
 use ttuyrmsh_core::chatsvc::Message;
 use ttuyrmsh_core::{html, tomd};
 
 use crate::live::err;
 use crate::App;
+
+/// where its API key is kept, among the accounts
+const KEY: &str = "claude";
+
+/// How Claude runs here: what Settings shows.
+#[derive(Serialize)]
+pub struct Account {
+    /// an API key set
+    key: bool,
+    /// the program it runs with is there
+    found: bool,
+    /// the command line it runs with ("": claude)
+    command: String,
+}
+
+#[tauri::command(async)]
+pub fn claude_account(h: AppHandle) -> Account {
+    let key = h.state::<App>().cache.own_json::<String>(ACCOUNT, KEY).is_some_and(|k| !k.is_empty());
+    let command = ai::configured_command().unwrap_or_default();
+    // its program, as your shell finds it (a function or an alias too)
+    let program = command.split_whitespace().next().unwrap_or("claude").to_string();
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
+    let found = std::process::Command::new(shell).args(["-l", "-i", "-c", "command -v \"$1\" >/dev/null", "sh", &program]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().is_ok_and(|o| o.status.success());
+    Account { key, found, command }
+}
+
+/// Claude's Anthropic API key (console.anthropic.com); empty: the claude
+/// program's own login again.
+#[tauri::command]
+pub fn claude_set_key(h: AppHandle, key: String) -> Result<(), String> {
+    let key = key.trim().to_string();
+    if !key.is_empty() && !key.starts_with("sk-ant-") {
+        return Err("that isn't an Anthropic API key (sk-ant-…)".into());
+    }
+    h.state::<App>().cache.set_own_json(ACCOUNT, KEY, (!key.is_empty()).then_some(&key)).map_err(err)?;
+    ai::set_api_key((!key.is_empty()).then_some(key));
+    Ok(())
+}
+
+/// The command line Claude runs with (another program, a model, an
+/// effort…), through your shell; empty: claude.
+#[tauri::command]
+pub fn claude_set_command(h: AppHandle, line: String) -> Result<(), String> {
+    ai::set_command(&h.state::<App>().cache, &line).map_err(err)
+}
+
+/// At start: Claude runs with the key set, if one is.
+pub(crate) fn load_key(app: &App) {
+    ai::set_api_key(app.cache.own_json::<String>(ACCOUNT, KEY));
+}
 
 #[derive(Serialize)]
 pub struct PrivateRow {

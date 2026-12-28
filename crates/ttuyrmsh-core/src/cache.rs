@@ -23,6 +23,11 @@ use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
+/// The kind of our own layer the services' accounts are kept in: each
+/// service's module has its keys ("jira:…", "github:…", "spotify", "claude").
+/// The word is from when only the task lists had any.
+pub const ACCOUNT: &str = "workaccount";
+
 pub use crate::chatsvc::Chain;
 use crate::chatsvc::{Conversation, Message, Store};
 
@@ -479,6 +484,18 @@ impl Cache {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// `key`'s value of a kind, kept as JSON (`set_own_json`).
+    pub fn own_json<T: serde::de::DeserializeOwned>(&self, kind: &str, key: &str) -> Option<T> {
+        let all = self.own(kind).ok()?;
+        all.into_iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str(&v).ok())
+    }
+
+    /// `key`'s one value of a kind, as JSON; none: it has none.
+    pub fn set_own_json<T: serde::Serialize>(&self, kind: &str, key: &str, v: Option<&T>) -> Result<()> {
+        let values: Vec<String> = v.map(|v| serde_json::to_string(v).unwrap_or_default()).into_iter().collect();
+        self.set_own(kind, key, &values)
     }
 
     /// Keeps a private line for chat `conv`, now (a millisecond after the

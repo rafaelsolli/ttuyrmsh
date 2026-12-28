@@ -12,17 +12,14 @@ pub mod cache;
 pub mod callstatus;
 pub mod draft;
 pub mod keep;
-pub mod music;
 pub mod due;
 pub mod notify;
-pub mod player;
 pub mod shared;
 pub mod system;
 pub mod tomd;
 pub mod update;
-pub mod worklists;
 
 pub use ttuyrmsh_teams::{
     activity, auth, browser, calendar, calls, chatsvc, code, directory, emoji, feed, group_picture, html, links, mail, media, outlook_settings, palette, photos, polls, profiles, reactions, reqwest, teams_settings,
-    scheduled, search, session, share, signatures, spotify, sync, teams, trouter, upload, work,
+    scheduled, search, session, share, signatures, sync, teams, trouter, upload,
 };

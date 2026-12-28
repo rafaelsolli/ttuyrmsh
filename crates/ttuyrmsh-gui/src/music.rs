@@ -1,16 +1,14 @@
 //! Spotify in the window (`ui/music.js`): the sign-in, what plays, its
-//! buttons, the queue and your library (`ttuyrmsh_core::music`).
+//! buttons, the queue and your library (`ttuyrmsh_spotify`).
 
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use ttuyrmsh_core::{music, player};
-use ttuyrmsh_core::spotify::{Act, Device, Entry, Login, Playing};
+use ttuyrmsh_spotify::{music, player, Act, Device, Entry, Login, Playing};
 
 use crate::live::err;
-use crate::work::http;
-use crate::App;
+use crate::{http, App};
 
 /// Your account, without its tokens.
 #[derive(Serialize)]

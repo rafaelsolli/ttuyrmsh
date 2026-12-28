@@ -19,6 +19,8 @@ calls = ["dep:ttuyrmsh-call"]
 
 [dependencies]
 ttuyrmsh-core = { path = "../ttuyrmsh-core" }
+ttuyrmsh-spotify = { path = "../ttuyrmsh-spotify" }
+ttuyrmsh-work = { path = "../ttuyrmsh-work" }
 ttuyrmsh-tui = { path = "../ttuyrmsh-tui" }
 ttuyrmsh-mcp = { path = "../ttuyrmsh-mcp" }
 base64.workspace = true

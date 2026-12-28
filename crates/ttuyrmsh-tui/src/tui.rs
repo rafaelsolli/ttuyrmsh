@@ -225,15 +225,15 @@ enum Msg {
     CallTick,
     /// Spotify: what plays (none: not connected), an action done (what to
     /// say), a list of the library with its question's number (music.rs)
-    Music(Option<Result<Option<ttuyrmsh_core::spotify::Playing>>>),
+    Music(Option<Result<Option<ttuyrmsh_spotify::Playing>>>),
     MusicDone(Result<Option<String>>),
-    MusicList(u64, Result<(Vec<ttuyrmsh_core::spotify::Entry>, bool)>),
+    MusicList(u64, Result<(Vec<ttuyrmsh_spotify::Entry>, bool)>),
     /// a task list's items, an item in full (work.rs)
-    WorkItems(String, Result<Vec<ttuyrmsh_core::work::Item>>),
-    WorkDetail(String, String, Result<ttuyrmsh_core::work::Detail>),
+    WorkItems(String, Result<Vec<ttuyrmsh_work::Item>>),
+    WorkDetail(String, String, Result<ttuyrmsh_work::Detail>),
     /// done to an item (what to say), the moves it can make
     WorkActed(String, String, Result<String>),
-    WorkMoves(String, String, Result<Vec<ttuyrmsh_core::work::Move>>),
+    WorkMoves(String, String, Result<Vec<ttuyrmsh_work::Move>>),
     /// read those days again (after an answer or a new meeting)
     AgendaReload(chrono::NaiveDate, chrono::NaiveDate),
     /// (words, chat, first result asked) and what Teams' search found
@@ -1143,7 +1143,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
     write_raw(TITLE_POP);
     ratatui::restore();
     // the music this terminal plays goes with it
-    ttuyrmsh_core::player::stop();
+    ttuyrmsh_spotify::player::stop();
     // no longer one of your devices: presence moves on at once
     if app.backend.pushed.load(std::sync::atomic::Ordering::Relaxed) {
         let gone = async {

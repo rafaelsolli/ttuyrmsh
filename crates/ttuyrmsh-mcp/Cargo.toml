@@ -10,6 +10,7 @@ readme = "README.md"
 
 [dependencies]
 ttuyrmsh-core = { path = "../ttuyrmsh-core" }
+ttuyrmsh-work = { path = "../ttuyrmsh-work" }
 anyhow.workspace = true
 chrono.workspace = true
 serde_json.workspace = true

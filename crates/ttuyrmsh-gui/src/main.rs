@@ -44,6 +44,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use ttuyrmsh_core::{html, media, reactions, session::Session};
 
+/// The client of the services beside Microsoft's (`live` has its own).
+fn http() -> &'static ttuyrmsh_core::reqwest::Client {
+    static HTTP: OnceLock<ttuyrmsh_core::reqwest::Client> = OnceLock::new();
+    HTTP.get_or_init(ttuyrmsh_core::chatsvc::http_client)
+}
+
 /// Chats in the list: as many as the TUI keeps in its own.
 const CHATS: u32 = 300;
 
@@ -857,7 +863,7 @@ fn main() {
         read_here: Mutex::new(HashMap::new()),
     };
     list::load_nicks(&app);
-    work::load_claude_key(&app);
+    claude::load_key(&app);
     let offline = std::env::var_os("TTUYRMSH_GUI_OFFLINE").is_some();
     if !offline {
         if let Some(b) = live::backend() {
@@ -1004,7 +1010,6 @@ fn main() {
             work::work_remove_jira,
             work::work_add_github,
             work::work_remove_github,
-            work::work_set_claude,
             calls::call_available,
             calls::call_join,
             calls::call_person,
@@ -1016,7 +1021,6 @@ fn main() {
             clips::clip_remove,
             clips::clip_play,
             work::work_item,
-            work::work_set_claude_command,
             mail::mail_saved,
             people::create_group,
             people::rename,
@@ -1041,6 +1045,9 @@ fn main() {
             alerts::notify_prefs,
             alerts::meetings_on,
             about,
+            claude::claude_account,
+            claude::claude_set_key,
+            claude::claude_set_command,
             claude::privates,
             claude::remove_private,
             claude::summarize,
@@ -1165,8 +1172,8 @@ fn main() {
             // no longer one of your devices: presence moves on at once
             if let tauri::RunEvent::Exit = ev {
                 live::leaving(h);
-                ttuyrmsh_core::player::pair_stop();
-                ttuyrmsh_core::player::stop();
+                ttuyrmsh_spotify::player::pair_stop();
+                ttuyrmsh_spotify::player::stop();
             }
         });
 }
@@ -1261,7 +1268,7 @@ mod i18n {
     fn every_text_has_its_translations() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/");
         let read = |f: &str| std::fs::read_to_string(format!("{ui}{f}")).unwrap();
-        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
+        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
         assert!(texts.len() > 250, "{}", texts.len());
         for lang in ["pt", "es"] {
             let dict = read(&format!("i18n-{lang}.js"));
@@ -1292,7 +1299,7 @@ mod ui_tests {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
         let mut seen: std::collections::HashMap<String, String> = Default::default();
         let mut clashes = Vec::new();
-        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "music.js", "sections.js"] {
+        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "github.js", "jira.js", "music.js", "sections.js"] {
             let src = std::fs::read_to_string(format!("{ui}/{f}")).unwrap();
             for line in src.lines() {
                 let rest = ["const ", "let ", "var ", "function ", "async function ", "class "].iter().find_map(|k| line.strip_prefix(k));

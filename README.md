@@ -198,7 +198,7 @@ speaks, and keeps everything on disk.
   before network, memory holds only what's on screen.
 
 The crates: `ttuyrmsh-teams` (the Teams client), `ttuyrmsh-call` (WebRTC), `ttuyrmsh-core` (cache,
-drafts, updates, Claude helpers), `ttuyrmsh-tui`, `ttuyrmsh-mcp`, `ttuyrmsh-cli` (the `ttuyrmsh`
+drafts, updates, Claude helpers), `ttuyrmsh-spotify`, `ttuyrmsh-work` (Jira and GitHub), `ttuyrmsh-tui`, `ttuyrmsh-mcp`, `ttuyrmsh-cli` (the `ttuyrmsh`
 binary, which runs the other two) and `ttuyrmsh-gui`.
 More in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

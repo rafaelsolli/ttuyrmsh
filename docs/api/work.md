@@ -1,8 +1,9 @@
 # Jira and GitHub lists
 
 Lists of your own, each a section of the chat list after e-mail's
-(`crates/ttuyrmsh-gui/ui/work.js`), from a filter you paste
-(`crates/ttuyrmsh-teams/src/work.rs`). A row opens on the web.
+(`crates/ttuyrmsh-gui/ui/work.js`, each service's page in `github.js` and
+`jira.js`), from a filter you paste
+(`crates/ttuyrmsh-work`). A row opens on the web.
 
 | | Jira Cloud | GitHub |
 |---|---|---|

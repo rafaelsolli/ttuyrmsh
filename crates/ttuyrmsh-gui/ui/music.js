@@ -6,7 +6,7 @@
 "use strict";
 
 let musicAccount = null;  // { name, client }
-let musicNow = null;      // what plays (spotify.rs, Playing), or none
+let musicNow = null;      // what plays (api.rs, Playing), or none
 let musicSeen = 0;        // when `musicNow` was read: the song goes on from there
 let musicHope = null;     // { ok, until }: what a button just did, until Spotify says it too
 let musicLiked = false;   // it plays the liked songs from here: to Spotify they are no list
@@ -508,7 +508,7 @@ function playerKey(then) {
       "Copy it and paste it below. It is yours alone: don't share it.",
     ]);
     const key = tokenField(card, t("Soloist key"), "password");
-    workDialogButtons(card, close, async () => {
+    dialogButtons(card, close, async () => {
       try {
         await invoke("player_key", { key: key.value });
       } catch (e) {
@@ -564,7 +564,7 @@ function connectMusic(then) {
     const id = tokenField(card, "Client ID");
     id.value = client;
     id.spellcheck = false;
-    workDialogButtons(card, () => {
+    dialogButtons(card, () => {
       invoke("music_login_stop").catch(() => {});
       close();
     }, async () => {

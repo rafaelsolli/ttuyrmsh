@@ -2,8 +2,8 @@
 
 The media buttons at the foot of the right column (`ui/music.js`; in the
 terminal, `tui/music.rs`), what comes next, and your library. The requests
-are in `crates/ttuyrmsh-teams/src/spotify.rs`, the account and its token in
-`crates/ttuyrmsh-core/src/music.rs`.
+are in `crates/ttuyrmsh-spotify/src/api.rs`, the account and its token in
+`crates/ttuyrmsh-spotify/src/music.rs`.
 
 **The official Web API**, with a Client ID each person makes for themselves:
 an app of the "Personal" tier serves its owner (who needs Premium) and up
@@ -24,7 +24,7 @@ quota's size isn't published; it is one for all the apps of an account.
 
 ## This computer as a player
 
-Optional (`crates/ttuyrmsh-core/src/player.rs`): [Soloist](https://developer.spotify.com/personal/documentation/soloist),
+Optional (`crates/ttuyrmsh-spotify/src/player.rs`): [Soloist](https://developer.spotify.com/personal/documentation/soloist),
 Spotify's own player without a window, run as a child of the app. Without
 it, the buttons only control the Spotify open somewhere else.
 

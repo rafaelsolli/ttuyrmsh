@@ -7,6 +7,9 @@
               │    └─ mcp ────────▶ ttuyrmsh-mcp (stdio)               │          │
               │                          │                             │          │
               │                          ▼                             ▼          │
+              │        ttuyrmsh-spotify · ttuyrmsh-work (Jira, GitHub)            │
+              │                          │                                        │
+              │                          ▼                                        │
               │                      ttuyrmsh-core                                │
               │     cache (SQLite, raw JSON) · drafts · backfill · Claude         │
               │                          │                                        │
@@ -25,6 +28,8 @@
 |---|---|---|
 | [`ttuyrmsh-teams`](../crates/ttuyrmsh-teams) | The unofficial Teams client: login, the chat service, the push socket, presence, sections, search, images, files, calendar; Teams' HTML both ways. Keeps nothing: what the service sends goes to a `Store`. | reqwest, tokio-tungstenite |
 | [`ttuyrmsh-core`](../crates/ttuyrmsh-core) | What both apps share on top: the SQLite cache (a `Store`), the rich-text draft, history backfill, the Shared tab, due dates, notifications, the Claude helpers (summaries, rewrites, frames). Re-exports `ttuyrmsh-teams`. | rusqlite, flate2 |
+| [`ttuyrmsh-spotify`](../crates/ttuyrmsh-spotify) | Spotify: its Web API, your account, this computer as a device. Takes the cache from `ttuyrmsh-core`, which knows nothing of it. | – |
+| [`ttuyrmsh-work`](../crates/ttuyrmsh-work) | Your lists of Jira issues and GitHub issues and pull requests: `jira` and `github` apart, the accounts, the lists. On `ttuyrmsh-core` the same way. | – |
 | [`ttuyrmsh-tui`](../crates/ttuyrmsh-tui) | The terminal app (a library: `run`). | ratatui |
 | [`ttuyrmsh-mcp`](../crates/ttuyrmsh-mcp) | The MCP server for agents, over stdio (a library: `run`). | – |
 | [`ttuyrmsh-cli`](../crates/ttuyrmsh-cli) | The `ttuyrmsh` binary: login, commands for scripts (`send`, `read`, `search`, …), `mcp` runs the MCP server, no command the terminal app. One binary, so the GUI and agents find one program. | clap |
@@ -32,7 +37,8 @@
 
 A feature lands in the lowest crate that can hold it: the request in
 `ttuyrmsh-teams`, what both apps need in `ttuyrmsh-core`, and each front-end
-only draws. When one front-end had something the other now needs, it
+only draws. A service that isn't Microsoft's is a crate of its own, over
+`ttuyrmsh-core`; neither `ttuyrmsh-core` nor `ttuyrmsh-teams` knows of it. When one front-end had something the other now needs, it
 moves down.
 
 The API the client speaks is written down in
