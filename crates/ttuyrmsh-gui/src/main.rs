@@ -983,7 +983,6 @@ fn main() {
             music::music_now,
             music::music_act,
             music::music_devices,
-            music::music_queue,
             music::music_playlists,
             music::music_songs,
             music::music_search,

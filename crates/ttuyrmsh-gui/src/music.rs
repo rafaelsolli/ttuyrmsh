@@ -98,11 +98,6 @@ pub async fn music_devices(h: AppHandle) -> Result<Vec<Device>, String> {
 }
 
 #[tauri::command]
-pub async fn music_queue(h: AppHandle) -> Result<Vec<Entry>, String> {
-    music::queue(http(), &h.state::<App>().cache).await.map(all_seen).map_err(err)
-}
-
-#[tauri::command]
 pub async fn music_playlists(h: AppHandle) -> Result<Vec<Entry>, String> {
     music::playlists(http(), &h.state::<App>().cache).await.map(all_seen).map_err(err)
 }

@@ -136,7 +136,7 @@ function foldButton(name, title, toggle) {
   const b = el("button", "fold-btn");
   b.dataset.pane = name;
   b.appendChild(icon("caret-down"));
-  foldLook(b, !toggle && foldedPanes.has(name));
+  foldLook(b, foldedPanes.has(name));
   b.addEventListener("click", run);
   title.classList.add("folds");
   title.addEventListener("click", run);
