@@ -43,8 +43,8 @@ pub enum Update {
     Counts(Counts),
     /// the microphone, as it is now
     Muted(bool),
-    /// who waits in the meeting's lobby (names), when it changes
-    Lobby(Vec<String>),
+    /// who waits in the meeting's lobby (mri, name), when it changes
+    Lobby(Vec<(String, String)>),
     /// our camera, as it is now
     Camera(bool),
     /// our screen shared, as it is now
@@ -621,7 +621,7 @@ async fn run(
     };
     // who was there as we came in
     if roster_lobby(&conversation.roster, &mut lobby) {
-        tell(Update::Lobby(lobby.values().cloned().collect()));
+        tell(Update::Lobby(lobby.clone().into_iter().collect()));
     }
     // shared screens: who shares (mri → source), the line for them, and
     // whose we asked for on it
@@ -1093,7 +1093,7 @@ async fn run(
                         push.reply(&req, 200, "").await?;
                         if roster_lobby(&body, &mut lobby) {
                             log.line(&format!("lobby: {} waiting", lobby.len()));
-                            tell(Update::Lobby(lobby.values().cloned().collect()));
+                            tell(Update::Lobby(lobby.clone().into_iter().collect()));
                         }
                         roster_people(&body, &from.mri, &mut people);
                         if let (Some(who), true, true) = (person, people.is_empty(), connected_at.is_some()) {

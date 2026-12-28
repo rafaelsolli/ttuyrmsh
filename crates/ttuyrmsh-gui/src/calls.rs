@@ -12,7 +12,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// The running call's input, while one runs.
 static RUNNING: Mutex<Option<ChildStdin>> = Mutex::new(None);
@@ -58,10 +58,53 @@ fn start(args: &[&str], mut news: impl FnMut(Option<serde_json::Value>) + Send +
     Ok(input)
 }
 
+/// The running call's last news that name people, as the call told them.
+static NAMED: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
+fn show(h: &AppHandle, mut v: serde_json::Value) {
+    if let Ok(names) = h.state::<crate::App>().names.read() {
+        nicknamed(&mut v, |mri| names.nick(mri).map(str::to_string));
+    }
+    let _ = h.emit("call", v);
+}
+
+/// People by your nicknames for them, as in the chats.
+fn nicknamed(v: &mut serde_json::Value, nick: impl Fn(&str) -> Option<String>) {
+    for p in v["people"].as_array_mut().into_iter().flatten() {
+        if let Some(n) = p["mri"].as_str().and_then(&nick) {
+            p["name"] = n.into();
+        }
+    }
+    let mris: Vec<Option<String>> = v["mris"].as_array().into_iter().flatten().map(|m| m.as_str().and_then(&nick)).collect();
+    for (name, n) in v["names"].as_array_mut().into_iter().flatten().zip(mris) {
+        if let Some(n) = n {
+            *name = n.into();
+        }
+    }
+}
+
+/// A nickname changed: the call's names again.
+pub fn renamed(h: &AppHandle) {
+    let last = NAMED.lock().map(|l| l.clone()).unwrap_or_default();
+    for v in last {
+        show(h, v);
+    }
+}
+
 /// The running call's news, to the page.
 fn tell(h: &AppHandle, v: Option<serde_json::Value>) {
     let over = v.is_none();
-    let _ = h.emit("call", v.unwrap_or_else(|| serde_json::json!({ "type": "exit" })));
+    if let Ok(mut last) = NAMED.lock() {
+        match &v {
+            Some(v) if v["type"] == "people" || v["type"] == "lobby" => {
+                last.retain(|had| had["type"] != v["type"]);
+                last.push(v.clone());
+            }
+            None => last.clear(),
+            _ => {}
+        }
+    }
+    show(h, v.unwrap_or_else(|| serde_json::json!({ "type": "exit" })));
     // after its last word: the next call (one just answered) starts clean
     if over {
         if let Ok(mut r) = RUNNING.lock() {
@@ -179,4 +222,21 @@ pub fn call_send(what: String) -> Result<(), String> {
     let mut running = RUNNING.lock().map_err(|e| e.to_string())?;
     let input = running.as_mut().ok_or("no call runs")?;
     writeln!(input, "{what}").and_then(|_| input.flush()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn people_by_their_nicknames() {
+        let nick = |mri: &str| (mri == "8:orgid:ana").then(|| "Aninha".to_string());
+        let mut v = serde_json::json!({ "type": "people", "people": [{ "mri": "8:orgid:ana", "name": "Ana Souza" }, { "mri": "8:orgid:bia", "name": "Bia Lima" }] });
+        super::nicknamed(&mut v, nick);
+        assert_eq!((&v["people"][0]["name"], &v["people"][1]["name"]), (&"Aninha".into(), &"Bia Lima".into()));
+        let mut v = serde_json::json!({ "type": "lobby", "names": ["Bia Lima", "Ana Souza"], "mris": ["8:orgid:bia", "8:orgid:ana"] });
+        super::nicknamed(&mut v, nick);
+        assert_eq!(v["names"], serde_json::json!(["Bia Lima", "Aninha"]));
+        let mut v = serde_json::json!({ "type": "muted", "muted": true });
+        super::nicknamed(&mut v, nick);
+        assert_eq!(v["muted"], true);
+    }
 }

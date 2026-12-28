@@ -163,6 +163,7 @@ pub fn set_nick(h: AppHandle, key: String, nick: String) -> Result<Vec<crate::Ch
     let values: Vec<String> = if nick.is_empty() { Vec::new() } else { vec![nick.to_string()] };
     app.cache.set_own("nick", &key, &values).map_err(err)?;
     load_nicks(&app);
+    crate::calls::renamed(&h);
     crate::chat_rows(&app).map_err(err)
 }
 

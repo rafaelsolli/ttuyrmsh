@@ -473,13 +473,21 @@ impl App {
             "camera" => m.camera = on("on"),
             "screen" => m.sharing = on("on"),
             "lobby" => {
-                m.lobby = v.get("names").and_then(|n| n.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                let list = |k: &str| v.get(k).and_then(|n| n.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+                let mris = list("mris");
+                m.lobby = list("names").into_iter().enumerate().map(|(i, name)| mris.get(i).and_then(|mri| self.names.nick(mri)).map_or(name, str::to_string)).collect();
             }
             "people" => {
                 let had: HashSet<String> = m.people.iter().filter(|p| p.screen.is_some()).map(|p| p.mri.clone()).collect();
                 let owners = |people: &[Person]| -> HashMap<String, String> { people.iter().flat_map(|p| [&p.line, &p.screen].into_iter().flatten().map(|l| (l.clone(), p.mri.clone()))).collect() };
                 let before = owners(&m.people);
                 m.people = people_of(&v);
+                // your nicknames, as in the chats
+                for p in &mut m.people {
+                    if let Some(n) = self.names.nick(&p.mri) {
+                        p.name = n.to_string();
+                    }
+                }
                 // a line that changed hands: not the last person's picture on the next one
                 for (line, who) in owners(&m.people) {
                     if before.get(&line).is_some_and(|w| *w != who) {
