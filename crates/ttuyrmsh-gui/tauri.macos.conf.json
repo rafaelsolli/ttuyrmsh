@@ -1,6 +1,7 @@
 {
   "bundle": {
     "targets": ["app", "dmg"],
+    "licenseFile": null,
     "macOS": {
       "minimumSystemVersion": "13.0",
       "signingIdentity": "-",
