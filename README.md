@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/rafaelsolli/ttuyrmsh/releases/latest"><img src="https://img.shields.io/github/v/release/rafaelsolli/ttuyrmsh?color=5b5fc7&label=version" alt="Latest version"></a>
   <a href="https://github.com/rafaelsolli/ttuyrmsh/actions/workflows/ci.yml"><img src="https://github.com/rafaelsolli/ttuyrmsh/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux-5b5fc7" alt="Runs on Windows and Linux">
+  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20macOS%20%7C%20Linux-5b5fc7" alt="Runs on Windows, macOS and Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b5fc7" alt="MIT license"></a>
 </p>
 
@@ -44,6 +44,7 @@ gives the rest of the machine back:
 | | |
 |---|---|
 | **Windows 10, 11** | [Installer](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh-setup.exe), for you alone, no administrator. It isn't signed yet: *More info*, then *Run anyway*. |
+| **Mac** (M1 or newer), first test version | [.dmg](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh-macos-arm64.dmg), without calls yet. Apple hasn't checked it: after the first try, *System Settings*, *Privacy & Security*, *Open Anyway*. |
 | **Ubuntu, Debian** | [.deb](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh_amd64.deb), then `sudo apt install ./ttuyrmsh_amd64.deb` |
 | **Other Linux** | [.tar.gz](https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/ttuyrmsh-linux-x86_64.tar.gz), then `./install.sh`, no root |
 
@@ -223,7 +224,7 @@ operation pointing at the Rust that calls it. Open it in
 - **It can break.** The APIs are undocumented and change now and then; the fix
   comes as an update.
 - **Not here:** teams and channels, several accounts at once, video in 1:1
-  calls, macOS.
+  calls, calls on a Mac, Intel Macs.
 
 [More questions and what to do about problems](https://rafaelsolli.github.io/ttuyrmsh/help.html)
 

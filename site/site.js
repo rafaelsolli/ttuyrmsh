@@ -4,9 +4,17 @@ const say = (en, pt) => (PT ? pt : en);
 
 // ---- the download for this computer
 const REL = "https://github.com/rafaelsolli/ttuyrmsh/releases/latest/download/";
-const os = /Windows/.test(navigator.userAgent) ? "windows" : /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? "linux" : null;
+// (an iPad says it is a Mac, but has a touch screen)
+const mac = /Macintosh/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1);
+const os = mac ? "macos" : /Windows/.test(navigator.userAgent) ? "windows" : /Linux|X11/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? "linux" : null;
 for (const b of document.querySelectorAll("[data-get]")) {
   if (!os) continue;
+  if (mac) {
+    // to the page, not the file: the first opening needs its steps
+    b.href = "download.html#macos";
+    b.querySelector("span").textContent = say("Download for Mac", "Baixar para Mac");
+    continue;
+  }
   b.href = REL + (os === "windows" ? "ttuyrmsh-setup.exe" : "ttuyrmsh_amd64.deb");
   b.querySelector("span").textContent = os === "windows" ? say("Download for Windows", "Baixar para Windows") : say("Download for Linux (.deb)", "Baixar para Linux (.deb)");
 }
