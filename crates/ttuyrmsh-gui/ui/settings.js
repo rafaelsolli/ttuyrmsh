@@ -49,7 +49,7 @@ setInterval(sendNotifyPrefs, 60e3); // the status may change elsewhere
 // Ctrl+= / Ctrl+- / Ctrl+0: zoom, as Teams
 const ZOOMS = ["0.8", "0.9", "1", "1.1", "1.25", "1.5"];
 document.addEventListener("keydown", (e) => {
-  if (!e.ctrlKey || e.altKey) return;
+  if (!cmdKey(e) || e.altKey) return;
   const at = ZOOMS.indexOf(PREF.get("zoom", "1"));
   let z = null;
   if (e.key === "=" || e.key === "+") z = ZOOMS[Math.min(ZOOMS.length - 1, at + 1)];
@@ -532,7 +532,7 @@ const SECTION_BODY = {
     for (const [k, what] of rows) {
       const tr = el("tr");
       const kd = el("td");
-      kd.appendChild(el("kbd", null, k));
+      kd.appendChild(el("kbd", null, keysText(k)));
       tr.append(kd, el("td", null, what));
       tbl.appendChild(tr);
     }

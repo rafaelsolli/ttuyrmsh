@@ -505,6 +505,14 @@ function markState() {
   for (const [b, state] of stateful) b.classList.toggle("on", document.queryCommandState(state));
 }
 
+// Cmd+B, I and U on a Mac, where the page may not get them by itself
+if (MAC) document.addEventListener("keydown", (e) => {
+  const what = { b: "bold", i: "italic", u: "underline" }[e.key.toLowerCase()];
+  if (!what || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !e.target.isContentEditable) return;
+  e.preventDefault();
+  document.execCommand(what);
+});
+
 // before the composer's own keys
 compose.addEventListener("keydown", (e) => {
   if (e.isComposing) return;

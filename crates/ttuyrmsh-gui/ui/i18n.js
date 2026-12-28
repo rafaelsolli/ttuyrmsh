@@ -34,10 +34,15 @@ function dateText(d, shape) {
   return f.format(d);
 }
 
+// a Mac's shortcuts are with Cmd, and written with its signs: "Ctrl+N" is ⌘N
+const MAC = /^Mac/.test(navigator.platform);
+const cmdKey = (e) => (MAC ? e.metaKey : e.ctrlKey);
+const keysText = (s) => (MAC && s ? s.replace(/\bCtrl\+/g, "⌘").replace(/\bAlt\+/g, "⌥").replace(/\bShift\+/g, "⇧") : s);
+
 const DICT = {}; // filled by i18n-*.js: DICT.pt = { "Saved": "Salvos", … }
 
 function t(text, vars) {
-  let out = (DICT[LANG] && DICT[LANG][text]) || text;
+  let out = keysText((DICT[LANG] && DICT[LANG][text]) || text);
   if (vars) out = out.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   return out;
 }

@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "targets": ["app", "dmg"],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "signingIdentity": "-",
+      "files": {
+        "MacOS/ttuyrmsh": "../../target/release/ttuyrmsh"
+      }
+    }
+  }
+}

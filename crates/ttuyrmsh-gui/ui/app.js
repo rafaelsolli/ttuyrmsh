@@ -1250,7 +1250,7 @@ $("search").addEventListener("input", () => {
 $("search").addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     clearTimeout(searchTimer);
-    runSearch(e.ctrlKey);
+    runSearch(cmdKey(e));
   } else if (e.key === "Escape") {
     $("search").value = "";
     closeResults();
@@ -1259,7 +1259,7 @@ $("search").addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   // Ctrl+E: search everywhere (Teams'); Ctrl+F: in the open chat
-  if (e.ctrlKey && (e.key === "e" || e.key === "f")) {
+  if (cmdKey(e) && (e.key === "e" || e.key === "f")) {
     e.preventDefault();
     if (search) search.scope = e.key === "f" && current ? current.id : null;
     else pendingScope = e.key === "f" && current ? current.id : null;
@@ -1268,7 +1268,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 let pendingScope = null;
-$("conv-search").addEventListener("click", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true })));
+$("conv-search").addEventListener("click", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: !MAC, metaKey: MAC })));
 
 async function runSearch(server) {
   const q = $("search").value.trim();
@@ -2358,7 +2358,7 @@ document.addEventListener("scroll", (e) => {
 
 // Ctrl+T: a frame on the last message (or the box of one already there)
 document.addEventListener("keydown", (e) => {
-  if (!(e.ctrlKey && !e.altKey && e.key.toLowerCase() === "t") || !current || current.fresh) return;
+  if (!(cmdKey(e) && !e.altKey && e.key.toLowerCase() === "t") || !current || current.fresh) return;
   e.preventDefault();
   const last = [...msgs].reverse().find((m) => !m.event && !m.pending && !m.failed);
   const f = last && frames.find((x) => inFrame(x, last));
@@ -2929,7 +2929,7 @@ $("new-chat").addEventListener("click", (e) => showMenu([
 // Alt+↑↓: the previous or next chat in the list (headers skipped), and
 // Ctrl+Alt+G: go to a chat by name, as Teams web
 document.addEventListener("keydown", (e) => {
-  if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+  if (e.altKey && !cmdKey(e) && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
     const rows = [...$("chats").querySelectorAll(".chat")];
     if (!rows.length) return;
     e.preventDefault();
@@ -2937,7 +2937,8 @@ document.addEventListener("keydown", (e) => {
     const next = at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)));
     rows[next].scrollIntoView({ block: "nearest" });
     openChat(rows[next].dataset.id);
-  } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "g") {
+  } else if (cmdKey(e) && e.altKey && (e.key.toLowerCase() === "g" || (MAC && e.code === "KeyG"))) {
+    // (with Option, a Mac's G types another character)
     e.preventDefault();
     foldList(false);
     $("filters").hidden = false;
@@ -2946,7 +2947,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.key === "n") {
+  if (cmdKey(e) && e.key === "n") {
     e.preventDefault();
     newChat();
   }
@@ -4044,7 +4045,7 @@ function menuItem(it, menu) {
   b.disabled = !!it.off;
   if (it.icon) b.appendChild(typeof it.icon === "string" ? icon(it.icon) : it.icon);
   b.appendChild(el("span", "lbl", it.label));
-  if (it.hint) b.appendChild(el("span", "hint", it.hint));
+  if (it.hint) b.appendChild(el("span", "hint", keysText(it.hint)));
   if (it.sub) b.appendChild(Object.assign(icon("caret-right"), { classList: "ico chev" }));
   const open = () => {
     $("submenu")?.remove();
@@ -5100,7 +5101,7 @@ compose.addEventListener("keydown", (e) => {
   if (mention && mentionKey(e)) return;
   if ((e.key === "Backspace" || e.key === "Delete") && !e.altKey && !e.shiftKey && trimMention(e)) return;
   const fmt = !$("fmt").hidden;
-  if (e.key === "Enter" && !e.isComposing && (e.ctrlKey || (!e.shiftKey && !fmt))) {
+  if (e.key === "Enter" && !e.isComposing && (e.ctrlKey || cmdKey(e) || (!e.shiftKey && !fmt))) {
     // with the formatting bar open Enter is a new line and Ctrl+Enter sends, as in Teams
     e.preventDefault();
     sendNow();

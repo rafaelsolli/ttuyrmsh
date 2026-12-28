@@ -113,7 +113,15 @@ pub async fn paste_files(h: tauri::AppHandle) -> Result<Pasted, String> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+/// The files copied in the Finder; the page sees images and texts itself.
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+pub fn paste_files() -> Result<Pasted, String> {
+    let paths = arboard::Clipboard::new().and_then(|mut c| c.get().file_list()).unwrap_or_default();
+    Ok(Pasted { files: paths.iter().filter(|p| p.is_file()).map(|p| file(p)).collect::<Result<_, _>>()?, text: None })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[tauri::command]
 pub async fn paste_files() -> Result<Pasted, String> {
     Ok(Pasted::default())

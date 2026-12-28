@@ -689,6 +689,19 @@ fn lean_webkit() {
     }
 }
 
+/// Opened from the Finder or the Dock, the PATH has only the system's
+/// programs: Homebrew's too (gh).
+#[cfg(target_os = "macos")]
+fn homebrew_on_path() {
+    let mut path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !path.split(':').any(|p| p == dir) {
+            path = format!("{path}:{dir}");
+        }
+    }
+    std::env::set_var("PATH", path);
+}
+
 /// Two malloc arenas for our own process, not one per thread (-7 MB): the
 /// threads mostly wait for the network.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -767,6 +780,8 @@ fn main() {
         (Instant::now(), epoch.as_secs_f64() * 1000.0)
     });
     lean_webkit();
+    #[cfg(target_os = "macos")]
+    homebrew_on_path();
     #[cfg(target_os = "linux")]
     no_gpu_driver_here();
     forget_another_accounts_chats();

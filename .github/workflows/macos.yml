@@ -1,0 +1,68 @@
+name: macOS
+
+# Builds and tests on a Mac (Apple Silicon), and keeps a .dmg for someone to
+# try (the run's page, Artifacts). Without calls for now, and signed only
+# "ad hoc": macOS asks to allow it in System Settings, Privacy & Security.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --profile fast --workspace --exclude ttuyrmsh-call --no-fail-fast
+
+  app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The terminal app
+        run: cargo build --release -p ttuyrmsh-cli
+      - name: The window, and its .dmg (which carries the terminal app too)
+        working-directory: crates/ttuyrmsh-gui
+        run: npx --yes @tauri-apps/cli@^2 build --bundles app,dmg
+      - name: The .dmg has both programs, signed
+        run: |
+          mkdir dist mnt
+          cp target/release/bundle/dmg/*.dmg dist/ttuyrmsh-macos-arm64.dmg
+          hdiutil attach dist/ttuyrmsh-macos-arm64.dmg -mountpoint mnt -nobrowse
+          cp -R mnt/ttuyrmsh.app /Applications/
+          hdiutil detach mnt
+          codesign --verify --deep --strict --verbose=2 /Applications/ttuyrmsh.app
+          /Applications/ttuyrmsh.app/Contents/MacOS/ttuyrmsh --version
+      - name: The window opens
+        # offline, on an empty cache; with a picture of it to look at
+        env:
+          TTUYRMSH_GUI_OFFLINE: 1
+          TTUYRMSH_GUI_OPEN: "48:notes"
+        run: |
+          /Applications/ttuyrmsh.app/Contents/MacOS/ttuyrmsh-gui 2> gui.log &
+          pid=$!
+          sleep 15
+          screencapture -x gui.png || echo "no picture"
+          cat gui.log
+          kill -0 $pid || { echo "the GUI closed by itself"; exit 1; }
+          if grep -q "page error" gui.log; then echo "a script error"; exit 1; fi
+          kill $pid
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gui-picture-macos
+          path: |
+            gui.png
+            gui.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ttuyrmsh-macos
+          path: dist/ttuyrmsh-macos-arm64.dmg

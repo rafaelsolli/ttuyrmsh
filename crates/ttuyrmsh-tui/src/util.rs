@@ -158,13 +158,13 @@ pub use ttuyrmsh_core::notify::{desktop_alert, desktop_notify};
 /// wl-copy falls back to opening an invisible window and waits for it to get
 /// focus. Mutter mirrors the X clipboard to Wayland apps anyway. Elsewhere
 /// on Wayland, wl-copy first.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn copy_to_clipboard(text: &str) -> anyhow::Result<&'static str> {
     arboard::Clipboard::new()?.set_text(text)?;
     Ok("the clipboard")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn copy_to_clipboard(text: &str) -> anyhow::Result<&'static str> {
     use std::io::Write;
     use std::time::{Duration, Instant};
@@ -229,6 +229,16 @@ fn powershell() -> bool {
 /// The image on the clipboard, as PNG bytes. On Windows and WSL from Windows'
 /// clipboard (through PowerShell, base64 so the bytes survive the pipe),
 /// else wl-paste or xclip.
+#[cfg(target_os = "macos")]
+pub fn clipboard_image() -> anyhow::Result<Vec<u8>> {
+    let i = arboard::Clipboard::new()?.get_image().map_err(|_| anyhow::anyhow!("no image on the clipboard"))?;
+    let img = image::RgbaImage::from_raw(i.width as u32, i.height as u32, i.bytes.into_owned()).ok_or_else(|| anyhow::anyhow!("that image cannot be read"))?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png)?;
+    Ok(png.into_inner())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn clipboard_image() -> anyhow::Result<Vec<u8>> {
     use base64::Engine;
     if powershell() {
@@ -272,10 +282,24 @@ pub fn pasted_files(text: &str) -> Option<Vec<(std::path::PathBuf, bool)>> {
                 let end = rest[1..].find(q)? + 1;
                 (&rest[1..end], &rest[end + 1..])
             }
-            _ => rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len())),
+            _ => {
+                // macOS' terminals drop "/a/My\ file.png": an escaped space is the name's
+                let mut escaped = false;
+                let end = rest.find(|c: char| {
+                    let ends = c.is_whitespace() && !escaped;
+                    escaped = rest.starts_with('/') && c == '\\' && !escaped;
+                    ends
+                });
+                rest.split_at(end.unwrap_or(rest.len()))
+            }
         };
+        let bare = rest.starts_with('/');
         rest = after.trim_start();
         let mut p = word.strip_prefix("file://").unwrap_or(word).to_string();
+        if bare && p.contains('\\') {
+            let mut chars = word.chars();
+            p = std::iter::from_fn(|| chars.next().and_then(|c| if c == '\\' { chars.next() } else { Some(c) })).collect();
+        }
         // file:///C:/…
         if cfg!(windows) && word.starts_with("file:///") {
             p.remove(0);
@@ -301,13 +325,19 @@ pub fn pasted_files(text: &str) -> Option<Vec<(std::path::PathBuf, bool)>> {
 }
 
 /// The system's file chooser, for files to attach: Windows' own there and on WSL,
-/// else zenity or kdialog. `None`: cancelled. Each path with whether it
+/// macOS' own, else zenity or kdialog. `None`: cancelled. Each path with whether it
 /// is an image.
 pub fn choose_files() -> anyhow::Result<Option<Vec<(std::path::PathBuf, bool)>>> {
     use std::process::Command;
     let out = if powershell() {
         let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Multiselect = $true; $d.Title = 'Attach files'; if ($d.ShowDialog() -eq 'OK') { $d.FileNames | ForEach-Object { '\"' + $_ + '\"' } }";
         Command::new("powershell.exe").args(["-NoProfile", "-STA", "-Command", script]).output()
+    } else if cfg!(target_os = "macos") {
+        // cancelled, it fails and says nothing on stdout
+        Command::new("osascript")
+            .args(["-e", "set fs to choose file with prompt \"Attach files\" with multiple selections allowed", "-e", "set o to \"\"", "-e", "repeat with f in fs"])
+            .args(["-e", "set o to o & POSIX path of f & linefeed", "-e", "end repeat", "-e", "o"])
+            .output()
     } else {
         Command::new("zenity")
             .args(["--file-selection", "--multiple", "--separator=\n", "--title=Attach files"])
@@ -374,6 +404,14 @@ mod tests {
         assert_eq!(pasted_files(&format!("{} and more", txt.display())), None);
         assert_eq!(pasted_files(&dir.display().to_string()), None);
         assert_eq!(pasted_files("just some text"), None);
+        // dropped on a Mac's terminal
+        #[cfg(unix)]
+        {
+            let spaced = dir.join("my (1) file.txt");
+            std::fs::copy(&txt, &spaced).unwrap();
+            let dropped = spaced.display().to_string().replace(' ', "\\ ").replace('(', "\\(").replace(')', "\\)");
+            assert_eq!(pasted_files(&format!("{dropped} {}", txt.display())), Some(vec![(spaced, false), (txt.clone(), false)]));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -24,5 +24,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 unicode-width = "0.2"
 
 # the clipboard; elsewhere wl-copy and xclip
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+
 [target.'cfg(windows)'.dependencies]
 arboard = { version = "3", default-features = false }

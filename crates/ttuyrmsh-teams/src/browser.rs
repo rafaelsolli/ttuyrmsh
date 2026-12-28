@@ -35,8 +35,16 @@ const WINDOWS: &[&str] = &[
     r"Chromium\Application\chrome.exe",
 ];
 
+/// The same on a Mac, under /Applications or the user's own.
+const MACOS: &[&str] = &[
+    "Google Chrome.app/Contents/MacOS/Google Chrome",
+    "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "Brave Browser.app/Contents/MacOS/Brave Browser",
+    "Chromium.app/Contents/MacOS/Chromium",
+];
+
 /// `$TTUYRMSH_BROWSER`, or the first Chromium-family browser on PATH (on
-/// Windows, where they install).
+/// Windows and macOS, where they install).
 pub fn find_browser() -> Option<PathBuf> {
     if let Some(b) = std::env::var_os("TTUYRMSH_BROWSER") {
         return Some(PathBuf::from(b));
@@ -44,6 +52,10 @@ pub fn find_browser() -> Option<PathBuf> {
     if cfg!(windows) {
         let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
         return WINDOWS.iter().find_map(|app| roots.iter().map(|r| r.join(app)).find(|p| p.is_file()));
+    }
+    if cfg!(target_os = "macos") {
+        let roots: Vec<PathBuf> = [Some(PathBuf::from("/Applications")), std::env::home_dir().map(|h| h.join("Applications"))].into_iter().flatten().collect();
+        return MACOS.iter().find_map(|app| roots.iter().map(|r| r.join(app)).find(|p| p.is_file()));
     }
     let path = std::env::var_os("PATH")?;
     CANDIDATES.iter().find_map(|name| {
@@ -118,6 +130,10 @@ fn profile_in_use(profile: &Path) -> bool {
     };
     let target = target.to_string_lossy();
     match target.rsplit_once('-').and_then(|(_, pid)| pid.parse::<u32>().ok()) {
+        // no /proc on a Mac; ps knows other users' processes too
+        Some(pid) if cfg!(target_os = "macos") => {
+            Command::new("ps").args(["-p", &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        }
         Some(pid) => Path::new(&format!("/proc/{pid}")).exists(),
         None => true,
     }
@@ -189,6 +205,8 @@ pub fn open_app(url: &str) -> Result<bool> {
 struct Target {
     #[serde(default)]
     url: String,
+    #[serde(default, rename = "type")]
+    kind: String,
 }
 
 struct Browser(Child);
@@ -231,6 +249,7 @@ pub async fn capture_redirect(authorize_url: &str, timeout: Duration) -> Result<
     let deadline = Instant::now() + timeout;
     let mut port = None;
     let mut seen = Instant::now(); // when DevTools last answered
+    let mut had_window = false;
     loop {
         if Instant::now() > deadline {
             bail!("timed out waiting for the login to finish");
@@ -260,6 +279,12 @@ pub async fn capture_redirect(authorize_url: &str, timeout: Duration) -> Result<
                     }) {
                         return Ok(t.url.clone());
                     }
+                    // on a Mac the browser goes on without its last window
+                    let window = targets.iter().any(|t| t.kind == "page");
+                    if cfg!(target_os = "macos") && had_window && !window {
+                        bail!("browser window closed before the login finished");
+                    }
+                    had_window |= window;
                 }
             }
         }

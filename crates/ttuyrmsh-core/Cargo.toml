@@ -24,6 +24,9 @@ tokio.workspace = true
 tauri-winrt-notification = "0.7"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+mac-notification-sys = "0.6"
+
 # Linux: talk to the notification service directly (replace a card by id,
 # hear when it is dismissed or clicked); notify-send stays as the fallback
 [target.'cfg(target_os = "linux")'.dependencies]

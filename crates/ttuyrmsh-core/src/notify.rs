@@ -1,7 +1,8 @@
 //! Desktop notifications (both front-ends): on Linux through `notify-send`
 //! (or, in the grouped-with-recent-messages mode, through the notification
 //! service's D-Bus interface directly, falling back to `notify-send` when
-//! there is no session bus, over SSH for one), toasts on Windows.
+//! there is no session bus, over SSH for one), toasts on Windows, the
+//! Notification Center on macOS.
 //!
 //! Messages can be grouped: while they keep coming, one notification is
 //! *replaced* with "N new messages" and the latest ones, instead of
@@ -208,7 +209,7 @@ fn show(summary: String, text: String, card: Card, rich: bool) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn show(summary: String, text: String, card: Card, _rich: bool) {
     send::send(summary, text, card);
 }
@@ -218,7 +219,7 @@ fn show(summary: String, text: String, card: Card, _rich: bool) {
 /// nothing). A group's card is replaced by the id `notify-send --print-id`
 /// gave for it: the shell's own replace-by-id, which GNOME honours (the
 /// `x-canonical-private-synchronous` hint, which it does not).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod send {
     use super::{groups, Card};
     use std::process::{Command, Stdio};
@@ -404,6 +405,36 @@ fn show(summary: String, text: String, _card: Card, _rich: bool) {
     std::thread::spawn(move || {
         let _ = Toast::new(Toast::POWERSHELL_APP_ID).title(&summary).text1(&text).show();
     });
+}
+
+/// macOS shows them as the app's (its name and icon; a click brings it
+/// forward) when ttuyrmsh.app is installed; the terminal app alone goes
+/// through AppleScript. One card per message: neither replaces one.
+#[cfg(target_os = "macos")]
+fn show(summary: String, text: String, _card: Card, _rich: bool) {
+    use std::sync::{mpsc, OnceLock};
+    static TX: OnceLock<mpsc::Sender<(String, String)>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(String, String)>();
+        std::thread::spawn(move || {
+            let ours = mac_notification_sys::set_application("dev.ttuyrmsh.gui").is_ok();
+            for (summary, text) in rx {
+                let sound = SOUND.load(Ordering::Relaxed);
+                let mut card = mac_notification_sys::Notification::new();
+                card.title(&summary).message(&text).asynchronous(true);
+                if sound {
+                    card.default_sound();
+                }
+                if !ours || card.send().is_err() {
+                    // the texts as arguments: nothing in them is read as a script
+                    let script = format!("on run a\ndisplay notification (item 2 of a) with title (item 1 of a){}\nend run", if sound { " sound name \"default\"" } else { "" });
+                    let _ = std::process::Command::new("osascript").args(["-e", &script, "--", &summary, &text]).stdin(std::process::Stdio::null()).output();
+                }
+            }
+        });
+        tx
+    });
+    let _ = tx.send((summary, text));
 }
 
 #[cfg(test)]

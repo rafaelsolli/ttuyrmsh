@@ -1,5 +1,5 @@
 //! Handing things to the desktop: a link to the browser, a file to its
-//! viewer. `xdg-open` on Linux, the shell on Windows.
+//! viewer. `xdg-open` on Linux, `open` on macOS, the shell on Windows.
 
 use std::path::Path;
 use std::process::Command;
@@ -8,15 +8,15 @@ use anyhow::{Context, Result};
 
 /// A link, in the system's browser (or mail program).
 pub fn open_url(url: &str) -> Result<()> {
-    // Windows' shell runs whatever it is given a path to: only links
-    #[cfg(windows)]
+    // Windows' shell and macOS' `open` run whatever they are given a path to: only links
+    #[cfg(any(windows, target_os = "macos"))]
     if !is_link(url) {
         anyhow::bail!("not a link: {url}");
     }
     open(url)
 }
 
-/// A file, in the system's viewer. On Windows "opening" a program or a
+/// A file, in the system's viewer. On Windows and macOS "opening" a program or a
 /// script runs it, so only documents open; the rest is shown in its folder.
 pub fn open_file(path: &Path) -> Result<()> {
     #[cfg(windows)]
@@ -26,16 +26,21 @@ pub fn open_file(path: &Path) -> Result<()> {
         Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn().context("opening the folder")?;
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    if !is_document(path) {
+        Command::new("open").arg("-R").arg(path).status().context("opening the folder")?;
+        return Ok(());
+    }
     open(&path.to_string_lossy())
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn is_link(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
     ["https://", "http://", "mailto:"].iter().any(|s| u.starts_with(s))
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn is_document(path: &Path) -> bool {
     const KNOWN: &[&str] = &[
         "pdf", "txt", "md", "csv", "json", "log", "rtf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "mp3", "m4a", "wav", "ogg",
@@ -47,13 +52,14 @@ fn is_document(path: &Path) -> bool {
 #[cfg(not(windows))]
 fn open(target: &str) -> Result<()> {
     use std::process::Stdio;
-    Command::new("xdg-open")
+    const OPEN: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(OPEN)
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .context("running xdg-open")?;
+        .with_context(|| format!("running {OPEN}"))?;
     Ok(())
 }
 
