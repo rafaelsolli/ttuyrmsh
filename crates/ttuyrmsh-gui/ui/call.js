@@ -204,6 +204,7 @@ listen("call", ({ payload: e }) => {
     callPictures.clear();
     callOwners.clear();
     callLooked = "";
+    if (loginOver) showWelcome();
     toast(CALL_ENDS[why] ? t(CALL_ENDS[why]) : why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
   drawCall();

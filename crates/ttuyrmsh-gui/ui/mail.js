@@ -137,7 +137,7 @@ function mailSection(f, name) {
       const rows = mailbox.threads.get(f.id);
       if (!Array.isArray(rows)) {
         const e = mailbox.errors.get(f.id);
-        ul.appendChild(el("li", "nothing", e ? t("Could not read this folder: {0}", [e]) : t("Loading…")));
+        ul.appendChild(e ? mailWhy(e) : el("li", "nothing", t("Loading…")));
         if (!(rows instanceof Promise) && !e) loadThreads(f.id);
         return;
       }
@@ -327,7 +327,7 @@ function drawMail() {
   const ul = $("mail-list");
   const kept = ul.scrollTop;
   const frag = document.createDocumentFragment();
-  if (!mailbox.folders) frag.appendChild(el("li", "nothing", mailbox.errors.get("folders") ? t("Could not read this folder: {0}", [mailbox.errors.get("folders")]) : t("Loading…")));
+  if (!mailbox.folders) frag.appendChild(mailbox.errors.get("folders") ? mailWhy(mailbox.errors.get("folders")) : el("li", "nothing", t("Loading…")));
   else if (mailFiltered()) {
     const rows = mailFound();
     if (rows.length) frag.append(...rows);
@@ -496,6 +496,20 @@ document.addEventListener("pointerup", () => {
   if (over) mailDo(li.row, li.folder, "move", over.dataset.sec.slice(5));
 });
 
+// why there is no mail to show; the login over (as auth.rs's login_expired)
+// takes you to the sign-in screen
+const mailLoginOver = (e) => /invalid_grant|interaction_required|AADSTS(70043|700082|50173|50078|50076)/.test(e);
+function mailWhy(e) {
+  return el("li", "nothing", mailLoginOver(e) ? t("Your organization asks you to sign in to Teams again from time to time") : t("Could not read this folder: {0}", [e]));
+}
+
+// signed in again: what couldn't be read is read now
+listen("login", ({ payload: over }) => {
+  if (over || !LIVE || !featureOn("mail")) return;
+  mailbox.errors.clear();
+  loadFolders();
+});
+
 async function loadFolders() {
   try {
     mailbox.folders = await invoke("mail_folders");
@@ -504,6 +518,7 @@ async function loadFolders() {
   } catch (e) {
     mailbox.errors.set("folders", String(e));
     console.warn("mail folders", e);
+    if (mailLoginOver(String(e))) setLoginOver(true);
   }
   drawChats();
 }

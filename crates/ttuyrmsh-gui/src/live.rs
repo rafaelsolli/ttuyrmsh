@@ -806,17 +806,19 @@ pub async fn login_again(h: AppHandle) -> Result<(), String> {
     use ttuyrmsh_core::{auth, browser};
     let app = h.state::<App>();
     let b = live(&app)?;
-    let (tenant, me) = {
-        let s = b.session.lock().await;
-        (s.tenant.clone(), s.me.clone())
-    };
+    let tenant = b.session.lock().await.tenant.clone();
     let pkce = auth::Pkce::new();
     let url = auth::authorize_url(&tenant, &pkce);
     let redirect = browser::capture_redirect(&url, Duration::from_secs(600)).await.map_err(err)?;
     let code = auth::extract_code(&redirect).map_err(err)?;
     let tokens = auth::redeem_code(&b.http, &tenant, &code, &pkce.verifier).await.map_err(err)?;
-    let s = Session::from_oauth(&b.http, &tenant, tokens).await.map_err(err)?;
-    if s.me != me {
+    renewed(&h, &b, &tenant, tokens).await
+}
+
+/// A new login in the old one's place, for the same person only.
+async fn renewed(h: &AppHandle, b: &Backend, tenant: &str, tokens: ttuyrmsh_core::auth::OAuthTokens) -> Result<(), String> {
+    let s = Session::from_oauth(&b.http, tenant, tokens).await.map_err(err)?;
+    if s.me != b.session.lock().await.me {
         return Err("that is another account: sign in as yourself".into());
     }
     s.save().map_err(err)?;
@@ -870,13 +872,18 @@ fn sign_in_codes() -> &'static std::sync::Mutex<Option<ttuyrmsh_core::auth::Devi
     &CODE
 }
 
-/// Waits for the sign-in with the code `sign_in_code` gave.
+/// Waits for the sign-in with the code `sign_in_code` gave: the first one,
+/// or a new one when the login was over.
 #[tauri::command]
 pub async fn sign_in_code_wait(h: AppHandle) -> Result<(), String> {
     let code = sign_in_codes().lock().map_err(|_| "busy")?.take().ok_or("no code asked for")?;
     let http = chatsvc::http_client();
     let tokens = ttuyrmsh_core::auth::device_code_wait(&http, SIGN_IN_TENANT, &code).await.map_err(err)?;
-    signed_in(h, &http, tokens).await
+    let b = live(&h.state::<App>()).ok();
+    match b {
+        Some(b) => renewed(&h, &b, SIGN_IN_TENANT, tokens).await,
+        None => signed_in(h, &http, tokens).await,
+    }
 }
 
 /// The account menu's "Sign out", as `ttuyrmsh logout`: the login goes,

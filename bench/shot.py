@@ -108,6 +108,9 @@ MOCK = """
   const invoke = async (cmd, a = {}) => {
     switch (cmd) {
       case "chats": return data.chats;
+      case "sign_in_code": return ["https://login.microsoft.com/device", "K7PQ2XWN9"];
+      case "qr_code": return [29, "1111111001011100100100111111110000010110100111111001000001101110100010111010110010111011011101000011111000100101110110111010101100100111001011101100000100010010000111010000011111111010101010101010111111100000000011111101100100000000101010100001001111011000100101101000010100011010011100100110111111111101000110010110111000011000101100111100111100101100101011100000110000100101110101101101001001000111001001100000100010101001000101010110001100000100110011011100101001100111101110101101111001011011001010011101010001110011011001001011110100000011010001101001001011110010110000011010100101100110000111101111100000000000010101100100010001011111111110011110101101101011011100000100010011011101000110111011101011110010010011111000110111010000001101100100110111101110101110101000001001110011000001001110101110111110001011111110100101001101111100011"];
+      case "sign_in_code_wait": return new Promise(() => {});
       case "update_status": case "update_check": return { current: "0.1.0", new: window.__NEW ? { version: "0.2.0", page: "https://example.com" } : null, auto: true, checked_ms: Date.now(), installs: true };
       case "update_install": return new Promise((r) => setTimeout(r, 300));
       case "mail_folders": return [
@@ -423,6 +426,8 @@ SCENES = {
   return true;
 })()
 """.replace("QR", "1111111001011100100100111111110000010110100111111001000001101110100010111010110010111011011101000011111000100101110110111010101100100111001011101100000100010010000111010000011111111010101010101010111111100000000011111101100100000000101010100001001111011000100101101000010100011010011100100110111111111101000110010110111000011000101100111100111100101100101011100000110000100101110101101101001001000111001001100000100010101001000101010110001100000100110011011100101001100111101110101101111001011011001010011101010001110011011001001011110100000011010001101001001011110010110000011010100101100110000111101111100000000000010101100100010001011111111110011110101101101011011100000100010011011101000110111011101011110010010011111000110111010000001101100100110111101110101110101000001001110011000001001110101110111110001011111110100101001101111100011"),
+    # the login is over (the organization's sign-in frequency)
+    "relogin": '(async () => { window.__TTUYRMSH_BROWSER__ = true; window.__emit("login", true); await new Promise((r) => setTimeout(r, 200)); return true; })()',
     # a meeting's call started: the bar across the top
     "meetbar": 'meetingsOn.set("19:meeting_w@thread.v2", { conv: "19:meeting_w@thread.v2", title: "Weekly sync", at: Date.now() - 120e3, on: true }); drawMeetbar()',
     # a meeting in the call pane: eleven people, ten cameras (nine come in), made up
@@ -815,7 +820,7 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         proc, ws = chrome(profile, a.width, a.height)
         try:
-            ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.__errs = []; addEventListener('error', (e) => __errs.push(e.message + ' at ' + e.lineno)); addEventListener('unhandledrejection', (e) => __errs.push(String(e.reason)));\n" + f"localStorage.setItem('agenda', '{0 if a.no_agenda else 1}'); localStorage.setItem('lang', '{a.lang}'); localStorage.setItem('theme', '{a.theme}');\n" + said(MOCK.replace("__DATA__", json.dumps({"chats": chats, "messages": messages}, ensure_ascii=False)))})
+            ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.__errs = []; addEventListener('error', (e) => __errs.push(e.message + ' at ' + e.lineno)); addEventListener('unhandledrejection', (e) => __errs.push(String((e.reason && e.reason.stack) || e.reason)));\n" + f"localStorage.setItem('agenda', '{0 if a.no_agenda else 1}'); localStorage.setItem('lang', '{a.lang}'); localStorage.setItem('theme', '{a.theme}');\n" + said(MOCK.replace("__DATA__", json.dumps({"chats": chats, "messages": messages}, ensure_ascii=False)))})
             ws.call("Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/index.html"})
             time.sleep(1)
             ws.js(said(SCENE))

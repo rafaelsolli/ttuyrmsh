@@ -4721,43 +4721,36 @@ window.addEventListener("focus", () => {
   }
 });
 
-// the login is over (the organization's sign-in frequency): only signing
-// in again brings Teams back
-listen("login", ({ payload: over }) => {
-  $("relogin").hidden = !over;
-  $("offline").hidden = over || pushUp;
-});
-$("relogin").addEventListener("click", async () => {
-  const b = $("relogin");
-  b.disabled = true;
-  b.textContent = t("Signing in…");
-  try {
-    await invoke("login_again");
-  } catch (e) {
-    toast(t("Not signed in: {why}", { why: String(e) }));
-  }
-  b.disabled = false;
-  b.textContent = t("Sign in again");
-});
-
-// nobody signed in on this computer yet: the welcome. The way in is a
-// code typed on another device (a QR code takes the phone there); a
-// browser window of its own is the other. Signed in, the app starts again
-if (window.__TTUYRMSH_SIGNED_OUT__) {
+// The way in: nobody signed in on this computer yet, or the login is over
+// (the organization's sign-in frequency; nothing works without it). A code
+// typed on another device (a QR code takes the phone there), or a browser
+// window of its own. A first sign-in starts the app again; a new one goes on
+// where it was, with what you were writing.
+let loginOver = false;
+let welcomeTry = 0; // the code on screen: an older one's end says nothing
+function showWelcome() {
   const w = $("welcome"), go = $("welcome-go"), err = $("welcome-err");
+  if (!w.hidden) return;
+  const mine = ++welcomeTry;
+  const here = () => mine === welcomeTry && !w.hidden;
   w.hidden = false;
+  document.activeElement?.blur();
+  closeMenu();
+  err.hidden = true;
+  $("welcome-code").hidden = true;
+  $("welcome-why").hidden = !loginOver;
   const failed = (e) => {
     err.textContent = t("Not signed in: {why}", { why: String(e) });
     err.hidden = false;
   };
-  const byBrowser = async () => {
+  go.onclick = async () => {
     err.hidden = true;
     go.disabled = true;
     go.textContent = t("Signing in…");
     try {
-      await invoke("sign_in");
+      await invoke(loginOver ? "login_again" : "sign_in");
     } catch (e) {
-      failed(e);
+      if (here()) failed(e);
     }
     go.disabled = false;
     go.textContent = t("Sign in with a browser on this computer");
@@ -4766,6 +4759,7 @@ if (window.__TTUYRMSH_SIGNED_OUT__) {
   const byCode = async () => {
     try {
       const [url, key] = await invoke("sign_in_code");
+      if (!here()) return;
       $("welcome-url").textContent = url.replace(/^https:\/\//, "");
       $("welcome-url").onclick = (e) => {
         e.preventDefault();
@@ -4776,19 +4770,31 @@ if (window.__TTUYRMSH_SIGNED_OUT__) {
       const [size, dots] = await invoke("qr_code", { text: url });
       $("welcome-qr").replaceChildren(qrSvg(size, dots));
       $("welcome-code").hidden = false;
-      err.hidden = true;
       await invoke("sign_in_code_wait");
     } catch (e) {
+      if (!here()) return;
       if (/expired/.test(String(e))) return byCode();
       failed(e);
       $("welcome-code").hidden = true;
     }
   };
-  go.addEventListener("click", byBrowser);
   // no browser to drive here: the code is the only way
   if (!window.__TTUYRMSH_BROWSER__) go.hidden = true;
   byCode();
 }
+
+// not over a call: it goes on by itself, and its buttons are needed; the
+// button at the top is there meanwhile
+function setLoginOver(over) {
+  loginOver = over;
+  $("relogin").hidden = !over;
+  $("offline").hidden = over || pushUp;
+  if (!over) $("welcome").hidden = true;
+  else if (!callOn) showWelcome();
+}
+listen("login", ({ payload: over }) => setLoginOver(over));
+$("relogin").addEventListener("click", showWelcome);
+if (window.__TTUYRMSH_SIGNED_OUT__) showWelcome();
 
 // a QR code as the app draws it: round dots, the three corner squares
 // with rounded corners, all black on white
