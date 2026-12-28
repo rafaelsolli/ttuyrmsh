@@ -64,7 +64,8 @@ if crowd:
     names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga", "Nina Alves"]
     people = [{"mri": f"8:orgid:p{i}", "name": names[i % 12], "camera": True, "line": str(i + 2) if i < 9 else None, "screen": None} for i in range(crowd)]
 if "--to" in sys.argv or "--ring" in sys.argv:
-    # a 1:1: it rings (there, or here till "answer"), then they talk; sound only
+    # a 1:1: it rings (there, or here till "answer"), then they talk;
+    # the other one's camera comes on by itself, ours when asked
     word = ""
     if "--ring" in sys.argv:
         sys.stdin.readline()  # who calls, as the push said
@@ -83,13 +84,26 @@ if "--to" in sys.argv or "--ring" in sys.argv:
         say(type="step", text="ringing")
     time.sleep(1)
     say(type="step", text="in the call")
-    muted = False
-    while (word := sys.stdin.readline().strip()) not in ("", "hangup"):
-        if word == "mute":
-            muted = not muted
-            say(type="muted", muted=muted)
-        else:
-            devices(word)
+    muted, camera, t0 = False, False, time.time()
+    ana = {**people[0], "camera": True, "line": "1"}
+    say(type="people", people=[ana])
+    while True:
+        if select.select([sys.stdin], [], [], 0.125)[0]:
+            word = sys.stdin.readline().strip()
+            if word in ("", "hangup"):
+                break
+            if word == "mute":
+                muted = not muted
+                say(type="muted", muted=muted)
+            elif word == "camera":
+                camera = not camera
+                say(type="camera", on=camera)
+            else:
+                devices(word)
+        t = time.time() - t0
+        picture("1", 480, 270, t, (40, 70, 120), (90, 40, 110), "Ana")
+        if camera:
+            picture("me", 480, 270, -t, (30, 90, 60), (20, 40, 30), "you")
     say(type="ended", why="hung up")
     sys.exit(0)
 state = {"muted": True, "camera": False, "screen": False, "lobby": ["Mia Reis"]}

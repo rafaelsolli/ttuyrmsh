@@ -131,11 +131,14 @@ fn run(h: AppHandle, args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Video in (the others' cameras) and our camera ready, off until asked.
+const VIDEO: [&str; 3] = ["--video", "--camera", "--camera-off"];
+
 /// Joins the meeting of `url`, the microphone on if `mic`.
 #[tauri::command]
 pub fn call_join(h: AppHandle, url: String, mic: bool) -> Result<(), String> {
-    // video in (the others' cameras) and our camera ready, off until asked
-    let mut args = vec!["--meeting", &url, "--video", "--camera", "--camera-off"];
+    let mut args = vec!["--meeting", url.as_str()];
+    args.extend(VIDEO);
     if mic {
         args.push("--mic");
     }
@@ -148,7 +151,9 @@ pub fn call_person(h: AppHandle, conv: String) -> Result<(), String> {
     if ttuyrmsh_core::chatsvc::one_on_one_members(&conv).is_none() {
         return Err("only a 1:1 chat can be called".into());
     }
-    run(h, &["--to", &conv])
+    let mut args = vec!["--to", conv.as_str()];
+    args.extend(VIDEO);
+    run(h, &args)
 }
 
 /// Someone calls us: a process takes hold of the ring, so it can be
@@ -165,7 +170,7 @@ pub fn ring(h: &AppHandle, payload: &serde_json::Value) -> Option<u64> {
     let mut why = String::new();
     // held until it is kept: a call that ends at once is taken away after
     let mut rings = RINGS.lock().ok()?;
-    let mut input = start(&["--ring"], move |v| {
+    let mut input = start(&["--ring", VIDEO[0], VIDEO[1], VIDEO[2]], move |v| {
         if ours.load(Ordering::SeqCst) {
             return tell(&h, v);
         }

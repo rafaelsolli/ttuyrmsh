@@ -13,6 +13,7 @@ use libwebrtc::media_stream_track::MediaStreamTrack;
 use libwebrtc::peer_connection::{AnswerOptions, OfferOptions, IceGatheringState, PeerConnection, PeerConnectionState};
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 use libwebrtc::peer_connection_factory::{IceServer, PeerConnectionFactory, RtcConfiguration};
+use libwebrtc::rtp_parameters::RtpCodecCapability;
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
 use libwebrtc::stats::RtcStats;
@@ -23,9 +24,12 @@ use libwebrtc::video_track::RtcVideoTrack;
 use libwebrtc::MediaType;
 
 use crate::devices::{Device, Devices, listed};
-use crate::candidates::{is_udp_relay, with_candidates, SdpKind};
+use crate::candidates::{default_route_addresses, is_udp_relay, with_candidates, SdpKind};
 use crate::sdp::{self, OfferPlan, SignaledOffer};
 use crate::signal::Relay;
+
+#[path = "direct.rs"]
+mod direct;
 
 /// What we send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +93,10 @@ pub struct Media {
     /// the other side is someone's computer, not Teams' mixer: our SDP says
     /// where to reach us
     direct: bool,
+    /// an offer of ours during such a call, till it is answered
+    again: Option<Offer>,
+    /// which of its lines are for a shared screen
+    share_mids: Vec<String>,
 }
 
 /// A screen of ours: its track, its capture's switch, and whether it
@@ -116,6 +124,8 @@ impl Gathered {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+        // the ones of a call don't change: a camera's offer waits for nothing
+        self.all.store(true, Ordering::SeqCst);
         self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
@@ -202,7 +212,7 @@ impl Media {
             }
         };
         factory.set_adm_playout_enabled(source == Source::Device);
-        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), covered: Default::default(), shown: None, played: None, camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, silent: false, last_voice: 0, gathered, direct: false })
+        Ok(Media { factory, config, peer, old: None, track, source, tone, offer: None, video: None, camera: None, camera_pulse: None, camera_size: (0, 0), camera_ask: Default::default(), covered: Default::default(), shown: None, played: None, camera_line: None, share_line: None, screen: None, picking: None, microphone: String::new(), speaker: String::new(), microphone_open: false, silent: false, last_voice: 0, gathered, direct: false, again: None, share_mids: Vec::new() })
     }
 
     /// We take the others' cameras too: lines for them in the offer, and
@@ -216,6 +226,10 @@ impl Media {
             if let MediaStreamTrack::Video(track) = event.track {
                 let mid = event.transceiver.mid().unwrap_or_default();
                 let received = pumps.clone();
+                // a camera on again comes on the line it had
+                if !received.fresh(&mid) {
+                    return;
+                }
                 received.tracks.fetch_add(1, Ordering::Relaxed);
                 runtime.spawn(async move {
                     use futures_util::StreamExt;
@@ -481,8 +495,12 @@ impl Media {
         let Some(line) = self.camera_line.as_ref().filter(|_| self.camera.is_some() || self.shown.is_some()) else { return Ok(()) };
         let (w, h) = self.camera_size();
         let (by, fps) = self.camera_ask.fit(w, h);
+        // in a 1:1 nothing goes before they agreed: what comes too early can
+        // leave them with a dark picture (`follow_camera`)
+        let agreed = !self.direct || self.picture_agreed();
         let mut p = line.sender().parameters();
         for e in &mut p.encodings {
+            e.active = agreed;
             e.scale_resolution_down_by = Some(by);
             e.max_framerate = fps;
             e.max_bitrate = self.camera_ask.max_bitrate.filter(|n| *n > 0);
@@ -503,19 +521,33 @@ impl Media {
         self.shown.as_ref().map_or(self.camera_size, |(_, _, size)| *size)
     }
 
+    /// The pictures' codecs: (to send, to receive).
+    fn h264(&self) -> (Vec<RtpCodecCapability>, Vec<RtpCodecCapability>) {
+        let only = |caps: libwebrtc::rtp_parameters::RtpCapabilities| {
+            caps.codecs.into_iter().filter(|c| matches!(c.mime_type.to_ascii_lowercase().as_str(), "video/h264" | "video/rtx")).collect::<Vec<_>>()
+        };
+        (only(self.factory.get_rtp_sender_capabilities(MediaType::Video)), only(self.factory.get_rtp_receiver_capabilities(MediaType::Video)))
+    }
+
+    /// One more line for our camera, on the connection we have.
+    fn add_camera_line(&self) -> Result<RtpTransceiver> {
+        let init = RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["camera".to_string()], send_encodings: Vec::new() };
+        let t = self.peer.add_transceiver_for_media(MediaType::Video, init).map_err(|e| anyhow!("the camera: {e}"))?;
+        t.set_codec_preferences(self.h264().0).map_err(|e| anyhow!("the camera: {e}"))?;
+        Ok(t)
+    }
+
     /// The offer for a new call: one audio line and, if we take video, a
     /// camera line (ours, quiet for now) and [`video::SLOTS`] lines for the
     /// others' cameras, as Teams web; in Teams' dialect.
     pub async fn offer(&mut self) -> Result<&Offer> {
         let init = RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["microphone".into()], send_encodings: Vec::new() };
         self.peer.add_transceiver(MediaStreamTrack::Audio(self.track.clone()), init).map_err(|e| anyhow!("call: audio: {e}"))?;
+        let mut share = None;
         if self.video.is_some() {
-            let h264 = |caps: libwebrtc::rtp_parameters::RtpCapabilities| {
-                caps.codecs.into_iter().filter(|c| matches!(c.mime_type.to_ascii_lowercase().as_str(), "video/h264" | "video/rtx")).collect::<Vec<_>>()
-            };
-            let receiving = h264(self.factory.get_rtp_receiver_capabilities(MediaType::Video));
-            let sending = h264(self.factory.get_rtp_sender_capabilities(MediaType::Video));
-            for n in 0..=video::SLOTS {
+            let (sending, receiving) = self.h264();
+            // a 1:1 has one line, for both cameras
+            for n in 0..=if self.direct { 0 } else { video::SLOTS } {
                 let (direction, stream_ids, codecs) = if n == 0 {
                     (RtpTransceiverDirection::SendRecv, vec!["camera".to_string()], sending.clone())
                 } else {
@@ -536,18 +568,26 @@ impl Media {
             let init = RtpTransceiverInit { direction: RtpTransceiverDirection::SendRecv, stream_ids: vec!["screen".to_string()], send_encodings: Vec::new() };
             let t = self.peer.add_transceiver_for_media(MediaType::Video, init).map_err(|e| anyhow!("call: video: {e}"))?;
             t.set_codec_preferences(sending.clone()).map_err(|e| anyhow!("call: video: {e}"))?;
-            self.share_line = Some(t);
+            share = Some(t);
         }
         let offer = self
             .peer
             .create_offer(OfferOptions { offer_to_receive_audio: true, offer_to_receive_video: self.video.is_some(), ..OfferOptions::default() })
             .await
             .map_err(|e| anyhow!("call: audio offer: {e}"))?;
-        let browser = sdp::with_teams_red_payload(&offer.to_string());
+        let mut browser = sdp::with_teams_red_payload(&offer.to_string());
+        if self.direct {
+            // it starts with sound; a camera is a new offer (offer_again)
+            browser = direct::with_directions(&browser, |_| Some("inactive"));
+        }
         let desc = SessionDescription::parse(&browser, SdpType::Offer).map_err(|e| anyhow!("call: audio offer: {e:?}"))?;
         self.peer.set_local_description(desc).await.map_err(|e| anyhow!("call: audio offer: {e}"))?;
         let mut numbers = rand::random::<u32>;
-        let share_mid = self.share_line.as_ref().and_then(|t| t.mid());
+        let share_mid = share.as_ref().and_then(|t: &RtpTransceiver| t.mid());
+        self.share_mids = share_mid.iter().cloned().collect();
+        if !self.direct {
+            self.share_line = share;
+        }
         if let (Some(mid), Some(v)) = (&share_mid, &self.video) {
             if let Some(p) = &v.pictures {
                 p.big(mid);
@@ -568,7 +608,7 @@ impl Media {
 
     /// `sdp` with the ways to reach us written in.
     async fn reachable(&self, sdp: &str, kind: SdpKind) -> Result<String> {
-        with_candidates(sdp, &self.gathered.wait().await, kind).map_err(|e| anyhow!("call: {e}"))
+        with_candidates(sdp, &self.gathered.wait().await, kind, default_route_addresses).map_err(|e| anyhow!("call: {e}"))
     }
 
     /// Applies Teams' answer to our offer.
@@ -608,13 +648,15 @@ impl Media {
     }
 
     /// Answers an offer Teams makes during the call: our SDP, in its
-    /// dialect. We take its audio and refuse its video.
+    /// dialect. We take its audio; its camera too in a 1:1, else no video.
     pub async fn answer(&mut self, teams_offer: &str, new_peer: bool) -> Result<String> {
         let sdp = self.answer_on(teams_offer, new_peer, new_peer).await?;
         if new_peer {
             // Teams' mixer takes the call over (someone else comes in)
             self.direct = false;
+            self.camera_line = None;
         }
+        let _ = self.fit_camera();
         if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
     }
 
@@ -626,15 +668,27 @@ impl Media {
         let peer = if new_peer { self.factory.create_peer_connection(self.config.clone()).map_err(|e| fail("audio", e.to_string()))? } else { self.peer.clone() };
         let answer = async {
             peer.set_remote_description(desc).await.map_err(|e| fail("Teams' offer", e.to_string()))?;
-            for t in peer.transceivers() {
-                if matches!(t.receiver().track(), Some(MediaStreamTrack::Video(_))) {
-                    let _ = t.stop();
+            let mut camera = None;
+            if self.direct && self.video.is_some() && !new_peer {
+                camera = self.meet_camera(&remote)?;
+            } else {
+                for t in peer.transceivers() {
+                    if matches!(t.receiver().track(), Some(MediaStreamTrack::Video(_))) {
+                        let _ = t.stop();
+                    }
                 }
             }
             if first {
                 peer.add_track(MediaStreamTrack::Audio(self.played.as_ref().map_or(&self.track, |(t, ..)| t).clone()), &["microphone"]).map_err(|e| fail("audio", e.to_string()))?;
             }
-            let answer = peer.create_answer(AnswerOptions::default()).await.map_err(|e| fail("our answer", e.to_string()))?.to_string();
+            let mut answer = peer.create_answer(AnswerOptions::default()).await.map_err(|e| fail("our answer", e.to_string()))?.to_string();
+            if let Some(mid) = camera.filter(|_| !self.picture_wanted()) {
+                let now = direct::direction_of(&answer, &mid);
+                answer = direct::with_directions(&answer, |m| (m == mid).then_some(match now.as_deref() {
+                    Some("sendrecv" | "recvonly") => "recvonly",
+                    _ => "inactive",
+                }));
+            }
             let desc = SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| fail("our answer", format!("{e:?}")))?;
             peer.set_local_description(desc).await.map_err(|e| fail("our answer", e.to_string()))?;
             let mut numbers = rand::random::<u32>;
@@ -658,10 +712,12 @@ impl Media {
         answer
     }
 
-    /// Answers the offer of a call that rings (audio; its video is refused).
+    /// Answers the offer of a call that rings: its sound, and its camera when
+    /// it is a 1:1 and we take video.
     pub async fn take(&mut self, offer: &str, from_mixer: bool) -> Result<String> {
         self.direct = !from_mixer;
         let sdp = self.answer_on(offer, false, true).await?;
+        let _ = self.fit_camera();
         if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
     }
 
@@ -1028,12 +1084,34 @@ pub mod video {
         pub tracks: AtomicU64,
         shot: Option<PathBuf>,
         last_shot: Mutex<Option<Instant>>,
+        /// the lines whose pictures are read, and how many came on each
+        lines: Mutex<std::collections::HashMap<String, u64>>,
+        /// at the last look: the stream of their camera, the pictures it
+        /// had, and those that came out here (a 1:1)
+        pub(super) looked: Mutex<Option<(u32, u32, u64)>>,
         pub pictures: Option<std::sync::Arc<Pictures>>,
     }
 
     impl Received {
         pub fn new(shot: Option<PathBuf>, pictures: Option<std::sync::Arc<Pictures>>) -> Self {
-            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None), pictures }
+            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None), lines: Default::default(), looked: Default::default(), pictures }
+        }
+
+        /// A line seen for the first time.
+        pub(super) fn fresh(&self, mid: &str) -> bool {
+            use std::collections::hash_map::Entry;
+            match self.lines.lock().unwrap_or_else(|e| e.into_inner()).entry(mid.to_string()) {
+                Entry::Occupied(_) => false,
+                Entry::Vacant(e) => {
+                    e.insert(0);
+                    true
+                }
+            }
+        }
+
+        /// How many pictures came out on a line.
+        pub(super) fn on(&self, mid: &str) -> u64 {
+            self.lines.lock().unwrap_or_else(|e| e.into_inner()).get(mid).copied().unwrap_or(0)
         }
 
         pub fn count(&self) -> u64 {
@@ -1042,6 +1120,9 @@ pub mod video {
 
         pub fn frame(&self, mid: &str, frame: BoxVideoFrame) {
             self.frames.fetch_add(1, Ordering::Relaxed);
+            if let Some(n) = self.lines.lock().unwrap_or_else(|e| e.into_inner()).get_mut(mid) {
+                *n += 1;
+            }
             if let Some(p) = &self.pictures {
                 p.offer(mid, &frame.buffer.to_i420());
             }

@@ -332,7 +332,7 @@ impl App {
             self.status = "you are in a call already · F3 shows it".into();
             return;
         }
-        self.start_call(&["--to", conv], name, Some((mri, name.to_string())));
+        self.start_call(&["--to", conv, "--video", "--camera", "--camera-off"], name, Some((mri, name.to_string())));
     }
 
     /// Runs `ttuyrmsh call <args>` and shows it; `person`: a 1:1's other one.
@@ -358,7 +358,7 @@ impl App {
         let (ours, on) = (taken.clone(), running.clone());
         // its news are the ring's till we answer, then the call's
         let whose = move || if ours.load(Ordering::SeqCst) { on.load(Ordering::Relaxed).then_some(None) } else { Some(Some(id)) };
-        let Ok(mut input) = spawn_call(&["--ring"], self.tx.clone(), whose) else { return false };
+        let Ok(mut input) = spawn_call(&["--ring", "--video", "--camera", "--camera-off"], self.tx.clone(), whose) else { return false };
         if writeln!(input, "{}", call.payload).and_then(|_| input.flush()).is_err() {
             return false;
         }
@@ -561,7 +561,7 @@ impl App {
         let Some(m) = self.meeting.as_mut() else { return };
         let ask = match k.code {
             KeyCode::Char('m') => Some(Ask::Mute),
-            KeyCode::Char('c') if !m.one => Some(Ask::Camera),
+            KeyCode::Char('c') => Some(Ask::Camera),
             KeyCode::Char('s') if !m.one => Some(Ask::Screen),
             KeyCode::Char('a') if !m.lobby.is_empty() => Some(Ask::Admit),
             KeyCode::Char('h') => Some(Ask::Leave),
@@ -763,8 +763,8 @@ impl App {
             (if m.muted { " 🎤 off m ".into() } else { " 🎤 m ".into() }, if m.muted { Style::new().fg(Color::White).bg(Color::Rgb(60, 60, 70)) } else { Style::new().fg(Color::Black).bg(Color::LightGreen) }, Ask::Mute),
             (" 📞 leave h ".into(), Style::new().fg(Color::White).bg(Color::Rgb(196, 49, 75)), Ask::Leave),
         ];
-        // a 1:1 is sound only
-        let buttons: Vec<_> = buttons.into_iter().filter(|(_, _, ask)| !m.one || matches!(ask, Ask::Mute | Ask::Leave)).collect();
+        // a 1:1 shares no screen
+        let buttons: Vec<_> = buttons.into_iter().filter(|(_, _, ask)| !m.one || matches!(ask, Ask::Mute | Ask::Camera | Ask::Leave)).collect();
         let total: u16 = buttons.iter().map(|(l, _, _)| unicode_width::UnicodeWidthStr::width(l.as_str()) as u16 + 1).sum();
         let mut x = inner.x + inner.width.saturating_sub(total) / 2;
         for (label, st, ask) in buttons {

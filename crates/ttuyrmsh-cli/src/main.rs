@@ -243,8 +243,8 @@ enum Cmd {
         /// Send a soft tone instead of the microphone, and play nothing
         #[arg(long, conflicts_with = "mic")]
         tone: bool,
-        /// Take the others' cameras too (in a meeting); --video-shot keeps their pictures
-        #[arg(long, requires = "meeting")]
+        /// Take the others' cameras too (in a meeting or a 1:1); --video-shot keeps their pictures
+        #[arg(long, conflicts_with_all = ["test", "check", "status"])]
         video: bool,
         /// With --video: write the last picture of each camera beside this file (<name>-<line>.ppm), every two seconds
         #[arg(long, requires = "video")]
@@ -605,33 +605,20 @@ async fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(feature = "calls")]
-        Cmd::Call { to: Some(who), tone, seconds, log, events, .. } => {
+        Cmd::Call { to: Some(who), tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events, .. } => {
+            let video = video_in(video, video_shot, test_picture, camera, camera_off, events);
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
-            call_person(&http, &who, tone, seconds.unwrap_or(4 * 3600), log).await
+            call_person(&http, &who, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
         #[cfg(feature = "calls")]
-        Cmd::Call { wait, ring, tone, seconds, log, events, .. } if wait || ring => {
+        Cmd::Call { wait, ring, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events, .. } if wait || ring => {
+            let video = video_in(video, video_shot, test_picture, camera, camera_off, events);
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
-            answer_call(&http, ring, tone, seconds.unwrap_or(4 * 3600), log).await
+            answer_call(&http, ring, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
         #[cfg(feature = "calls")]
         Cmd::Call { meeting: Some(m), mic, tone, video, video_shot, test_picture, camera, camera_off, seconds, log, events, .. } => {
-            let send = match (test_picture, camera) {
-                (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
-                (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
-                _ => None,
-            };
-            let pictures = events.then(|| -> ttuyrmsh_call::PictureSink {
-                std::sync::Arc::new(|line: &str, jpeg: &[u8]| {
-                    use base64::Engine;
-                    let v = serde_json::json!({ "type": "picture", "line": line, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg) });
-                    use std::io::Write;
-                    let mut out = std::io::stdout().lock();
-                    let _ = writeln!(out, "{v}");
-                    let _ = out.flush();
-                })
-            });
-            let video = video.then(|| ttuyrmsh_call::VideoIn { shot: video_shot, send, camera_on: !camera_off, pictures });
+            let video = video_in(video, video_shot, test_picture, camera, camera_off, events);
             EVENTS.store(events, std::sync::atomic::Ordering::Relaxed);
             call_meeting(&http, &m, mic, tone, video, seconds.unwrap_or(4 * 3600), log).await
         }
@@ -1355,6 +1342,27 @@ async fn call(http: &Client, test: bool, tone: bool, seconds: u64, log: Option<s
     ttuyrmsh_call::test_call(http.clone(), me, source, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
+/// What `call` was asked about pictures: the others' in, and ours out.
+#[cfg(feature = "calls")]
+fn video_in(video: bool, shot: Option<std::path::PathBuf>, test_picture: bool, camera: Option<String>, camera_off: bool, events: bool) -> Option<ttuyrmsh_call::VideoIn> {
+    let send = match (test_picture, camera) {
+        (true, _) => Some(ttuyrmsh_call::VideoOut::Pattern),
+        (false, Some(c)) => Some(ttuyrmsh_call::VideoOut::Camera((!c.is_empty()).then_some(c))),
+        _ => None,
+    };
+    let pictures = events.then(|| -> ttuyrmsh_call::PictureSink {
+        std::sync::Arc::new(|line: &str, jpeg: &[u8]| {
+            use base64::Engine;
+            let v = serde_json::json!({ "type": "picture", "line": line, "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg) });
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{v}");
+            let _ = out.flush();
+        })
+    });
+    video.then(|| ttuyrmsh_call::VideoIn { shot, send, camera_on: !camera_off, pictures })
+}
+
 #[cfg(feature = "calls")]
 async fn call_meeting(http: &Client, which: &str, mic: bool, tone: bool, video: Option<ttuyrmsh_call::VideoIn>, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
     let log = call_log(log)?;
@@ -1395,19 +1403,19 @@ fn callee(chat: &str, me: &str) -> Result<String> {
 }
 
 #[cfg(feature = "calls")]
-async fn call_person(http: &Client, which: &str, tone: bool, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
+async fn call_person(http: &Client, which: &str, tone: bool, video: Option<ttuyrmsh_call::VideoIn>, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
     let log = call_log(log)?;
     let me = call_me(http).await?;
     let mri = callee(&resolve_chat(which)?, &me.mri)?;
     let name = Names::load().get(&mri).unwrap_or_default().to_string();
     let source = if tone { ttuyrmsh_call::Source::Tone } else { ttuyrmsh_call::Source::Device };
     eprintln!("calling {} (Enter: microphone on/off · Ctrl+C hangs up)", if name.is_empty() { &mri } else { &name });
-    ttuyrmsh_call::call_person(http.clone(), me, &(mri.clone(), name.clone()), source, Duration::from_secs(seconds), call_keys(), log, call_news).await
+    ttuyrmsh_call::call_person(http.clone(), me, &(mri.clone(), name.clone()), source, video, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
 /// A call to us: the one a program hands over (`given`), or the next one.
 #[cfg(feature = "calls")]
-async fn answer_call(http: &Client, given: bool, tone: bool, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
+async fn answer_call(http: &Client, given: bool, tone: bool, video: Option<ttuyrmsh_call::VideoIn>, seconds: u64, log: Option<std::path::PathBuf>) -> Result<()> {
     let log = call_log(log)?;
     let payload = if given {
         let mut line = String::new();
@@ -1421,7 +1429,7 @@ async fn answer_call(http: &Client, given: bool, tone: bool, seconds: u64, log: 
     };
     let me = call_me(http).await?;
     let source = if tone { ttuyrmsh_call::Source::Tone } else { ttuyrmsh_call::Source::Device };
-    ttuyrmsh_call::ring(http.clone(), me, &payload, source, Duration::from_secs(seconds), call_keys(), log, call_news).await
+    ttuyrmsh_call::ring(http.clone(), me, &payload, source, video, Duration::from_secs(seconds), call_keys(), log, call_news).await
 }
 
 /// The next call that rings.

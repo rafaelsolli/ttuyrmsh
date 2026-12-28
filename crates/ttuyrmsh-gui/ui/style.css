@@ -2364,8 +2364,8 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .call-btn.leave:hover { background: #a72840; filter: none; }
 .call-btn.answer { background: #237b4b; color: #fff; }
 .call-btn.answer:hover { background: #1c633c; filter: none; }
-/* a 1:1 is sound only: no camera, no screen */
-body.call-one :is(.call-split:has(#call-cam, #call-share), #call-react) { display: none; }
+/* a 1:1 shares no screen, and has no reactions */
+body.call-one :is(.call-split:has(#call-share), #call-react) { display: none; }
 .ring-card { display: flex; align-items: center; gap: 10px; margin: 8px 12px; padding: 10px 12px; border-radius: 8px; background: var(--brand-bg); }
 .ring-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
 .ring-text b { font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -275,6 +275,25 @@ pub fn muted_body(from: &Participant, muted: bool, sequence: u32) -> Value {
     })
 }
 
+/// A new offer of ours during a 1:1 call: our camera on or off.
+pub fn renegotiation_body(from: &Participant, callbacks: &CallbackLinks, offer_sdp: &str, media_leg_id: &str, camera: bool) -> Value {
+    json!({
+        "mediaNegotiation": {
+            "callModalities": if camera { vec!["Audio", "Video"] } else { vec!["Audio"] },
+            "sender": from.wire(),
+            "links": { "mediaAnswer": callbacks.call("mediaAnswer"), "rejection": callbacks.call("rejection") },
+            "mediaContent": {
+                "contentType": SDP_CONTENT_TYPE,
+                "blob": offer_sdp,
+                "clientLocation": "BR",
+                "mediaLegId": media_leg_id,
+                "requiredFeatures": "nonByPass",
+                "newOffer": false,
+            },
+        },
+    })
+}
+
 /// Our answer to an offer Teams made during the call.
 pub fn media_answer_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str, video: bool) -> Value {
     json!({
@@ -692,11 +711,14 @@ pub struct Signaling {
     pub token: String,
     chain_id: String,
     log: Log,
+    /// a made-up service in the tests: what is posted goes there
+    #[cfg(test)]
+    pub made_up: Option<tokio::sync::mpsc::UnboundedSender<(String, Value)>>,
 }
 
 impl Signaling {
     pub fn new(http: Client, ic3_token: String, log: Log) -> Self {
-        Signaling { http, token: ic3_token, chain_id: crate::uuid(), log }
+        Signaling { http, token: ic3_token, chain_id: crate::uuid(), log, #[cfg(test)] made_up: None }
     }
 
     fn request(&self, method: reqwest::Method, url: &str) -> Result<reqwest::RequestBuilder> {
@@ -722,6 +744,11 @@ impl Signaling {
     }
 
     pub async fn post(&self, what: &str, url: &str, body: Option<&Value>) -> Result<Value> {
+        #[cfg(test)]
+        if let Some(to) = &self.made_up {
+            let _ = to.send((url.to_string(), body.cloned().unwrap_or(Value::Null)));
+            return Ok(Value::Null);
+        }
         let started = std::time::Instant::now();
         let mut req = self.request(reqwest::Method::POST, url)?;
         req = match body {

@@ -146,12 +146,15 @@ screen lives in memory.
   ring is answered here (GUI: Answer and Decline on top of the right
   column; TUI: Alt+J, Alt+N; CLI: `call --wait`), and a 1:1 chat can be
   called (GUI: the phone in its head; TUI: `m` then `L`; CLI: `call --to`).
-  Sound only, from computer to computer; two of our own ends talk in a
-  test (`two_computers_talk`). To see with someone who agreed to it:
+  Sound and cameras (no screen yet), from computer to computer: a camera
+  on or off is a new offer during the call (`direct.rs`); two of our own
+  ends talk and see each other in tests (`two_computers_talk`,
+  `two_computers_see_each_other`). To see with someone who agreed to it:
   calling (it rings there, they answer, both hear, each side hangs up,
   they decline, nobody answers), being called (it rings here and on the
   other Teams, answering stops the others, declining, they give up), and
-  what comes when a third person joins or they turn a camera on.
+  each camera on and off, with both sides starting it, and what comes
+  when a third person joins. After it: README and site say 1:1 is sound only.
 - **The test call, by ear (the user).** `ttuyrmsh call --test` calls
   Teams' test bot: tried with a tone (2026-12-17), the bot's greeting
   and our tone came back. Try it with your microphone and headphones
@@ -1147,6 +1150,6 @@ Left as they are, and why:
 - Channels and teams (if ever, read-only first).
 - Calls inside the app (audio/video media, Teams call signaling): the
   biggest possible project and the heaviest in RAM. Done as a process of
-  its own, alive only during the call: meetings, and 1:1 with sound only.
+  its own, alive only during the call: meetings, and 1:1 with sound and cameras.
   Not there: video in a 1:1, calling a group, transfer, hold.
 - Multiple accounts at once.

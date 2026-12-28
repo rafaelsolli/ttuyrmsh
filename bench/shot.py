@@ -544,6 +544,22 @@ SCENES = {
   return true;
 })()
 """,
+    # a 1:1 with both cameras on
+    "callonecam": """
+(async () => {
+  startCall({ title: "Ana Souza", person: "8:orgid:p0", muted: false, people: [{ mri: "8:orgid:p0", name: "Ana Souza" }] });
+  window.__emit("call", { type: "step", text: "in the call" });
+  window.__emit("call", { type: "camera", on: true });
+  window.__emit("call", { type: "people", people: [{ mri: "8:orgid:p0", name: "Ana Souza", camera: true, line: "1", screen: null, muted: false, hand: null, spotlight: false }] });
+  for (const [line, color] of [["me", "#5b5fc7"], ["1", "#237b4b"]]) {
+    const c = Object.assign(document.createElement("canvas"), { width: 320, height: 180 }), d = c.getContext("2d");
+    d.fillStyle = color; d.fillRect(0, 0, 320, 180); d.fillStyle = "#fff4ce"; d.arc(160, 90, 50, 0, 7); d.fill();
+    window.__emit("call", { type: "picture", line, jpeg: c.toDataURL("image/jpeg").split(",")[1] });
+  }
+  await new Promise((r) => setTimeout(r, 200));
+  return true;
+})()
+""",
     # a group's picture: Teams' "Change avatar"
     "grouppic": 'groupPicture(current)',
     # a poll, made by hand as Polls' dialog
