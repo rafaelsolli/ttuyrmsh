@@ -161,9 +161,11 @@ screen lives in memory.
   (without `--tone`) and say how it sounds.
 - **Away when idle (the user, with no other Teams open).** The TUI and
   GUI register as a presence device and report active/inactive over the
-  push socket (5 minutes without input). With Teams open elsewhere the
-  status is that device's; close the others, leave ttuyrmsh alone 5
-  minutes and see whether you show as Away, then Available on a key.
+  push socket: 5 minutes without input in any program (GNOME, Windows,
+  Mac; on other desktops, only input in ttuyrmsh counts). With Teams open
+  elsewhere the status is that device's; close the others. Working in
+  another program for over 5 minutes you should stay Available; leaving
+  the computer alone 5 minutes, show as Away, then Available on a key.
 - **A message blocked by policy (the user, when one shows up).** None of
   the 304,764 cached messages has a policy/DLP property, so its shape is
   unknown. If one comes, `ttuyrmsh inventory` lists its fields (no

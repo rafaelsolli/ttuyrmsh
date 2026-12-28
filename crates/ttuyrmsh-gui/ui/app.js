@@ -4874,7 +4874,7 @@ listen("push", ({ payload: up }) => {
 const typing = new Map();
 
 // at the keyboard: told at most every half minute (presence: away after
-// 5 minutes without any)
+// 5 minutes without any, here or in another program)
 let lastActive = 0;
 for (const ev of ["keydown", "mousedown", "wheel", "focus"]) {
   addEventListener(ev, () => {

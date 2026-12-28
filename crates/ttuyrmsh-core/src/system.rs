@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
@@ -76,6 +77,69 @@ fn open(target: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether you are at the computer: a key or click here (`last_ms`, Unix
+/// time) or, as Teams' own app counts it, in any other program within
+/// `within`. Where the system does not say, only what came here counts.
+pub async fn at_computer(last_ms: u64, within: Duration) -> bool {
+    let here = Duration::from_millis((chrono::Utc::now().timestamp_millis() as u64).saturating_sub(last_ms));
+    if here < within {
+        return true;
+    }
+    tokio::task::spawn_blocking(idle).await.ok().flatten().is_some_and(|i| i < within)
+}
+
+/// How long the whole computer has been without a key, click or pointer
+/// move. Only how long: never which key nor where.
+#[cfg(target_os = "linux")]
+fn idle() -> Option<Duration> {
+    use std::sync::Mutex;
+    use zbus::blocking::Connection;
+    // GNOME's (Wayland lets no program see the others' input)
+    const SERVICE: &str = "org.gnome.Mutter.IdleMonitor";
+    static BUS: Mutex<Option<Connection>> = Mutex::new(None);
+    let mut bus = BUS.lock().ok()?;
+    if bus.is_none() {
+        *bus = Connection::session().ok();
+    }
+    let ms = bus
+        .as_ref()?
+        .call_method(Some(SERVICE), "/org/gnome/Mutter/IdleMonitor/Core", Some(SERVICE), "GetIdletime", &())
+        .and_then(|r| r.body().deserialize::<u64>());
+    if ms.is_err() {
+        // the next time, a new connection
+        *bus = None;
+    }
+    ms.ok().map(Duration::from_millis)
+}
+
+#[cfg(windows)]
+fn idle() -> Option<Duration> {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: a struct of the size it says, only written to during the call
+    let now = unsafe { (GetLastInputInfo(&mut last) != 0).then(|| GetTickCount()) }?;
+    // both start again at 0 every 49 days
+    Some(Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
+}
+
+#[cfg(target_os = "macos")]
+fn idle() -> Option<Duration> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    }
+    const HID_SYSTEM: i32 = 1;
+    const ANY_INPUT: u32 = !0;
+    // SAFETY: two numbers in, one out
+    Duration::try_from_secs_f64(unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM, ANY_INPUT) }).ok()
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+fn idle() -> Option<Duration> {
+    None
+}
+
 /// `cmd` without a console window of its own (the GUI has none to share).
 pub fn no_window(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -90,6 +154,24 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_key_here_is_enough() {
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        assert!(at_computer(now, Duration::from_secs(60)).await);
+        // nothing is within no time at all, whatever the system says
+        assert!(!at_computer(now - 1000, Duration::ZERO).await);
+    }
+
+    /// Needs a GNOME session: `cargo test -p ttuyrmsh-core -- --ignored the_desktop`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn the_desktop_says_how_long() {
+        let first = idle().expect("GNOME's idle time");
+        println!("idle for {first:?}");
+        assert!(idle().is_some(), "the same connection again");
+    }
 
     #[test]
     fn programs_do_not_open() {

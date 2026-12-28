@@ -932,8 +932,8 @@ async fn push(h: AppHandle, b: Arc<Backend>) {
             }
         }
     };
-    // at the keyboard or not (input in the window in the last 5 minutes):
-    // presence shows you available or away, as Teams does
+    // at the computer or not (input in this window, or in any program, in
+    // the last 5 minutes): presence shows you available or away, as Teams does
     let (atx, arx) = tokio::sync::watch::channel(true);
     {
         let b = b.clone();
@@ -942,8 +942,8 @@ async fn push(h: AppHandle, b: Arc<Backend>) {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                 let last = b.last_input_ms.load(Ordering::Relaxed).max(opened);
-                let idle = (chrono::Utc::now().timestamp_millis() as u64).saturating_sub(last) >= trouter::IDLE_AFTER.as_millis() as u64;
-                atx.send_if_modified(|a| std::mem::replace(a, !idle) != !idle);
+                let here = ttuyrmsh_core::system::at_computer(last, trouter::IDLE_AFTER).await;
+                atx.send_if_modified(|a| std::mem::replace(a, here) != here);
                 if atx.is_closed() {
                     break;
                 }
