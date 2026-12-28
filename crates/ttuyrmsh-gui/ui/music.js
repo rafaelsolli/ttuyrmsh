@@ -1,6 +1,6 @@
-// Spotify (Rust: music.rs): the media buttons at the foot of the right
-// column, and over them your library, each playlist a section as Tasks'
-// lists are. Nothing shows, or is asked, before you connect it
+// Spotify (Rust: music.rs): a pane at the foot of the right column, the
+// media buttons by its title and your library under it, each playlist a
+// section as Tasks' lists are. Nothing shows, or is asked, before you connect it
 // (Settings ▸ Music).
 
 "use strict";
@@ -96,7 +96,7 @@ function musicButton(name, title, run, cls) {
 
 // ---- the foot of the right column ----------------------------------------------------
 
-// folded, its title and the buttons stay
+// folded, its title stays, with the buttons
 function musicFold() {
   foldPane("music", !musicShut());
   drawMusic();
@@ -122,7 +122,9 @@ function drawMusic() {
         searchMusic("");
       } else input.focus();
     }, "mu-find");
-    head.append(foldButton("music", title, musicFold), title, more, find);
+    const bar = el("div", "mu-bar");
+    bar.id = "mu-bar";
+    head.append(foldButton("music", title, musicFold), title, more, find, bar);
     const filters = el("div", "filters");
     filters.hidden = true;
     const input = el("input", "field");
@@ -145,9 +147,7 @@ function drawMusic() {
       const ms = Math.round(musicNow.item.ms * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
       musicDo({ do: "seek", ms }, { at_ms: ms });
     });
-    const bar = el("div", "mu-bar");
-    bar.id = "mu-bar";
-    box.append(grip, head, filters, lists, line, bar);
+    box.append(grip, head, line, filters, lists);
     drawMusicLists();
   }
   const p = musicNow, song = p && p.item;
@@ -159,12 +159,17 @@ function drawMusic() {
   const mix = musicButton("shuffle", p && p.shuffle ? t("Turn shuffle off") : t("Turn shuffle on"), () => musicDo({ do: "shuffle", on: !(musicNow && musicNow.shuffle) }, { shuffle: !(musicNow && musicNow.shuffle) }), "mu-mix");
   mix.classList.toggle("on", !!(p && p.shuffle));
   mix.setAttribute("aria-pressed", String(!!(p && p.shuffle)));
+  // off, all, this song, off again: the button shows how it is, its title what a click does
+  const how = (p && p.repeat) || "off", then = { off: "context", context: "track", track: "off" }[how];
+  const again = musicButton(how === "track" ? "repeat-once" : "repeat", { off: t("Turn repeat off"), context: t("Repeat all"), track: t("Repeat this song") }[then], () => musicDo({ do: "repeat", mode: then }, { repeat: then }), "mu-mix");
+  again.classList.toggle("on", how !== "off");
+  again.setAttribute("aria-pressed", String(how !== "off"));
   $("mu-bar").replaceChildren(
     mix,
     musicButton("skip-back-fill", t("Previous song"), () => musicDo({ do: "previous" }), "mu-skip"),
     play,
     musicButton("skip-forward-fill", t("Next song"), () => musicDo({ do: "next" }), "mu-skip"),
-    el("span", "mu-even"), // the shuffle's width: play stays in the middle
+    again,
   );
   box.classList.toggle("open", !musicShut());
   $("mu-line").hidden = !song;
@@ -183,28 +188,9 @@ function musicMenu(anchor) {
   const p = musicNow, song = p && p.item;
   const items = [];
   if (song && song.kind === "track") items.push({ icon: p.liked ? "heart-fill" : "heart", label: p.liked ? t("Remove from Liked Songs") : t("Add to Liked Songs"), act: () => musicDo({ do: "like", uri: song.uri, on: !p.liked }, { liked: !p.liked }) });
-  if (p) {
-    const mode = { off: "context", context: "track", track: "off" }[p.repeat] || "off";
-    items.push(
-      { icon: mode === "track" ? "repeat-once" : "repeat", label: { off: t("Turn repeat off"), context: t("Repeat all"), track: t("Repeat this song") }[mode], act: () => musicDo({ do: "repeat", mode }, { repeat: mode }) },
-    );
-    if (p.device.volume != null) {
-      const row = el("label", "mu-vol");
-      const r = el("input");
-      Object.assign(r, { type: "range", min: 0, max: 100, value: p.device.volume, title: t("Volume") });
-      r.addEventListener("change", () => {
-        const percent = Number(r.value);
-        musicDo({ do: "volume", percent }, { device: { ...musicNow.device, volume: percent } });
-      });
-      row.append(icon("speaker-high"), r);
-      items.push("-", row);
-    }
-  }
   if (items.length) items.push("-");
   items.push({ icon: "devices", label: t("Play on another device…"), act: () => musicDevices(anchor) });
-  if (song && song.url) items.push({ icon: "arrow-square-out", label: t("Open in Spotify"), act: () => invoke("open_url", { url: song.url }).catch(() => {}) });
   items.push({ icon: "arrows-clockwise", label: t("Refresh"), act: refreshMusicLists });
-  items.push({ icon: "gear-six", label: t("Settings"), act: () => openSettings("music") });
   showMenu(items, anchor);
 }
 
@@ -255,7 +241,7 @@ const musicQueueButton = (e) => musicButton("queue", t("Add to the queue"), asyn
   }
 }, "mu-add");
 
-// ---- your library, over the buttons: each list a section ----------------------------------------
+// ---- your library, under the buttons: each list a section ----------------------------------------
 
 // your playlists: read when they first show, and again once they are old
 async function readMusicLists() {

@@ -2401,20 +2401,23 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 .sig-paper img{max-width:min(100%,420px);height:auto}
 .sig-acts{display:flex;gap:8px}
 
-/* Spotify (music.js): the media buttons at the foot of the right column,
-   your library above them */
+/* Spotify (music.js): a pane at the foot of the right column, the media
+   buttons by its title, your library under it */
 .music { flex: none; display: flex; flex-direction: column; position: relative; border-top: 1px solid var(--line); margin-top: auto; }
 .music.open { flex: 0 1 auto; height: var(--music-h, 36%); min-height: 160px; }
 .music:not(.open) > :is(.pane-grip, .filters, #mu-list), .music:not(.open) .mu-find { display: none; }
 .music[hidden], .music [hidden] { display: none; }
-.mu-bar { display: flex; align-items: center; justify-content: center; gap: 4px; height: 48px; padding: 0 8px; flex: none; }
-.mu-even { width: 32px; }
+.mu-bar { display: flex; align-items: center; gap: 0; flex: none; margin-left: 4px; }
+.music .mu-bar .icon-btn { opacity: 1; width: 28px; }
+/* hidden, the others leave their room to the title */
+.music:not(:hover) .pane-head > .icon-btn:not(.on, :focus-visible) { width: 0; margin-left: -2px; overflow: hidden; }
 .mu-bar .ico { width: 20px; height: 20px; }
 .mu-bar .mu-mix.on { color: var(--brand); }
 .mu-bar .mu-play.bad { background: var(--red); }
-.mu-bar .mu-play { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: var(--on-brand); }
+.mu-bar .mu-play { width: 28px; height: 28px; margin: 0 2px; border-radius: 50%; background: var(--brand); color: var(--on-brand); }
 .mu-bar .mu-play:hover:not(:disabled) { background: var(--brand); color: var(--on-brand); filter: brightness(1.1); }
-.mu-bar .mu-play .ico { width: 16px; height: 16px; }
+.mu-bar .mu-play .ico { width: 14px; height: 14px; }
+.music .pane-head h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mu-line { flex: none; height: 8px; margin: -4px 0; position: relative; z-index: 1; cursor: pointer; display: flex; align-items: center; }
 .mu-line > span { display: block; height: 2px; background: var(--brand); }
 .mu-line:hover > span { height: 4px; }
@@ -2430,12 +2433,11 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
 #mu-list .more-rows { padding: 2px 0 4px 56px; }
 #mu-list .more-rows .link { background: none; border: 0; padding: 4px 0; color: var(--brand); cursor: pointer; font-size: 13px; }
 .mu-kind { padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
-.mu-vol { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; }
-.mu-vol .ico { width: 20px; height: 20px; color: var(--fg-icon); flex: none; }
-.mu-vol input { flex: 1; min-width: 120px; accent-color: var(--brand); }
 body.agenda-shut .music { flex: none; height: auto; min-height: 0; }
-body.agenda-shut .mu-bar { flex-direction: column; height: auto; padding: 8px 0; }
-body.agenda-shut :is(#mu-list, .mu-line, .mu-even, .mu-mix, .music > .pane-head, .music > .pane-grip, .music > .filters) { display: none; }
+body.agenda-shut .mu-bar { flex-direction: column; gap: 4px; margin: 0; }
+body.agenda-shut .music > .pane-head { justify-content: center; height: auto; padding: 8px 0; }
+body.agenda-shut .music > .pane-head > :not(.mu-bar) { display: none; }
+body.agenda-shut :is(#mu-list, .mu-line, .mu-mix, .music > .pane-grip, .music > .filters) { display: none; }
 /* a song's row, and an artist's */
 .mu-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; padding-right: 8px; }
 .mu-row:hover { background: var(--hover); }

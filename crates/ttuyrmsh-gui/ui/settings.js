@@ -301,7 +301,7 @@ function webWindow() {
   });
   now.hidden = !webHere();
   return group(t("Microsoft's pages (experimental)"), null,
-    toggle(t("Sign in without a browser"), t("The sign-in and Outlook on the web open in a small ttuyrmsh window. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies."), webHere(), (on) => {
+    toggle(t("Sign in without a browser"), t("The sign-in opens in a small ttuyrmsh window. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies."), webHere(), (on) => {
       PREF.set("webHere", on ? "1" : "0");
       now.hidden = !on;
       if (!on) invoke("web_forget").catch((e) => toast(t("Couldn't: {0}", { 0: e })));
