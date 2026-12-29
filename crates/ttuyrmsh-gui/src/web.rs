@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::mpsc;
 use ttuyrmsh_core::auth::REDIRECT_URI;
 
@@ -85,6 +85,9 @@ fn window(h: &AppHandle, label: &str, url: Url, redirect: Option<mpsc::Unbounded
             }
             if matches!(p.event(), PageLoadEvent::Started) {
                 let _ = w.set_title(&host(p.url()));
+                if !signing_in && p.url().scheme() == "https" {
+                    let _ = w.emit_to("main", "web-at", p.url().host_str().unwrap_or_default());
+                }
             } else {
                 LOADED.store(true, Ordering::Relaxed);
             }
@@ -131,8 +134,9 @@ pub async fn capture_redirect(h: &AppHandle, url: &str) -> Result<String, String
     }
 }
 
-/// A task's page, or its list's, in a window of ours: one window, which goes
-/// from page to page. Each site asks for its sign-in once, there.
+/// A task's page, or its list's: one webview, which goes from page to page.
+/// On Linux inside the main window (`inside`, shown by `web_place`),
+/// elsewhere in a window of its own. Each site asks for its sign-in once.
 #[tauri::command]
 pub async fn web_open(h: AppHandle, url: String) -> Result<(), String> {
     let url = Url::parse(&url).map_err(|e| e.to_string())?;
@@ -141,11 +145,149 @@ pub async fn web_open(h: AppHandle, url: String) -> Result<(), String> {
     }
     if let Some(w) = h.get_webview_window(PAGE) {
         w.navigate(url).map_err(|e| e.to_string())?;
+        if cfg!(target_os = "linux") {
+            return Ok(());
+        }
         let _ = w.unminimize();
         let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
     }
+    #[cfg(target_os = "linux")]
+    {
+        // its window stays hidden, and empty: the main one takes the page
+        let w = window(&h, PAGE, Url::parse("about:blank").expect("static url"), None)?;
+        if let Err(e) = inside::put(&h, &w).await {
+            let _ = w.destroy();
+            return Err(e);
+        }
+        w.navigate(url).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
     window(&h, PAGE, url, None).map(drop)
+}
+
+/// Where the page goes in the main window (left, top, width, height, as
+/// parts of it), or out of sight.
+#[tauri::command]
+pub fn web_place(h: AppHandle, at: Option<[f64; 4]>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return h.run_on_main_thread(move || inside::place(at)).map_err(|e| e.to_string());
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (h, at);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub fn web_go(h: AppHandle, what: String) -> Result<(), String> {
+    let Some(w) = h.get_webview_window(PAGE) else { return Ok(()) };
+    let js = if what == "back" { "history.back()" } else { "location.reload()" };
+    w.eval(js).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn web_close(h: AppHandle) {
+    if let Some(w) = h.get_webview_window(PAGE) {
+        let _ = w.destroy();
+    }
+}
+
+/// The page's webview moved into the main window, over the app's own. Not
+/// Tauri's `add_child`: with it the main window is no longer a
+/// `WebviewWindow` and `get_webview_window("main")` finds nothing.
+#[cfg(target_os = "linux")]
+mod inside {
+    use super::*;
+    use gtk::prelude::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static OVER: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
+        static PAGE_VIEW: RefCell<Option<gtk::Widget>> = const { RefCell::new(None) };
+        static AT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
+    }
+
+    /// The main window's webview under a `gtk::Overlay`, the first time.
+    fn overlay(h: &AppHandle) -> Result<(), String> {
+        if OVER.with_borrow(Option::is_some) {
+            return Ok(());
+        }
+        let main = h.get_webview_window("main").ok_or("no main window")?;
+        let vbox = main.default_vbox().map_err(|e| e.to_string())?;
+        let own = vbox.children().pop().ok_or("an empty window")?;
+        let over = gtk::Overlay::new();
+        vbox.remove(&own);
+        over.add(&own);
+        over.connect_get_child_position(|o, _| {
+            let [x, y, w, h] = AT.get()?;
+            let (ow, oh) = (o.allocated_width() as f64, o.allocated_height() as f64);
+            let (left, top) = ((x * ow).round(), (y * oh).round());
+            let (right, bottom) = (((x + w) * ow).round(), ((y + h) * oh).round());
+            Some(gtk::Rectangle::new(left as i32, top as i32, (right - left).max(1.0) as i32, (bottom - top).max(1.0) as i32))
+        });
+        vbox.pack_start(&over, true, true, 0);
+        over.show();
+        own.grab_focus();
+        OVER.set(Some(over));
+        // the page's hidden window would keep the app running
+        let app = h.clone();
+        main.on_window_event(move |e| {
+            if matches!(e, tauri::WindowEvent::Destroyed) {
+                web_close(app.clone());
+            }
+        });
+        Ok(())
+    }
+
+    pub async fn put(h: &AppHandle, w: &WebviewWindow) -> Result<(), String> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (app, said) = (h.clone(), tx.clone());
+        h.run_on_main_thread(move || {
+            let _ = said.send(overlay(&app));
+        })
+        .map_err(|e| e.to_string())?;
+        rx.recv().await.ok_or("no answer")??;
+        w.with_webview(move |p| {
+            let view = p.inner();
+            // Atlassian's sign-in lists the cameras, and the system then
+            // asks whether to allow it
+            if let Some(s) = webkit2gtk::WebViewExt::settings(&view) {
+                s.set_property("enable-media-stream", false);
+            }
+            let view: gtk::Widget = view.upcast();
+            if let Some(from) = view.parent().and_then(|p| p.downcast::<gtk::Container>().ok()) {
+                from.remove(&view);
+            }
+            AT.set(None);
+            view.hide();
+            OVER.with_borrow(|o| o.as_ref().map(|o| o.add_overlay(&view)));
+            PAGE_VIEW.set(Some(view));
+            let _ = tx.send(Ok(()));
+        })
+        .map_err(|e| e.to_string())?;
+        rx.recv().await.ok_or("no answer")?
+    }
+
+    pub fn place(at: Option<[f64; 4]>) {
+        AT.set(at.filter(|a| a.iter().all(|v| v.is_finite())));
+        let (Some(view), Some(over)) = (PAGE_VIEW.with_borrow(Clone::clone), OVER.with_borrow(Clone::clone)) else { return };
+        // closed meanwhile
+        if view.parent().is_none() {
+            PAGE_VIEW.set(None);
+            return;
+        }
+        if AT.get().is_some() {
+            view.show();
+            over.queue_resize();
+        } else {
+            let had = view.has_focus();
+            view.hide();
+            if let Some(own) = over.child().filter(|_| had) {
+                own.grab_focus();
+            }
+        }
+    }
 }
 
 /// Turned off, or signed out: its windows close and its cookies go.
@@ -196,9 +338,15 @@ pub fn at_start(signed_in: bool) {
 /// sign-in asked not to show itself comes straight back with an error, the
 /// same way as a code would ("back"); "page" only opens it, to weigh it;
 /// "forget" counts its cookies before and after `web_forget`; an address
-/// opens as a task's page does, and says how long it took to load.
+/// opens as a task's page does, and says how long it took to load; "js:…"
+/// runs in the main window after 3 s.
 pub fn probe(h: AppHandle, what: String) {
     tauri::async_runtime::spawn(async move {
+        if let Some(js) = what.strip_prefix("js:") {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            eprintln!("ttuyrmsh-gui: web probe: {:?}", h.get_webview_window("main").map(|w| w.eval(js)));
+            return;
+        }
         if what.starts_with("https://") {
             let (from, opened) = (std::time::Instant::now(), web_open(h.clone(), what).await);
             eprintln!("ttuyrmsh-gui: web probe: opened {opened:?}");

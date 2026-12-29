@@ -346,10 +346,11 @@ function webWindow() {
     now.disabled = false;
   });
   now.hidden = !webHere();
-  return group(t("Web window (experimental)"), null,
-    toggle(t("Open pages in a ttuyrmsh window"), t("Microsoft's sign-in, and your Jira and GitHub tasks as their own pages, open in a ttuyrmsh window. Each site asks you to sign in once. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies, and tasks open in the app's own view again."), webHere(), (on) => {
+  return group(t("Pages inside the app (experimental)"), null,
+    toggle(t("Open pages inside ttuyrmsh"), t("Microsoft's sign-in, and your Jira and GitHub tasks as their own pages, open inside ttuyrmsh. Each site asks you to sign in once. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes their cookies, and tasks open in the app's own view again."), webHere(), (on) => {
       PREF.set("webHere", on ? "1" : "0");
       now.hidden = !on;
+      if (!on) closeWeb();
       if (!on) invoke("web_forget").catch((e) => toast(t("Couldn't: {0}", { 0: e })));
     }), now);
 }

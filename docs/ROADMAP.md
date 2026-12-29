@@ -96,8 +96,9 @@ screen lives in memory.
 
 - **A small browser window of our own, as a trial** (the user, 2026-12-28).
   Settings > General, off unless turned on: Microsoft's sign-in, and your
-  tasks' own pages on Jira and GitHub, in a window on the system's webview
-  (`web.rs`), so that Chrome is not needed. Signing in to Microsoft there
+  tasks' own pages on Jira and GitHub, on the system's webview (`web.rs`),
+  so that Chrome is not needed. On Linux a task's page is in the
+  conversation's place (`web.js`); on Windows and macOS, in a window. Signing in to Microsoft there
   worked with a real account (2026-12-29); Outlook on the web was dropped,
   the app has the mail. Off, a task opens in the app's own view, as before.
   The browser and the phone's code stay as the other ways in. Links in

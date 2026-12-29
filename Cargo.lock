@@ -6639,6 +6639,7 @@ dependencies = [
  "ttuyrmsh-core",
  "ttuyrmsh-spotify",
  "ttuyrmsh-work",
+ "webkit2gtk",
 ]
 
 [[package]]

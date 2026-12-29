@@ -911,6 +911,9 @@ fn main() {
         .manage(app)
         .invoke_handler(only_main(tauri::generate_handler![
             web::web_open,
+            web::web_place,
+            web::web_go,
+            web::web_close,
             web::web_forget,
             chats,
             messages,
@@ -1277,7 +1280,7 @@ mod i18n {
     fn every_text_has_its_translations() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/");
         let read = |f: &str| std::fs::read_to_string(format!("{ui}{f}")).unwrap();
-        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
+        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
         assert!(texts.len() > 250, "{}", texts.len());
         for lang in ["pt", "es"] {
             let dict = read(&format!("i18n-{lang}.js"));
@@ -1308,7 +1311,7 @@ mod ui_tests {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
         let mut seen: std::collections::HashMap<String, String> = Default::default();
         let mut clashes = Vec::new();
-        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "github.js", "jira.js", "music.js", "sections.js"] {
+        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"] {
             let src = std::fs::read_to_string(format!("{ui}/{f}")).unwrap();
             for line in src.lines() {
                 let rest = ["const ", "let ", "var ", "function ", "async function ", "class "].iter().find_map(|k| line.strip_prefix(k));
