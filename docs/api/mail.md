@@ -47,6 +47,7 @@ each with `ResponseClass` / `ResponseCode` / `MessageText`. Ids are EWS's
 | Move, delete | `MoveItem` (to `deleteditems` for delete) | |
 | A thread in a folder, unread | `FindItem` with a `Restriction` (`IsEqualTo` ConversationId / IsRead) | |
 | Send | `CreateItem` (`Message`, `ReplyAllToItem`, `ReplyToItem`, `ForwardItem`; `SendAndSaveCopy`) | an answer's `ReferenceItemId` needs its `ChangeKey` (`GetItem`) |
+| The history's "Sent:" | an answer's or forward's `CreateItem` with the mailbox's zone in the header's `TimeZoneContext` (`GetOwaUserConfiguration`: `UserOptions.TimeZone`) | Outlook writes that line in the request's zone: with UTC, three hours ahead in Brazil |
 | Send with files | `CreateItem` (`SaveOnly`), `CreateAttachment` each, then `UpdateItem` with no updates and `SendAndSaveCopy` | there is no `SendItem` in OWA |
 | Mention someone | the words have `<a id="OWAAM…" class="mention" href="mailto:…">@Ana</a>`, and the item `Mentions` (the same `EmailAddress` list as `ToRecipients`) | the link alone is only text: `Mentions` gives them the "@" in their list (`MentionedMe`) |
 
