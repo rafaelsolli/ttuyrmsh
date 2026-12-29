@@ -23,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use ttuyrmsh_core::ai;
 use ttuyrmsh_core::cache::Cache;
 
+use crate::past;
 use crate::live::err;
 use crate::{term, App};
 
@@ -517,6 +518,13 @@ pub fn agent_start(h: AppHandle, new: New, cols: u16, rows: u16, out: Channel<In
     Ok(id)
 }
 
+/// The earlier conversations `claude --resume` would offer, in every folder:
+/// the latest with all of `words` in them, and how many there are.
+#[tauri::command(async)]
+pub fn agent_past(words: String) -> (Vec<past::Past>, usize) {
+    past::find(&configs(), &words)
+}
+
 /// Session `id` in a terminal here: one that ended goes on; one in the
 /// background is joined; one open elsewhere goes on in a copy (two at once
 /// would write over each other). Its terminal's id.
@@ -528,9 +536,12 @@ pub fn agent_resume(h: AppHandle, id: String, cols: u16, rows: u16, out: Channel
     let (dir, config) = match (&live, &was) {
         (Some(l), _) => (l.cwd.clone(), l.config.clone()),
         (None, Some(k)) => (k.dir.clone(), k.config.clone()),
-        _ => return Err("that session is not here any more".into()),
+        _ => match past::get(&id) {
+            Some(p) => (p.dir, p.config),
+            None => return Err("that session is not here any more".into()),
+        },
     };
-    let (name, from) = was.map(|k| (k.name, k.from)).unwrap_or_default();
+    let (name, from) = was.map(|k| (k.name, k.from)).unwrap_or_else(|| (past::get(&id).map(|p| p.name).unwrap_or_default(), None));
     let dir = PathBuf::from(dir);
     let mut args = ai::options(&app.cache).sessions.session_args(&dir, false);
     let mut own = id.clone();
@@ -566,6 +577,15 @@ pub fn agent_forget(h: AppHandle, id: String) {
     if id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') && !id.is_empty() {
         let _ = about_dir(&id).map(std::fs::remove_dir_all);
     }
+}
+
+/// Folder `dir` in the system's own file manager.
+#[tauri::command]
+pub fn agent_show_folder(dir: String) -> Result<(), String> {
+    if !Path::new(&dir).is_dir() {
+        return Err(format!("no folder {dir}"));
+    }
+    ttuyrmsh_core::system::open_file(Path::new(&dir)).map_err(err)
 }
 
 /// A folder, from the system's chooser.

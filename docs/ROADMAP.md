@@ -966,8 +966,15 @@ there when the other needs it. Checked items are done in the GUI.
       e-mails, as Music is on the right (2026-12-29): it folds, its line
       drags its height, the narrow column has a button for it. No row in
       Quick views, no column beside the chats
-    - [x] Its sections fold as the chats' do, one a state (2026-12-29). Each
-      block's title has how much waits there: unread chats and e-mails,
+    - [x] Its sections fold as the chats' do, one a folder (2026-12-29),
+      worktrees under their repository: the title's + adds a folder, a
+      folder's + opens a session there at once. A session left with /exit
+      closes; an error's last words stay
+    - [x] Search (`past.rs`): the open sessions and the earlier ones, those
+      `claude --resume` offers, of every folder. Only the start and the end
+      of each file is read: 9,600 files (11 GB) in 2.6 s the first time, 24
+      ms after. Conversations of programs and of folders gone are left out
+    - [x] Each block's title has how much waits there: unread chats and e-mails,
       invitations with no answer, open tasks, sessions that wait for you
     - [ ] Seen only offscreen: a real window's mouse, selection and
       clipboard, Windows and macOS

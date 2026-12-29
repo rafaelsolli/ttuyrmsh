@@ -166,17 +166,28 @@ pub fn term_ack(id: String, n: usize) -> Result<(), String> {
 }
 
 /// Closed: Claude gets the hang-up a closed terminal gives. The
-/// conversation stays, for `claude --resume`.
+/// conversation stays, for `claude --resume`. True when it had ended by
+/// itself and well: an error's last words are worth keeping on screen.
 #[tauri::command(async)]
-pub fn term_close(id: String) -> Result<(), String> {
+pub fn term_close(id: String) -> Result<bool, String> {
     let gone = TERMS.lock().map_err(|_| "terminals")?.as_mut().and_then(|t| t.remove(&id));
-    let Some(mut t) = gone else { return Ok(()) };
+    let Some(mut t) = gone else { return Ok(false) };
+    let mut over = false;
     if let Ok(mut s) = t.flow.0.lock() {
-        s.ended = true;
+        over = std::mem::replace(&mut s.ended, true);
         t.flow.1.notify_all();
+    }
+    // its output ends a moment before it does
+    let mut well = false;
+    for _ in 0..if over { 50 } else { 0 } {
+        if let Ok(Some(status)) = t.child.try_wait() {
+            well = status.success();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
     let _ = t.child.kill();
     drop((t.master, t.writer));
     let _ = t.child.wait();
-    Ok(())
+    Ok(well)
 }

@@ -185,6 +185,11 @@ MOCK = """
       case "music_search": return [{"uri": "spotify:track:1", "kind": "track", "name": "Manhã de segunda", "by": "Ana e os Outros", "cover": null, "url": "https://example.com/s", "ms": 201000}, {"uri": "spotify:track:2", "kind": "track", "name": "Café frio", "by": "Bia Rocha", "cover": null, "url": "https://example.com/s", "ms": 184000}, {"uri": "spotify:track:3", "kind": "track", "name": "Deploy na sexta", "by": "Caio Lima, Ana Souza", "cover": null, "url": "https://example.com/s", "ms": 233000}, {"uri": "spotify:playlist:1", "kind": "playlist", "name": "Foco", "by": "Mia Prado", "cover": null, "url": "https://example.com/s", "ms": 0}, {"uri": "spotify:album:1", "kind": "album", "name": "Lado B", "by": "Bia Rocha", "cover": null, "url": "https://example.com/s", "ms": 0}, {"uri": "spotify:artist:1", "kind": "artist", "name": "Bia Rocha", "by": "", "cover": null, "url": "https://example.com/s", "ms": 0}];
       case "music_devices": return [{ id: "d1", name: "Notebook", kind: "computer", active: true, volume: 60 }, { id: "d2", name: "Sala", kind: "speaker", active: false, volume: 30 }];
       case "agents_watch": return true;
+      case "agent_past": {
+        const all = [["p1", "Exportação em PDF sem as margens", "app", 26], ["p2", "Testes da agenda em semana", "web", 50], ["p3", "Trocar o ícone do app", "app", 80]].map(([id, name, dir, h]) => ({ id, name, dir: "/home/mia/" + dir, at: Date.now() - h * 3600e3 }));
+        const hits = all.filter((p) => p.name.toLowerCase().includes((a.words || "").toLowerCase()));
+        return [hits, a.words ? hits.length : 612];
+      }
       case "claude_options": return { answers: { model: "haiku", effort: "", mode: "", no_mcp: true, worktree: false, chrome: false }, sessions: { model: "opus", effort: "high", mode: "", no_mcp: false, worktree: true, chrome: false } };
       case "claude_account": return { key: false, found: true, command: "claude-pessoal --model opus --effort high" };
       case "work_accounts": return { jira: [{ key: "jira:example.atlassian.net:ana@example.com", site: "https://example.atlassian.net", email: "ana@example.com" }], github: [{ login: "ana-empresa" }] };

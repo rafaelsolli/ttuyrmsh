@@ -11,7 +11,19 @@ const agentSay = {
 const agentWhy = (why) => ({ "permission prompt": t("asks permission"), "input needed": t("asks you something"), "": "" })[why] ?? why;
 // what it was started from (actions.js)
 const AGENT_FROM = { jira: "kanban", issue: "github-logo", pr: "github-logo", chat: "chat-circle-text", messages: "chat-circle-text", mail: "envelope-simple", mails: "envelope-simple", event: "calendar-blank" };
-let endedAll = false;
+const endedOpen = new Set(); // the folders whose ended sessions show
+
+// a session is under its folder; one in a worktree of Claude Code's, under
+// the repository's
+const WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+).*$/;
+const agentFolder = (dir) => (dir || "").replace(WORKTREE, "").replace(/(.)[\\/]+$/, "$1");
+const lastPart = (dir) => dir.split(/[\\/]/).filter(Boolean).pop() || dir;
+// the folders you added, with a session or not
+let agentFolders = JSON.parse(localStorage.getItem("agentFolders") || "[]");
+function keepFolders(list) {
+  agentFolders = [...new Set(list)];
+  localStorage.setItem("agentFolders", JSON.stringify(agentFolders));
+}
 
 // "~/Documents/x" → the last two parts; the whole is in the tooltip
 function shortDir(dir) {
@@ -27,19 +39,20 @@ function agentLine(r) {
   const when = el("span", "when", listTime(r.at));
   when.title = dateLabel(r.at);
   const place = r.place === "elsewhere" ? t("in another terminal") : r.place === "background" ? t("in the background") : "";
-  const what = r.state === "waiting" ? agentWhy(r.why) : ""; // its section says the state
+  const what = (r.state === "waiting" && agentWhy(r.why)) || agentSay[r.state]();
+  const tree = (WORKTREE.exec(r.dir || "") || [])[1];
   const name = el("span", "name");
   name.appendChild(el("span", "t", r.name || shortDir(r.dir) || t("New session")));
-  li.append(mark, name, when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
+  li.append(mark, name, when, el("span", "prev", [what, tree, place].filter(Boolean).join(" · ")));
   li.title = [r.from && r.from.title, r.dir].filter(Boolean).join("\n");
   li.addEventListener("click", () => agentOpen(r));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     showMenu([
       { icon: "terminal-window", label: r.state === "ended" ? t("Take it up again") : r.term ? t("Open") : t("Continue a copy here"), act: () => agentOpen(r, true) },
-      { icon: "plus", label: t("New session in this folder"), act: () => newAgent(r.dir) },
+      { icon: "plus", label: t("New session in this folder"), act: () => agentIn(agentFolder(r.dir)) },
       r.term && terms.has(r.term) && { icon: "stop", label: t("End this session"), act: () => agentEnd(terms.get(r.term)) },
-      r.state === "ended" && { icon: "trash", label: t("Take it off the list"), act: () => {
+      r.state === "ended" && !r.past && { icon: "trash", label: t("Take it off the list"), act: () => {
         agentRows = agentRows.filter((x) => x !== r);
         drawAgents();
         invoke("agent_forget", { id: r.id }).catch((err) => toast(String(err)));
@@ -74,7 +87,7 @@ function drawAgents() {
   const waiting = agentRows.filter((r) => r.state === "waiting").length;
   const open = agentRows.filter((r) => r.state !== "ended").length;
   paneCount($("agents-pane").querySelector("h1"), waiting || open, waiting ? t("Waiting for you") : t("Open sessions"), waiting > 0); // panes.js
-  $("agents-more").hidden = $("agents-new").hidden = !agentsHere;
+  for (const id of ["agents-more", "agents-find", "agents-new"]) $(id).hidden = !agentsHere;
   const list = $("agents-list"), top = list.scrollTop;
   list.replaceChildren(...agentItems());
   list.scrollTop = top;
@@ -86,45 +99,169 @@ function markAgents() {
   for (const li of $("agents-list").querySelectorAll(".ag-row")) li.classList.toggle("on", panel === "term" && !!termOn && li.row.term === termOn.id);
 }
 
-// a section a state, and one for your chats, each folding as the chats' do;
-// what ended starts folded
+// a section a folder, and one for your chats, each folding as the chats' do
 function agentItems() {
   const items = [];
-  const section = (key, name, rows, byDefault, more) => {
-    if (!rows.length) return;
-    const open = isOpenSec(key, byDefault);
-    const head = el("li", "sec" + (open ? "" : " shut"));
-    head.append(icon("caret-down"), el("span", "t", name));
-    if (!open) head.appendChild(el("span", "count", String(rows.length)));
-    head.addEventListener("click", () => {
-      toggleSec(key, byDefault);
-      if (flyKey) fillFly();
-    });
-    items.push(head);
-    if (!open) return;
-    const ul = el("ul", "rows");
-    ul.append(...(more && !endedAll ? rows.slice(0, 5) : rows));
-    if (more && !endedAll && rows.length > 5) {
-      const all = el("li", "agt-more", t("Show {0} more", { 0: rows.length - 5 }));
-      all.addEventListener("click", () => {
-        endedAll = true;
-        drawAgents();
-        if (flyKey) fillFly();
-      });
-      ul.appendChild(all);
-    }
-    const body = el("li", "secbody");
-    body.appendChild(ul);
-    items.push(body);
-  };
-  for (const state of AGENT_STATES) {
-    const rows = agentRows.filter((r) => r.state === state).sort((a, b) => b.at - a.at);
-    section("agents:" + state, agentSay[state](), rows.map(agentLine), state !== "ended", state === "ended");
-  }
-  section("agents:chats", t("In your chats"), agentTalks().map(chatLine), true);
-  if (!items.length) items.push(el("li", "nothing", t("No session yet: + starts one.")));
+  if (agentsHere) items.push(...(agentFind ? foundAgents() : folderSections(agentRows, agentFolders)));
+  const talks = agentFind ? [] : agentTalks();
+  if (talks.length) items.push(...agentSection("agents:chats", { name: t("In your chats"), count: talks.length }, () => talks.map(chatLine)));
+  if (!items.length) items.push(el("li", "nothing", t("No folder yet: + adds one.")));
   return items;
 }
+
+// a section's head and, open, its rows
+function agentSection(key, { name, title, count, waits, buttons, menu, mark }, rows) {
+  const open = !!agentFind || isOpenSec(key, true); // what is searched for shows
+  const head = el("li", "sec" + (open ? "" : " shut"));
+  head.appendChild(icon("caret-down"));
+  if (mark) head.appendChild(Object.assign(icon(mark), { classList: "ico svc" }));
+  head.appendChild(el("span", "t", name));
+  if (title) head.title = title;
+  head.append(...(buttons || []));
+  if (!open && count) head.appendChild(el("span", "count" + (waits ? " waits" : ""), String(waits || count)));
+  head.addEventListener("click", (e) => {
+    if (e.target.closest(".more")) return;
+    toggleSec(key, true);
+    if (flyKey) fillFly();
+  });
+  if (menu) head.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    menu({ x: e.clientX, y: e.clientY });
+  });
+  if (!open) return [head];
+  const ul = el("ul", "rows");
+  ul.append(...rows());
+  const body = el("li", "secbody");
+  body.appendChild(ul);
+  return [head, body];
+}
+
+const sectionButton = (ic, title, act) => {
+  const b = el("button", "icon-btn more");
+  b.title = title;
+  b.appendChild(icon(ic));
+  b.addEventListener("click", () => act(b));
+  return b;
+};
+
+// the folders by name, or as found: the latest first
+function folderSections(sessions, more, found) {
+  const by = new Map(more.map((d) => [d, []]));
+  for (const r of [...sessions].sort((a, b) => b.at - a.at)) {
+    const d = agentFolder(r.dir);
+    if (!by.has(d)) by.set(d, []);
+    by.get(d).push(r);
+  }
+  const dirs = [...by.keys()];
+  const same = (d) => dirs.filter((o) => lastPart(o) === lastPart(d)).length > 1;
+  const name = (d) => (same(d) ? d.split(/[\\/]/).filter(Boolean).slice(-2).join("/") : lastPart(d));
+  if (!found) dirs.sort((a, b) => name(a).localeCompare(name(b), LANG));
+  return dirs.flatMap((d) => {
+    const all = by.get(d);
+    const open = all.filter((r) => r.state !== "ended").sort((a, b) => AGENT_STATES.indexOf(a.state) - AGENT_STATES.indexOf(b.state) || b.at - a.at);
+    const ended = all.filter((r) => r.state === "ended");
+    const menu = (at) => folderMenu(d, all, at);
+    return agentSection("agents:" + d, {
+      name: name(d), title: d, mark: "folder-simple", count: open.length, waits: open.filter((r) => r.state === "waiting").length, menu,
+      buttons: [sectionButton("dots-three", t("More options"), menu), sectionButton("plus", t("New session in this folder"), () => agentIn(d))],
+    }, () => {
+      const rows = open.map(agentLine);
+      if (found || endedOpen.has(d)) rows.push(...ended.map(agentLine));
+      if (!found && ended.length) {
+        const line = el("li", "agt-more", endedOpen.has(d) ? t("Hide the ended ones") : ended.length === 1 ? t("1 ended") : t("{0} ended", { 0: ended.length }));
+        line.addEventListener("click", () => {
+          endedOpen.has(d) ? endedOpen.delete(d) : endedOpen.add(d);
+          drawAgents();
+          if (flyKey) fillFly();
+        });
+        rows.push(line);
+      }
+      if (!rows.length) rows.push(el("li", "nothing", t("No session here: + opens one.")));
+      return rows;
+    });
+  });
+}
+
+function folderMenu(d, all, at) {
+  showMenu([
+    { icon: "plus", label: t("New session in this folder"), act: () => agentIn(d) },
+    { icon: "note-pencil", label: t("New session, with a first request…"), act: () => newAgent(d) },
+    { icon: "folder-simple", label: t("Open the folder"), act: () => invoke("agent_show_folder", { dir: d }).catch((e) => toast(String(e))) },
+    "-",
+    // its open sessions keep it there
+    { icon: "trash", label: t("Take the folder off the list"), off: all.some((r) => r.state !== "ended"), act: () => {
+      keepFolders(agentFolders.filter((x) => x !== d));
+      agentRows = agentRows.filter((r) => !all.includes(r));
+      for (const r of all) invoke("agent_forget", { id: r.id }).catch((e) => toast(String(e)));
+      drawAgents();
+    } },
+  ], at);
+}
+
+// a session in folder `d`, at once
+const agentIn = (d) => openTerm("", d, (o) => invoke("agent_start", { new: { dir: d }, ...o })).catch((e) => toast(t("Couldn't: {0}", { 0: e })));
+
+async function addFolder() {
+  const got = await invoke("agent_folder").catch((e) => toast(String(e)));
+  if (!got) return;
+  const d = agentFolder(got);
+  keepFolders([...agentFolders, d]);
+  if (!isOpenSec("agents:" + d, true)) toggleSec("agents:" + d, true);
+  drawAgents();
+}
+
+// ---- the search: the sessions open now, then the earlier conversations, as
+// `claude --resume` offers them (past.rs), but of every folder
+
+let agentFind = null; // { words, past: null while read, total }
+let agentFindWait;
+
+function foundAgents() {
+  const words = fold(agentFind.words).split(/\s+/).filter(Boolean);
+  const has = (...texts) => words.every((w) => fold(texts.filter(Boolean).join(" ")).includes(w));
+  const open = agentRows.filter((r) => r.state !== "ended");
+  const { past, total } = agentFind;
+  const here = new Set(open.map((r) => r.id));
+  const kept = new Map(agentRows.map((r) => [r.id, r]));
+  const old = (past || []).filter((p) => !here.has(p.id)).map((p) => ({ ...p, name: (kept.get(p.id) || p).name || p.name, from: kept.get(p.id)?.from, state: "ended", term: null, why: "", place: "here", past: true }));
+  const items = folderSections([...open.filter((r) => has(r.name, r.dir, r.from && r.from.title)), ...old], [], true);
+  if (!past) items.push(el("li", "nothing", t("Loading…")));
+  else if (total > past.length) items.push(el("li", "nothing", t("The latest {0} of {1}: write more to find the others", { 0: past.length, 1: total.toLocaleString(LANG) })));
+  else if (!items.length) items.push(el("li", "nothing", t("Nothing found")));
+  return items;
+}
+
+async function findAgents(words) {
+  const at = (agentFind = { words, past: agentFind && agentFind.past, total: agentFind ? agentFind.total : 0 });
+  drawAgents();
+  const [past, total] = await invoke("agent_past", { words }).catch((e) => (toast(String(e)), [[], 0]));
+  if (agentFind !== at) return;
+  Object.assign(at, { past, total });
+  drawAgents();
+}
+
+$("agents-find").addEventListener("click", () => {
+  const box = $("agents-filters");
+  box.hidden = !box.hidden;
+  $("agents-find").classList.toggle("on", !box.hidden);
+  clearTimeout(agentFindWait);
+  if (box.hidden) {
+    $("agents-filter").value = "";
+    agentFind = null;
+    return drawAgents();
+  }
+  $("agents-filter").focus();
+  findAgents("");
+});
+$("agents-filter").addEventListener("input", () => {
+  clearTimeout(agentFindWait);
+  agentFindWait = setTimeout(() => findAgents($("agents-filter").value), 200);
+});
+$("agents-filter").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") return $("agents-find").click();
+  const first = e.key === "Enter" && !e.isComposing && $("agents-list").querySelector(".ag-row");
+  if (first) first.click();
+});
 
 FLY.agents = () => {
   if (!agentsShown()) return null;
@@ -133,11 +270,12 @@ FLY.agents = () => {
   return [el("h3", null, t("Agents")), ul];
 };
 dragHeight($("agents-grip"), $("agents-pane"), "--agents-h", "agentsHeight"); // panes.js
-$("agents-new").addEventListener("click", () => newAgent());
+$("agents-new").addEventListener("click", addFolder);
 $("agents-more").addEventListener("click", (e) => {
   const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
   showMenu([
     idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
+    { icon: "note-pencil", label: t("New session, with a first request…"), act: () => newAgent() },
     { icon: "gear-six", label: t("Claude settings"), act: () => openSettings("ai") },
   ].filter(Boolean), e.currentTarget);
 });

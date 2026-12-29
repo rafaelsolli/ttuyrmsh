@@ -305,7 +305,7 @@ FLY.ev = (key) => {
 // invitations to come with no answer yet (not a note of your own); a
 // series, once
 function countAgenda(title) {
-  const ask = agenda.events.filter((e) => ["none", "notResponded"].includes(e.response) && !e.cancelled && (e.guests.length || e.join_url) && e.end_ms > Date.now());
+  const ask = agenda.events.filter((e) => ["none", "notResponded"].includes(e.response) && !e.cancelled && ((e.guests || []).length || e.join_url) && e.end_ms > Date.now());
   paneCount(title, new Set(ask.map((e) => (e.recurring ? `${e.organizer}\n${e.subject}` : evKey(e)))).size, t("Invitations with no answer")); // panes.js
 }
 

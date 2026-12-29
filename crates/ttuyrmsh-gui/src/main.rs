@@ -13,6 +13,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod agents;
+mod past;
 mod alerts;
 mod calls;
 mod apps;
@@ -951,6 +952,8 @@ fn main() {
             agents::agents_watch,
             agents::agents_quit,
             agents::agent_start,
+            agents::agent_past,
+            agents::agent_show_folder,
             agents::agent_actions,
             agents::agent_set_actions,
             claude::chat_text,

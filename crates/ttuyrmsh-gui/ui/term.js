@@ -81,7 +81,7 @@ async function openTerm(name, dir, start) {
   const ack = (n) => (one.id ? invoke("term_ack", { id: one.id, n }).catch(() => {}) : (early += n));
   out.onmessage = (data) => {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
-    if (!bytes.length) return termEnded(one);
+    if (!bytes.length) return one.id ? termEnded(one) : void (one.over = true);
     term.write(bytes, () => ack(bytes.length));
   };
   try {
@@ -109,6 +109,7 @@ async function openTerm(name, dir, start) {
   new ResizeObserver(() => room.isConnected && room.clientWidth && fit.fit()).observe(room);
   if (termOn === one) term.focus();
   drawAgents();
+  if (one.over) termEnded(one); // before its id came
   return one;
 }
 
@@ -207,13 +208,17 @@ function termLeave() {
   drawAgents();
 }
 
-// what ran there ended: its last words stay until you close it
-function termEnded(one) {
+// what ran there ended: it closes, as a terminal does at "exit"; after an
+// error its last words stay until you close it
+async function termEnded(one) {
   if (one.ended) return;
   one.ended = true;
-  invoke("term_close", { id: one.id }).catch(() => {});
+  const well = await invoke("term_close", { id: one.id }).catch(() => false);
   const onScreen = termOn === one && one.room.isConnected && !$("panel").hidden;
-  if (!onScreen) return termGone(one);
+  if (well || !onScreen) {
+    termGone(one);
+    return drawAgents();
+  }
   one.term.write("\r\n\x1b[2m— " + t("Ended") + " —\x1b[0m\x1b[?25l");
   $("panel").firstChild.replaceWith(termHead(one));
 }
