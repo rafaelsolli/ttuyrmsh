@@ -87,7 +87,9 @@ function drawAgents() {
   const waiting = agentRows.filter((r) => r.state === "waiting").length;
   const open = agentRows.filter((r) => r.state !== "ended").length;
   paneCount($("agents-pane").querySelector("h1"), waiting || open, waiting ? t("Waiting for you") : t("Open sessions"), waiting > 0); // panes.js
-  for (const id of ["agents-more", "agents-find", "agents-new"]) $(id).hidden = !agentsHere;
+  for (const id of ["agents-find", "agents-new"]) $(id).hidden = !agentsHere;
+  // all it has is ending the ones that are ready
+  $("agents-more").hidden = !agentRows.some((r) => r.state === "idle" && terms.has(r.term));
   const list = $("agents-list"), top = list.scrollTop;
   list.replaceChildren(...agentItems());
   list.scrollTop = top;
@@ -185,8 +187,6 @@ function folderSections(sessions, more, found) {
 function folderMenu(d, all, at) {
   showMenu([
     { icon: "plus", label: t("New session in this folder"), act: () => agentIn(d) },
-    { icon: "note-pencil", label: t("New session, with a first request…"), act: () => newAgent(d) },
-    { icon: "folder-simple", label: t("Open the folder"), act: () => invoke("agent_show_folder", { dir: d }).catch((e) => toast(String(e))) },
     "-",
     // its open sessions keep it there
     { icon: "trash", label: t("Take the folder off the list"), off: all.some((r) => r.state !== "ended"), act: () => {
@@ -275,8 +275,6 @@ $("agents-more").addEventListener("click", (e) => {
   const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
   showMenu([
     idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
-    { icon: "note-pencil", label: t("New session, with a first request…"), act: () => newAgent() },
-    { icon: "gear-six", label: t("Claude settings"), act: () => openSettings("ai") },
   ].filter(Boolean), e.currentTarget);
 });
 
@@ -335,37 +333,6 @@ function folderField(card, dir, label) {
   }
   card.appendChild(recent);
   return where;
-}
-
-function newAgent(dir) {
-  modal(t("New session"), (card, close) => {
-    card.classList.add("work-dialog", "ag-new");
-    const where = folderField(card, dir || agentDirs()[0] || "");
-    card.appendChild(el("label", "ag-label", t("First request (optional)")));
-    const ask = el("textarea", "field");
-    ask.rows = 3;
-    card.appendChild(ask);
-    const go = () => {
-      const at = where.value.trim();
-      if (!at) return where.focus();
-      close();
-      openTerm("", at, (o) => invoke("agent_start", { new: { dir: at, prompt: ask.value }, ...o })).catch((e) => toast(t("Couldn't: {0}", { 0: e })));
-    };
-    const bar = el("div", "btns");
-    const no = el("button", "btn", t("Cancel"));
-    no.addEventListener("click", close);
-    const ok = el("button", "btn primary", t("Start"));
-    ok.addEventListener("click", go);
-    bar.append(no, ok);
-    card.appendChild(bar);
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.tagName !== "BUTTON") {
-        e.preventDefault();
-        go();
-      }
-    });
-    setTimeout(() => (where.value ? ask : where).focus(), 0);
-  });
 }
 
 listen("agents", (e) => {

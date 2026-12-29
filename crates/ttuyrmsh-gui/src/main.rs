@@ -953,7 +953,6 @@ fn main() {
             agents::agents_quit,
             agents::agent_start,
             agents::agent_past,
-            agents::agent_show_folder,
             agents::agent_actions,
             agents::agent_set_actions,
             claude::chat_text,

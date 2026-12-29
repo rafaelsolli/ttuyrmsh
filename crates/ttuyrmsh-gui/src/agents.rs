@@ -579,15 +579,6 @@ pub fn agent_forget(h: AppHandle, id: String) {
     }
 }
 
-/// Folder `dir` in the system's own file manager.
-#[tauri::command]
-pub fn agent_show_folder(dir: String) -> Result<(), String> {
-    if !Path::new(&dir).is_dir() {
-        return Err(format!("no folder {dir}"));
-    }
-    ttuyrmsh_core::system::open_file(Path::new(&dir)).map_err(err)
-}
-
 /// A folder, from the system's chooser.
 #[tauri::command]
 pub async fn agent_folder(h: AppHandle) -> Result<Option<String>, String> {
