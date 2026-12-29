@@ -1262,7 +1262,7 @@ async function jumpTo(id) {
   if (i < 0) {
     const rows = await invoke("around", { conv: chat.id, id, pages: 20 }).catch((e) => (toast(String(e)), null));
     if (chat !== current || !rows) return;
-    if (!rows.length) return toast(t("That message isn't in the history here"));
+    if (!rows.some((m) => m.id === id)) return toast(t("That message isn't in the history here"));
     msgs = rows;
     atOldest = false;
     atNewest = false;
@@ -3849,6 +3849,15 @@ function actions(m) {
   return bar;
 }
 
+// one of yours, deleted: gone from the chat, as in Teams
+function dropMsg(i) {
+  if (i < 0) return;
+  msgs.splice(i, 1);
+  $("msgs").children[i].remove();
+  if (i > 0) redraw(i - 1); // its neighbours: the day, the name, the corner
+  if (i < msgs.length) redraw(i);
+}
+
 function redrawMsg(m) {
   const i = msgs.indexOf(m);
   if (i >= 0) redraw(i);
@@ -3905,10 +3914,7 @@ function messageMenu(m, anchor) {
     }) },
     { icon: "alarm", label: t("Remind me"), sub: () => remindItems(m) },
     featureOn("claude") && { icon: "sparkle", label: t("Ask Claude about this"), act: () => openFrame(m) },
-    m.mine && { icon: "trash", label: t("Delete"), hint: "Del", act: () => confirmDialog(t("Delete this message?"), t("Delete"), () => act(t("Deleted"), "delete", { conv, id }, () => {
-      m.deleted = true;
-      redrawMsg(m);
-    })) },
+    m.mine && { icon: "trash", label: t("Delete"), hint: "Del", act: () => confirmDialog(t("Delete this message?"), t("Delete"), () => act(t("Deleted"), "delete", { conv, id }, () => dropMsg(msgs.findIndex((x) => x.id === m.id)))) },
     { icon: pinned ? "push-pin-fill" : "push-pin", label: pinned ? t("Unpin") : t("Pin for everyone"), hint: "P", act: () => act(pinned ? t("Unpinned") : t("📌 Pinned for everyone"), "pin", { conv, id, pin: !pinned }, () => {
       pinned ? info.pinned.delete(id) : info.pinned.add(id);
       redrawMsg(m);
@@ -4699,6 +4705,10 @@ listen("synced", ({ payload }) => {
       continue;
     }
     const i = msgs.findIndex((m) => m.id === row.id);
+    if (row.deleted && row.mine) {
+      dropMsg(i);
+      continue;
+    }
     if (i >= 0) {
       msgs[i] = row; // edited, deleted, reacted to
       redraw(i);

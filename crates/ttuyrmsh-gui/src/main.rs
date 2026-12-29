@@ -336,14 +336,14 @@ fn messages(
 ) -> Result<Vec<MessageRow>, String> {
     let limit = limit.clamp(1, 200) as usize;
     match after {
-        Some(a) => drawn(limit, true, Some(a), |a, n| app.cache.messages_after(&conv, a.unwrap_or(0), n), |m| row(&app, m)),
-        None => drawn(limit, false, before, |b, n| app.cache.messages_before(&conv, b, n), |m| row(&app, m)),
+        Some(a) => drawn(limit, true, Some(a), |a, n| app.cache.messages_after(&conv, a.unwrap_or(0), n), |m| shown(&app, m)),
+        None => drawn(limit, false, before, |b, n| app.cache.messages_before(&conv, b, n), |m| shown(&app, m)),
     }
     .map_err(|e| e.to_string())
 }
 
 /// `limit` rows, oldest first, from as many stored pages as they take: some
-/// messages draw nothing (`row`), and the window takes a short page for the
+/// messages draw nothing (`shown`), and the window takes a short page for the
 /// chat's end. `read` gives up to so many messages on from an id, oldest
 /// first; `up` when it goes towards the newest. Fewer rows only at the end.
 pub(crate) fn drawn<T>(
@@ -355,20 +355,26 @@ pub(crate) fn drawn<T>(
 ) -> anyhow::Result<Vec<T>> {
     let mut out = std::collections::VecDeque::new();
     while out.len() < limit {
+        let raw = read(from, limit as u32)?;
         let want = limit - out.len();
-        let raw = read(from, want as u32)?;
         if up {
-            out.extend(raw.iter().filter_map(&draw));
+            out.extend(raw.iter().filter_map(&draw).take(want));
         } else {
-            raw.iter().rev().filter_map(&draw).for_each(|r| out.push_front(r));
+            raw.iter().rev().filter_map(&draw).take(want).for_each(|r| out.push_front(r));
         }
         let edge = if up { raw.last() } else { raw.first() };
         match edge {
-            Some(m) if raw.len() == want => from = Some(m.sort_key().0),
+            Some(m) if raw.len() == limit => from = Some(m.sort_key().0),
             _ => break,
         }
     }
     Ok(out.into())
+}
+
+/// `row` for a chat's own list: what you deleted is not there, as in Teams
+/// (others' stay, as "deleted").
+pub(crate) fn shown(app: &App, m: &Message) -> Option<MessageRow> {
+    row(app, m).filter(|r| !(r.deleted && r.mine))
 }
 
 pub(crate) fn row(app: &App, m: &Message) -> Option<MessageRow> {

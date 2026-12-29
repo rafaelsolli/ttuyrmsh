@@ -1188,31 +1188,35 @@ pub struct Older {
 pub async fn older(h: AppHandle, conv: String, before: u64, limit: u32) -> Result<Older, String> {
     let app = h.state::<App>();
     let limit = limit.clamp(1, 200);
-    let rows = |raw: &[ttuyrmsh_core::chatsvc::Message]| raw.iter().filter_map(|m| crate::row(&app, m)).collect::<Vec<_>>();
+    let rows = |raw: &[ttuyrmsh_core::chatsvc::Message]| raw.iter().filter_map(|m| crate::shown(&app, m)).collect::<Vec<_>>();
     let mut before = before;
     // a page may draw nothing at all (see `drawn`): then on to the next,
     // or the window would ask for the same one again
     for _ in 0..20 {
         let (Some(chain), Ok(b)) = (app.cache.chain(&conv).map_err(err)?, live(&app)) else {
             let read = |b, n| app.cache.messages_before(&conv, b, n);
-            let rows = crate::drawn(limit as usize, false, Some(before), read, |m| crate::row(&app, m)).map_err(err)?;
+            let rows = crate::drawn(limit as usize, false, Some(before), read, |m| crate::shown(&app, m)).map_err(err)?;
             return Ok(Older { more: rows.len() >= limit as usize, rows });
         };
-        let mut raw = Vec::new();
-        let mut more = true;
         if before > chain.floor {
-            raw = app.cache.messages_before(&conv, Some(before), limit).map_err(err)?;
-            raw.retain(|m| m.sort_key().0 >= chain.floor);
+            let read = |b, n| {
+                let mut raw = app.cache.messages_before(&conv, b, n)?;
+                raw.retain(|m| m.sort_key().0 >= chain.floor);
+                Ok(raw)
+            };
+            let rows = crate::drawn(limit as usize, false, Some(before), read, |m| crate::shown(&app, m)).map_err(err)?;
+            if !rows.is_empty() {
+                return Ok(Older { rows, more: true });
+            }
+            before = chain.floor;
         }
-        if raw.is_empty() {
-            let Some(link) = chain.link else { return Ok(Older { rows: Vec::new(), more: false }) };
-            let client = b.client(&app).await.map_err(err)?;
-            let page = client.older_page_tracked(&conv, &link).await.map_err(err)?;
-            more = page.older.is_some();
-            raw = page.messages;
-            raw.retain(|m| m.sort_key().0 < before);
-            resolve(&app, &b, raw.iter().filter_map(|m| m.sender_mri().map(str::to_string)).collect()).await;
-        }
+        let Some(link) = chain.link else { return Ok(Older { rows: Vec::new(), more: false }) };
+        let client = b.client(&app).await.map_err(err)?;
+        let page = client.older_page_tracked(&conv, &link).await.map_err(err)?;
+        let more = page.older.is_some();
+        let mut raw = page.messages;
+        raw.retain(|m| m.sort_key().0 < before);
+        resolve(&app, &b, raw.iter().filter_map(|m| m.sender_mri().map(str::to_string)).collect()).await;
         let rows = rows(&raw);
         if !rows.is_empty() || !more {
             return Ok(Older { rows, more });
@@ -1451,7 +1455,7 @@ pub async fn around(h: AppHandle, conv: String, id: u64, pages: u32) -> Result<V
         let before = app.cache.messages_before(&conv, Some(id + 1), 30).map_err(err)?;
         if before.last().is_some_and(|m| m.sort_key().0 == id) {
             let after = app.cache.messages_after(&conv, id, 30).map_err(err)?;
-            return Ok(before.iter().chain(after.iter()).filter_map(|m| crate::row(&app, m)).collect());
+            return Ok(before.iter().chain(after.iter()).filter_map(|m| crate::shown(&app, m)).collect());
         }
         // not on the disk: Teams' older pages, down the chain
         let chain = app.cache.chain(&conv).map_err(err)?;
