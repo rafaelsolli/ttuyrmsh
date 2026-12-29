@@ -334,6 +334,7 @@ function toggleSec(key, byDefault) {
   secOpen[key] = !isOpenSec(key, byDefault);
   localStorage.setItem("sectionOpen", JSON.stringify(secOpen));
   if (key.startsWith("work:") && typeof drawTasks === "function") return drawTasks();
+  if (key.startsWith("agents:")) return drawAgents(); // agents.js
   if (key.startsWith("mail:") && typeof drawMail === "function") return drawMail();
   drawChats();
 }

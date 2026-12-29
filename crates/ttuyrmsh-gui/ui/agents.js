@@ -20,15 +20,17 @@ function shortDir(dir) {
 }
 
 function agentLine(r) {
-  const li = el("li", "sv ag-row " + r.state);
+  const li = el("li", "chat mail ag-row " + r.state);
   li.row = r;
   const mark = el("span", "ag-mark");
   mark.appendChild(icon((r.from && AGENT_FROM[r.from.kind]) || "terminal-window"));
   const when = el("span", "when", listTime(r.at));
   when.title = dateLabel(r.at);
   const place = r.place === "elsewhere" ? t("in another terminal") : r.place === "background" ? t("in the background") : "";
-  const what = r.state === "ended" ? "" : (r.state === "waiting" && agentWhy(r.why)) || agentSay[r.state]();
-  li.append(mark, el("span", "name", r.name || shortDir(r.dir) || t("New session")), when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
+  const what = r.state === "waiting" ? agentWhy(r.why) : ""; // its section says the state
+  const name = el("span", "name");
+  name.appendChild(el("span", "t", r.name || shortDir(r.dir) || t("New session")));
+  li.append(mark, name, when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
   li.title = [r.from && r.from.title, r.dir].filter(Boolean).join("\n");
   li.addEventListener("click", () => agentOpen(r));
   li.addEventListener("contextmenu", (e) => {
@@ -48,10 +50,12 @@ function agentLine(r) {
 }
 
 function chatLine(c) {
-  const li = el("li", "sv" + (c.claude === 2 ? " unread" : ""));
+  const li = el("li", "chat mail ag-talk" + (c.claude === 2 ? " unread" : ""));
+  const name = el("span", "name");
+  name.appendChild(el("span", "t", c.title));
   const when = el("span", "when", listTime(c.ms));
   when.title = dateLabel(c.ms);
-  li.append(avatar(c.title, c.kind, c.id), el("span", "name", c.title), when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
+  li.append(avatar(c.title, c.kind, c.id), name, when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
   li.addEventListener("click", () => openChat(c.id).catch((e) => toast(String(e))));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -68,8 +72,8 @@ function drawAgents() {
   if ($("agents-pane").hidden) return;
   // the ones that wait for you, else how many are open: also while folded
   const waiting = agentRows.filter((r) => r.state === "waiting").length;
-  $("n-agents").textContent = waiting || agentRows.filter((r) => r.state !== "ended").length || "";
-  $("n-agents").classList.toggle("waits", waiting > 0);
+  const open = agentRows.filter((r) => r.state !== "ended").length;
+  paneCount($("agents-pane").querySelector("h1"), waiting || open, waiting ? t("Waiting for you") : t("Open sessions"), waiting > 0); // panes.js
   $("agents-more").hidden = $("agents-new").hidden = !agentsHere;
   const list = $("agents-list"), top = list.scrollTop;
   list.replaceChildren(...agentItems());
@@ -79,36 +83,45 @@ function drawAgents() {
 
 // the one whose terminal is on screen
 function markAgents() {
-  for (const li of $("agents-list").children)
-    if (li.row) li.classList.toggle("on", panel === "term" && !!termOn && li.row.term === termOn.id);
+  for (const li of $("agents-list").querySelectorAll(".ag-row")) li.classList.toggle("on", panel === "term" && !!termOn && li.row.term === termOn.id);
 }
 
+// a section a state, and one for your chats, each folding as the chats' do;
+// what ended starts folded
 function agentItems() {
   const items = [];
-  const title = (text, n) => {
-    const li = el("li", "agt-title", text);
-    if (n) li.appendChild(el("span", "n", String(n)));
-    items.push(li);
+  const section = (key, name, rows, byDefault, more) => {
+    if (!rows.length) return;
+    const open = isOpenSec(key, byDefault);
+    const head = el("li", "sec" + (open ? "" : " shut"));
+    head.append(icon("caret-down"), el("span", "t", name));
+    if (!open) head.appendChild(el("span", "count", String(rows.length)));
+    head.addEventListener("click", () => {
+      toggleSec(key, byDefault);
+      if (flyKey) fillFly();
+    });
+    items.push(head);
+    if (!open) return;
+    const ul = el("ul", "rows");
+    ul.append(...(more && !endedAll ? rows.slice(0, 5) : rows));
+    if (more && !endedAll && rows.length > 5) {
+      const all = el("li", "agt-more", t("Show {0} more", { 0: rows.length - 5 }));
+      all.addEventListener("click", () => {
+        endedAll = true;
+        drawAgents();
+        if (flyKey) fillFly();
+      });
+      ul.appendChild(all);
+    }
+    const body = el("li", "secbody");
+    body.appendChild(ul);
+    items.push(body);
   };
   for (const state of AGENT_STATES) {
     const rows = agentRows.filter((r) => r.state === state).sort((a, b) => b.at - a.at);
-    if (!rows.length) continue;
-    // each open one says its own state: the block is short
-    if (state === "ended") title(agentSay[state](), rows.length);
-    const shown = state === "ended" && !endedAll ? rows.slice(0, 5) : rows;
-    items.push(...shown.map(agentLine));
-    if (shown.length < rows.length) {
-      const more = el("li", "agt-more", t("Show {0} more", { 0: rows.length - shown.length }));
-      more.addEventListener("click", () => {
-        endedAll = true;
-        drawAgents();
-      });
-      items.push(more);
-    }
+    section("agents:" + state, agentSay[state](), rows.map(agentLine), state !== "ended", state === "ended");
   }
-  const talks = agentTalks();
-  if (talks.length) title(t("In your chats"), talks.length);
-  items.push(...talks.map(chatLine));
+  section("agents:chats", t("In your chats"), agentTalks().map(chatLine), true);
   if (!items.length) items.push(el("li", "nothing", t("No session yet: + starts one.")));
   return items;
 }

@@ -164,6 +164,8 @@ async function loadAgenda(force) {
   agenda.loading = false;
   if (BENCH) report(`agenda drawn: ${agenda.events.length} events, ${agenda.events.filter((e) => e.recurring).length} recurring, ${agenda.events.reduce((n, e) => n + e.guests.length, 0)} guests, ${agenda.events.filter((e) => e.all_day).length} all day`);
   if (agenda.detail) agenda.detail = agenda.events.find((e) => e.id === agenda.detail.id) || null;
+  const title = document.querySelector("#agenda-body .ag-head h2.folds");
+  if (title) countAgenda(title);
   if (again && !agenda.detail) tickAgenda();
   else drawAgenda();
 }
@@ -300,6 +302,13 @@ FLY.ev = (key) => {
   return [card];
 };
 
+// invitations to come with no answer yet (not a note of your own); a
+// series, once
+function countAgenda(title) {
+  const ask = agenda.events.filter((e) => ["none", "notResponded"].includes(e.response) && !e.cancelled && (e.guests.length || e.join_url) && e.end_ms > Date.now());
+  paneCount(title, new Set(ask.map((e) => (e.recurring ? `${e.organizer}\n${e.subject}` : evKey(e)))).size, t("Invitations with no answer")); // panes.js
+}
+
 function drawAgenda() {
   if (!agenda.open) {
     const head = el("div", "ag-head");
@@ -347,6 +356,7 @@ function drawAgenda() {
   nav.append(more, find, btn("plus", t("New meeting"), () => newMeeting()));
   const title = el("h2", null, t("Agenda"));
   head.append(foldButton("cal", title), title, nav);
+  countAgenda(title);
   // the search box, under the head
   let findBox = null;
   if (agenda.find !== null) {

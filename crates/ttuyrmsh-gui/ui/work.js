@@ -110,13 +110,19 @@ function workSections() {
   });
 }
 
+const WORK_DONE = new Set(["done", "merged", "closed"]);
+
 // the lists under the calendar, each folding as a chat section does
 function drawTasks() {
   const lists = workSections();
   const any = workShown();
   $("tasks").hidden = !any && !["jira", "github"].some((s) => workHas[s] && featureOn(s));
   $("tasks").classList.toggle("no-lists", !any); // its + stays in sight
-  $("tasks").querySelector("h2").textContent = t("Tasks");
+  const title = $("tasks").querySelector("h2");
+  title.textContent = t("Tasks");
+  // each once, though in more than one list
+  const open = new Set(workShownLists().flatMap((l) => ((workRows.get(l.id) || {}).rows || []).filter((r) => !WORK_DONE.has(r.state)).map((r) => r.key)));
+  paneCount(title, open.size, t("Open tasks in your lists")); // panes.js
   for (const b of $("tasks-chips").children) b.classList.toggle("on", workView.only[b.dataset.f]);
   if (!lists.length) return $("work-list").replaceChildren(el("li", "nothing", any ? t("Nothing here") : t("No list yet: + makes one.")));
   const ul = $("work-list");

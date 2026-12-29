@@ -1604,4 +1604,9 @@ DICT.es = {
   "Folder (empty: the project's, asked once)": "Carpeta (vacía: la del proyecto, se pregunta una vez)",
   "Show me the request before it goes": "Mostrarme la petición antes de enviarla",
   "An action has a name, a request and a place to show.": "Una acción tiene nombre, petición y un lugar donde aparecer.",
+  "Unread chats": "Chats sin leer",
+  "Unread e-mails": "Correos sin leer",
+  "Open tasks in your lists": "Tareas abiertas en tus listas",
+  "Invitations with no answer": "Invitaciones sin respuesta",
+  "Open sessions": "Sesiones abiertas",
 };

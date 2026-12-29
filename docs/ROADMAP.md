@@ -966,6 +966,9 @@ there when the other needs it. Checked items are done in the GUI.
       e-mails, as Music is on the right (2026-12-29): it folds, its line
       drags its height, the narrow column has a button for it. No row in
       Quick views, no column beside the chats
+    - [x] Its sections fold as the chats' do, one a state (2026-12-29). Each
+      block's title has how much waits there: unread chats and e-mails,
+      invitations with no answer, open tasks, sessions that wait for you
     - [ ] Seen only offscreen: a real window's mouse, selection and
       clipboard, Windows and macOS
 

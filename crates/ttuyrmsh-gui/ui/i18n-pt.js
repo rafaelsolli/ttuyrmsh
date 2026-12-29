@@ -1604,4 +1604,9 @@ DICT.pt = {
   "Folder (empty: the project's, asked once)": "Pasta (vazia: a do projeto, perguntada uma vez)",
   "Show me the request before it goes": "Me mostrar o pedido antes de ir",
   "An action has a name, a request and a place to show.": "Uma ação tem nome, pedido e um lugar onde aparecer.",
+  "Unread chats": "Conversas não lidas",
+  "Unread e-mails": "E-mails não lidos",
+  "Open tasks in your lists": "Tarefas abertas nas suas listas",
+  "Invitations with no answer": "Convites sem resposta",
+  "Open sessions": "Sessões abertas",
 };
