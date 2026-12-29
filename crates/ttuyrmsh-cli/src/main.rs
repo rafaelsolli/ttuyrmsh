@@ -1499,6 +1499,7 @@ fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
         "webcam" => Command::Camera(rest.into()),
         "mute-person" if !rest.is_empty() => Command::MutePerson(rest.into()),
         "react" => Command::React(rest.into()),
+        "light" => Command::Light(rest == "on"),
         "show" => Command::Show((!rest.is_empty()).then(|| rest.into())),
         "play" => Command::Play((!rest.is_empty()).then(|| rest.into())),
         "share" => {

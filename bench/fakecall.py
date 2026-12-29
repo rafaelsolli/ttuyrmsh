@@ -133,6 +133,7 @@ say(type="people", people=people)
 say(type="lobby", names=state["lobby"])
 t0 = time.time()
 beat = 0
+light = False
 while True:
     r, _, _ = select.select([sys.stdin], [], [], 0.125)
     if r:
@@ -167,6 +168,8 @@ while True:
             say(type="screen", on=True)
         elif devices(word):
             pass
+        elif word.startswith("light "):
+            light = word == "light on"
         elif word == "admit" and state["lobby"]:
             say(type="step", text="letting Mia Reis in")
             state["lobby"] = []
@@ -176,7 +179,7 @@ while True:
     t = time.time() - t0
     if crowd:
         beat += 1
-        if desk and beat % 2:
+        if desk and (beat % 4 == 1 if light else beat % 2):
             say(type="picture", line="20", jpeg=desk[beat // 2 % 4])
         if os.environ.get("FAKECALL_ROSTER"):
             if beat % 2:
@@ -185,7 +188,7 @@ while True:
                 people[-1]["muted"] = not people[-1].get("muted")
                 say(type="people", people=people)
         for i, p in enumerate(people):
-            if p["line"]:
+            if p["line"] and not (light and (beat + i) % 3):
                 picture(p["line"], 360, 202, t + i, (40 + i * 18, 70, 150 - i * 10), (90, 40 + i * 14, 110), p["name"])
         if state["camera"]:
             picture("me", 480, 270, -t, (30, 90, 60), (20, 40, 30), "you")

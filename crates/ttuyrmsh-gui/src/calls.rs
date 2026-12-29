@@ -306,7 +306,7 @@ pub fn call_decline(ring: u64) -> Result<(), String> {
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
     let word = what.split(' ').next().unwrap_or_default();
-    let says_what = ["look", "microphone", "speaker", "webcam", "share", "mute-person", "react"].contains(&word) && !what.contains(['\n', '\r']);
+    let says_what = ["look", "microphone", "speaker", "webcam", "share", "mute-person", "react", "light"].contains(&word) && !what.contains(['\n', '\r']);
     if !says_what && !["mute", "sound", "hand", "camera", "screen", "devices", "admit", "hangup", "show", "play"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }

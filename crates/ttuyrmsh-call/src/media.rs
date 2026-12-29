@@ -986,6 +986,9 @@ pub mod video {
     /// One tile among many: smaller and rarer, so nine cost about what four do.
     const CROWD_EVERY: Duration = Duration::from_millis(160);
     const CROWD_WIDTH: u32 = 360;
+    /// A light call: every camera, and a screen, this rarely.
+    const LIGHT_EVERY: Duration = Duration::from_millis(330);
+    const LIGHT_SCREEN_EVERY: Duration = Duration::from_millis(500);
     /// The camera looked at: sharper.
     const LOOK_WIDTH: u32 = 960;
 
@@ -1001,11 +1004,16 @@ pub mod video {
         big: Mutex<std::collections::HashSet<String>>,
         /// the others' cameras: how many come in, and the line looked at
         cameras: Mutex<(usize, Option<String>)>,
+        light: std::sync::atomic::AtomicBool,
     }
 
     impl Pictures {
         pub fn new(sink: Sink) -> Self {
-            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()), cameras: Mutex::new((0, None)) }
+            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()), cameras: Mutex::new((0, None)), light: Default::default() }
+        }
+
+        pub fn light(&self, on: bool) {
+            self.light.store(on, std::sync::atomic::Ordering::Relaxed);
         }
 
         /// How many cameras come in, and which line is the big one.
@@ -1015,15 +1023,17 @@ pub mod video {
 
         /// How often, and how wide, a line's pictures go.
         pub(super) fn pace(&self, line: &str) -> (Duration, u32) {
+            let light = self.light.load(std::sync::atomic::Ordering::Relaxed);
             if self.big.lock().unwrap_or_else(|e| e.into_inner()).contains(line) {
-                return (Duration::from_millis(250), 1600);
+                return (if light { LIGHT_SCREEN_EVERY } else { Duration::from_millis(250) }, 1600);
             }
             let cameras = self.cameras.lock().unwrap_or_else(|e| e.into_inner());
-            match &*cameras {
+            let (every, width) = match &*cameras {
                 (_, Some(look)) if look == line => (PICTURES_EVERY, LOOK_WIDTH),
                 (many, _) if *many > 4 => (CROWD_EVERY, CROWD_WIDTH),
                 _ => (PICTURES_EVERY, PICTURE_WIDTH),
-            }
+            };
+            (if light { LIGHT_EVERY } else { every }, width)
         }
 
         pub fn big(&self, line: &str) {

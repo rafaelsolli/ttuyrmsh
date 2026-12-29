@@ -407,13 +407,17 @@ pub enum Detail {
 
 /// Asks for someone's camera (`source`, from the roster) on one of our
 /// video lines, or for none: the call leg's applyChannelParameters, as
-/// rusty-teams found it (MIT).
-pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64, detail: Detail) -> Value {
-    let (fs, mbps, fps) = match detail {
-        Detail::Small => (920, 27_600, 3000),
-        Detail::Big => (3600, 108_000, 3000),
-        Detail::Screen => (8160, 135_000, 1500),
+/// rusty-teams found it (MIT). `light`: 7.5 a second, a computer with less
+/// to decode.
+pub fn video_request_body(mid: &str, stream_id: u32, source: Option<u32>, sequence: u64, detail: Detail, light: bool) -> Value {
+    let (fs, fps) = match detail {
+        Detail::Small => (920, 3000),
+        Detail::Big => (3600, 3000),
+        Detail::Screen => (8160, 1500),
     };
+    let fps = if light { 750 } else { fps };
+    // blocks a second; a screen's is over what its size makes, as the web client's
+    let mbps = if detail == Detail::Screen { 9 * fps * 10 } else { fs * fps / 100 };
     let control = json!({
         "controlVideoStreaming": {
             "sequenceNumber": sequence,
@@ -949,6 +953,21 @@ mod tests {
         .unwrap();
         assert_eq!((r.sdp.as_str(), r.new_peer, r.links["mediaAnswer"].as_str()), ("v=0", true, "https://cc.skype.com/a"));
         assert!(Renegotiation::from_body(&json!({ "x": {} })).is_none());
+    }
+
+    #[test]
+    fn a_light_call_asks_for_fewer_pictures() {
+        let ask = |detail, light| {
+            let body = video_request_body("3", 7, Some(9), 1, detail, light);
+            let control: Value = serde_json::from_str(body["applyChannelParameters"]["multiChannelParameter"]["mediaParameter"].as_str().unwrap()).unwrap();
+            let p = control["controlVideoStreaming"]["controlInfo"]["fmtParams"][0].clone();
+            (p["max-fs"].as_u64().unwrap(), p["max-mbps"].as_u64().unwrap(), p["max-fps"].as_u64().unwrap())
+        };
+        assert_eq!(ask(Detail::Small, false), (920, 27_600, 3000));
+        assert_eq!(ask(Detail::Big, false), (3600, 108_000, 3000));
+        assert_eq!(ask(Detail::Screen, false), (8160, 135_000, 1500));
+        assert_eq!(ask(Detail::Small, true), (920, 6_900, 750));
+        assert_eq!(ask(Detail::Screen, true), (8160, 67_500, 750));
     }
 
     #[test]

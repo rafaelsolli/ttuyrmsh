@@ -13,6 +13,8 @@ let callMenuFor = ""; // whose arrow was clicked, until its devices come
 let callOn = null; // { title, since, step, muted, silent, hand, camera, lobby: [], people: [], speaking: [], focus }
 let callCan = false;
 if (LIVE) invoke("call_available").then((v) => ((callCan = v), drawCallButton())).catch(() => {});
+// Settings > Calendar: fewer pictures a second
+const callLight = () => PREF.get("callLight", "0") === "1";
 const callInApp = () => callCan && PREF.get("callInApp", "1") === "1";
 
 // what: a join link, or a meeting chat's id; title: what the pane says
@@ -468,7 +470,7 @@ function drawPeopleSoon() {
 // The pictures are fetched, not sent to us: the newest of each tile in
 // sight, all together, and the next ones only once these are drawn. Slower
 // while you type, which this same thread has to draw too.
-const PICTURES_GAP = 150, PICTURES_TYPING = 400;
+const PICTURES_GAP = 150, PICTURES_LIGHT = 320, PICTURES_TYPING = 400;
 let picturesAt = 0, picturesBusy = false, picturesMore = false, typedAt = -1e9;
 document.addEventListener("beforeinput", () => (typedAt = performance.now()), true);
 const picturesDrawn = () => new Promise((go) => {
@@ -482,7 +484,7 @@ async function takePictures() {
   picturesBusy = true;
   try {
     while (picturesMore && callOn && !document.hidden) {
-      const gap = performance.now() - typedAt < 1500 ? PICTURES_TYPING : PICTURES_GAP;
+      const gap = performance.now() - typedAt < 1500 ? PICTURES_TYPING : callLight() ? PICTURES_LIGHT : PICTURES_GAP;
       const wait = picturesAt + gap - performance.now();
       if (wait > 0) await new Promise((go) => setTimeout(go, wait));
       picturesMore = false;
@@ -565,6 +567,7 @@ function callPicked() {
     const id = PREF.get(key, "");
     if (id) callSend(what + " " + id);
   }
+  if (callLight()) callSend("light on");
 }
 
 for (const [id, title] of [["call-cam", t("Choose the camera")], ["call-share", t("Choose what to share")], ["call-mic", t("Choose the microphone")], ["call-sound", t("Choose the speaker")]]) {

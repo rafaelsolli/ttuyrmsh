@@ -13,6 +13,7 @@ mod people;
 pub mod sdp;
 pub mod signal;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -125,6 +126,8 @@ pub enum Command {
     /// whose camera is shown big (their mri), or nobody's: it comes sharper,
     /// and in a crowd it always has a line
     Look(Option<String>),
+    /// fewer pictures a second, asked for and shown: less work for the computer
+    Light(bool),
     /// hear the call or not; the others notice nothing
     ToggleSound,
     /// turn someone's microphone off (their mri)
@@ -607,6 +610,9 @@ async fn run(
     let mut ask_at: Option<String> = None;
     let mut asks: u64 = 0;
     let mut look: Option<String> = None;
+    // a light call; and it changed: the lines are asked for again
+    let light = AtomicBool::new(false);
+    let (again, share_again) = (AtomicBool::new(false), AtomicBool::new(false));
     let pictures = media.pictures();
     let mut ask_cameras = |cameras: &std::collections::BTreeMap<String, u32>, slots: &[(String, u32)], look: Option<&str>, asked: &mut Vec<Option<Asked>>, ask_at: &Option<String>| {
         let Some(url) = ask_at else { return };
@@ -617,14 +623,15 @@ async fn run(
             let line = slots.iter().zip(&wants).find(|(_, w)| w.is_some_and(|(s, _)| Some(&s) == looked)).map(|((mid, _), _)| mid.clone());
             p.cameras(wants.iter().flatten().count(), line);
         }
+        let again = again.swap(false, Ordering::Relaxed);
         for (((mid, stream), had), want) in slots.iter().zip(asked.iter_mut()).zip(wants) {
-            if want == *had {
+            if want == *had && !(again && want.is_some()) {
                 continue;
             }
             *had = want;
             asks += 1;
             log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for a camera" } else { "asks for none" }));
-            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want.map(|(s, _)| s), asks, want.map_or(signal::Detail::Small, |(_, d)| d)));
+            let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want.map(|(s, _)| s), asks, want.map_or(signal::Detail::Small, |(_, d)| d), light.load(Ordering::Relaxed)));
             tokio::spawn(async move {
                 let _ = signaling.post("asking for a camera", &url, Some(&body)).await;
             });
@@ -759,13 +766,14 @@ async fn run(
     let mut ask_share = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &mut Option<u32>, ask_at: &Option<String>| {
         let (Some(url), Some((mid, stream))) = (ask_at, slot) else { return };
         let want = shares.values().next().copied();
-        if want == *asked {
+        let again = share_again.swap(false, Ordering::Relaxed);
+        if want == *asked && !(again && want.is_some()) {
             return;
         }
         *asked = want;
         share_asks += 1;
         log.line(&format!("video: line {mid} {}", if want.is_some() { "asks for the shared screen" } else { "asks for no screen" }));
-        let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, share_asks, signal::Detail::Screen));
+        let (signaling, url, body) = (signaling.clone(), url.clone(), signal::video_request_body(mid, *stream, want, share_asks, signal::Detail::Screen, light.load(Ordering::Relaxed)));
         tokio::spawn(async move {
             let _ = signaling.post("asking for the shared screen", &url, Some(&body)).await;
         });
@@ -1006,6 +1014,21 @@ async fn run(
                     }
                     let shown = share_shown(&shares, &share_slot, &share_asked);
                     tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown);
+                }
+                Command::Light(on) => {
+                    if light.swap(on, Ordering::Relaxed) != on {
+                        log.line(if on { "a light call: fewer pictures" } else { "no longer a light call" });
+                        if let Some(p) = &pictures {
+                            p.light(on);
+                        }
+                        // in a 1:1 how many come is the other side's to say
+                        if !media.direct() {
+                            again.store(true, Ordering::Relaxed);
+                            share_again.store(true, Ordering::Relaxed);
+                            ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
+                            ask_share(&shares, &share_slot, &mut share_asked, &ask_at);
+                        }
+                    }
                 }
                 Command::ToggleSound => {
                     silent = !silent;

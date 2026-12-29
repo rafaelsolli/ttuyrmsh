@@ -919,6 +919,8 @@ DICT.es = {
   "Let in": "Admitir",
   "Microphone": "Micrófono",
   "Join meetings here": "Unirse a las reuniones aquí",
+  "Lighter calls": "Llamadas más ligeras",
+  "Cameras move about three times a second, and a shared screen twice. For many cameras, or a computer that slows down in calls.": "Las cámaras se mueven unas tres veces por segundo, y una pantalla compartida, dos. Para muchas cámaras, o un equipo que se vuelve lento en las llamadas.",
   "In the right column, your camera off until you turn it on. Off: Join opens Teams in the browser.": "En la columna derecha, la cámara apagada hasta que la actives. Desactivado: Unirse abre Teams en el navegador.",
   "No API key: Claude runs with the claude program's own login.": "Sin clave de API: Claude usa el inicio de sesión del propio programa claude.",
   "No API key, and the claude program isn't installed: Claude's features won't answer.": "Sin clave de API, y el programa claude no está instalado: las funciones de Claude no responderán.",
