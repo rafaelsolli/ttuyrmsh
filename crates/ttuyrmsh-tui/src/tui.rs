@@ -247,6 +247,8 @@ enum Msg {
         result: Result<()>,
     },
     Names(Names),
+    /// who is in the groups without a name: what was asked, what came
+    Rosters(Vec<(String, u64)>, Vec<(String, ttuyrmsh_core::profiles::Roster)>),
     /// the organization's people for a mention being typed: (query, found)
     People(String, Result<Vec<(String, String)>>),
     /// a new group was made for its first message: (placeholder id, real id)
@@ -454,6 +456,8 @@ struct App {
     names_pending: bool,
     /// names asked for while a lookup ran: looked up when it ends
     names_queued: HashSet<String>,
+    /// groups without a name whose people were asked for (id, `rosterVersion`)
+    groups_asked: HashSet<(String, u64)>,
     filter: String,
     list_state: ListState,
 
@@ -948,6 +952,7 @@ pub async fn run(http: Client, notify: bool, mouse: bool, stats: bool, backfill:
         names: Names::load(),
         names_pending: false,
         names_queued: HashSet::new(),
+        groups_asked: HashSet::new(),
         filter: String::new(),
         list_state: ListState::default(),
         open: None,
@@ -1196,6 +1201,23 @@ impl App {
             .filter_map(|c| c.other_member(&self.me))
             .collect();
         self.resolve_mris(wanted);
+        self.resolve_groups();
+    }
+
+    /// Who is in the groups without a name: their titles.
+    fn resolve_groups(&mut self) {
+        let stale: Vec<(String, u64)> = self.names.stale_groups(&self.convs).into_iter().filter(|g| self.groups_asked.insert(g.clone())).collect();
+        if stale.is_empty() {
+            return;
+        }
+        let (b, tx) = (self.backend.clone(), self.tx.clone());
+        tokio::spawn(async move {
+            let found = match b.client().await {
+                Ok(c) => c.rosters(stale.clone()).await,
+                Err(_) => Vec::new(),
+            };
+            let _ = tx.send(Msg::Rosters(stale, found));
+        });
     }
 
     fn resolve_mris(&mut self, wanted: Vec<String>) {
@@ -1618,10 +1640,21 @@ impl App {
                     merge(h, vec![*old]);
                 }
             }
-            Msg::Names(mut n) => {
-                // nicknames set while they were looked up stay
-                n.set_nicks(self.names.nicks().clone());
-                self.names = n;
+            Msg::Rosters(asked, found) => {
+                // none came: no connection, asked again with the next list
+                if found.is_empty() {
+                    asked.iter().for_each(|g| {
+                        self.groups_asked.remove(g);
+                    });
+                    return;
+                }
+                let people = found.iter().flat_map(|(_, r)| r.members.clone()).collect();
+                self.names.set_rosters(found);
+                let _ = self.names.save_rosters();
+                self.resolve_mris(people);
+            }
+            Msg::Names(n) => {
+                self.names.learn(n);
                 self.names_pending = false;
                 let queued: Vec<String> = self.names_queued.drain().collect();
                 self.resolve_mris(queued);
@@ -1703,6 +1736,7 @@ impl App {
         if new_people {
             self.resolve_names();
         }
+        self.resolve_groups();
     }
 
     // ---------- keys ----------

@@ -1058,6 +1058,7 @@ async fn list_chats(h: &AppHandle, app: &App, b: &Backend) -> Result<()> {
         [c.other_member(&app.me), last]
     });
     resolve(app, b, people.flatten().collect()).await;
+    groups(app, b, &convs).await;
     app.cache.set_meta(LISTED, "1")?;
     let _ = h.emit("synced", Synced { chats: chat_rows(app)?, messages: Vec::new() });
     Ok(())
@@ -1069,6 +1070,9 @@ async fn sync(h: AppHandle, b: Arc<Backend>) {
     let saved = app.cache.meta(SYNC_CURSOR).ok().flatten().and_then(|v| v.parse::<u64>().ok());
     let mut sync = ChatSync::new(saved.map_or(now, |c| c.clamp(now - CATCH_UP_MS, now)));
     let mut list = needs_list(app.cache.meta(LISTED).ok().flatten().is_some(), saved, now);
+    // the people of the groups without a name, once: the cache's list is
+    // not read again when it is recent
+    let mut unread_groups = true;
     // the bell's stream, as last seen: it comes with the chats
     let mut feed = None;
     loop {
@@ -1081,6 +1085,18 @@ async fn sync(h: AppHandle, b: Arc<Backend>) {
         };
         let failed = match tick.await {
             Ok(events) => {
+                if std::mem::take(&mut unread_groups) {
+                    let (h, b) = (h.clone(), b.clone());
+                    tauri::async_runtime::spawn(async move {
+                        let app = h.state::<App>();
+                        let convs = app.cache.conversations(crate::CHATS).unwrap_or_default();
+                        if groups(&app, &b, &convs).await {
+                            if let Ok(chats) = chat_rows(&app) {
+                                let _ = h.emit("synced", Synced { chats, messages: Vec::new() });
+                            }
+                        }
+                    });
+                }
                 let _ = app.cache.set_meta(SYNC_CURSOR, &sync.cursor_ms().to_string());
                 if !events.is_empty() {
                     deliver(&h, &app, &b, events).await;
@@ -1119,8 +1135,28 @@ async fn sync(h: AppHandle, b: Arc<Backend>) {
     }
 }
 
-/// Names for new people first (a new 1:1 would be "(1:1)"), then one event
-/// with the list and the messages.
+/// Who is in the groups of `convs` without a name, which their titles are
+/// made of, when not known or changed; true if any was read.
+async fn groups(app: &App, b: &Backend, convs: &[ttuyrmsh_core::chatsvc::Conversation]) -> bool {
+    let stale = app.names.read().map(|n| n.stale_groups(convs)).unwrap_or_default();
+    if stale.is_empty() {
+        return false;
+    }
+    let Ok(client) = b.client(app).await else { return false };
+    let found = client.rosters(stale).await;
+    if found.is_empty() {
+        return false;
+    }
+    resolve(app, b, found.iter().flat_map(|(_, r)| r.members.clone()).collect()).await;
+    if let Ok(mut n) = app.names.write() {
+        n.set_rosters(found);
+        if let Err(e) = n.save_rosters() {
+            eprintln!("ttuyrmsh-gui: groups: {e:#}");
+        }
+    }
+    true
+}
+
 /// Names for the people (MRIs) not known yet.
 pub(crate) async fn resolve(app: &App, b: &Backend, mris: Vec<String>) {
     let mut wanted: Vec<String> = mris.into_iter().filter(|m| app.names.read().is_ok_and(|n| n.real(m).is_none())).collect();
@@ -1133,7 +1169,7 @@ pub(crate) async fn resolve(app: &App, b: &Backend, mris: Vec<String>) {
     let s = b.session.lock().await.clone();
     if names.resolve(&b.http, &s, wanted).await.is_ok() {
         if let Ok(mut n) = app.names.write() {
-            *n = names;
+            n.learn(names);
         }
     }
 }
@@ -1179,6 +1215,8 @@ pub async fn older(h: AppHandle, conv: String, before: u64, limit: u32) -> Resul
     Ok(Older { rows: rows(&raw), more })
 }
 
+/// Names for new people first (a new 1:1 would be "(1:1)"), then one event
+/// with the list and the messages.
 async fn deliver(h: &AppHandle, app: &App, b: &Backend, events: Vec<Event>) {
     let wanted: Vec<String> = events
         .iter()
@@ -1193,6 +1231,8 @@ async fn deliver(h: &AppHandle, app: &App, b: &Backend, events: Vec<Event>) {
         .flatten()
         .collect();
     resolve(app, b, wanted).await;
+    let convs: Vec<_> = events.iter().map(|e| e.conversation().clone()).collect();
+    groups(app, b, &convs).await;
     let messages = events
         .into_iter()
         .filter_map(|e| {
@@ -1374,7 +1414,7 @@ pub async fn chat_info(h: AppHandle, conv: String) -> Result<ChatInfo, String> {
         let s = b.session.lock().await.clone();
         if names.resolve(&b.http, &s, missing).await.is_ok() {
             if let Ok(mut n) = app.names.write() {
-                *n = names;
+                n.learn(names);
             }
         }
     }

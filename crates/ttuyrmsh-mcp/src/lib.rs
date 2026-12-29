@@ -495,6 +495,8 @@ impl Server {
         if !wanted.is_empty() {
             let _ = self.names.resolve(&self.http, &self.session, wanted.into_iter()).await;
         }
+        let client = self.client().await?;
+        let _ = self.names.resolve_groups(&self.http, &self.session, &client, &convs).await;
         Ok(convs)
     }
 

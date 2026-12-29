@@ -255,6 +255,7 @@ body.previews .chat .prev { display: block; }
 .conv-head #conv-avatar { width: 32px; height: 32px; margin-right: 8px; }
 .conv-head h2 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conv-head .conv-sub { display: none; }
+.conv-head #conv-rename { flex: none; margin-left: 2px; }
 .tabs { display: flex; gap: 0; margin-left: 10px; align-self: stretch; }
 .tab { position: relative; display: flex; align-items: center; margin: 0 2px; padding: 0 6px; font-size: 14px; color: var(--fg-icon); cursor: pointer; }
 .tab:hover { color: var(--fg); }

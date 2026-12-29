@@ -87,6 +87,10 @@ pub(crate) struct ChatRow {
     tags: Vec<String>,
     /// Teams' own title, without a nickname (the filter finds both)
     real: String,
+    /// the name a group was given, for everyone; None: called by its people
+    topic: Option<String>,
+    /// your nickname for it (`key`)
+    nick: Option<String>,
     /// Teams' Hide: listed only when looked for
     hidden: bool,
     /// your read marker (ms): the "new messages" line goes after it
@@ -297,6 +301,8 @@ fn chat_rows(app: &App) -> anyhow::Result<Vec<ChatRow>> {
                 }
             }
             Some(ChatRow {
+                topic: c.topic().map(str::to_string),
+                nick: names.nick(&c.id).or_else(|| names.nick(&key)).map(str::to_string),
                 key,
                 tags,
                 real: c.real_title(&app.me, &names),

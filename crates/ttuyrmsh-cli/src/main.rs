@@ -833,6 +833,7 @@ async fn chats(http: &Client, all: bool, limit: usize) -> Result<()> {
     if let Err(e) = names.resolve(http, &s, wanted).await {
         eprintln!("warning: could not fetch names: {e:#}");
     }
+    let _ = names.resolve_groups(http, &s, &client, &convs).await;
 
     let ids: Vec<&str> = convs.iter().map(|c| c.id.as_str()).collect();
     session::write_private(&last_list_path()?, &serde_json::to_vec(&ids)?)?;
@@ -1790,6 +1791,11 @@ async fn watch(http: &Client, interval: u64, since_minutes: u64, notify: bool) -
                 if !wanted.is_empty() {
                     let s = session.lock().await.clone();
                     let _ = names.resolve(http, &s, wanted).await;
+                }
+                let groups: Vec<_> = events.iter().map(|(c, _)| ttuyrmsh_core::chatsvc::Conversation::clone(c)).filter(|c| c.is_unnamed_group()).collect();
+                if !groups.is_empty() {
+                    let s = session.lock().await.clone();
+                    let _ = names.resolve_groups(http, &s, &ChatClient::new(http.clone(), &s), &groups).await;
                 }
                 for (conversation, message) in events {
                     let mine = message.sender_mri() == Some(me.as_str());

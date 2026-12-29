@@ -880,7 +880,8 @@ function chatMenu(c, anchor) {
     "-",
     { icon: c.hidden ? "eye" : "eye-slash", label: c.hidden ? t("Show") : t("Hide"), act: () => chatAct(c, () => { c.hidden = !c.hidden; }, "hide", { conv: c.id, on: !c.hidden }) },
     "-",
-    { icon: "pencil-simple", label: t("Nickname…"), act: () => ownDialog(c, t("Nickname"), t("Only you see it, only here. Empty takes it away."), c.title !== c.real ? c.title : "", "set_nick", "nick") },
+    LIVE && canName(c) && { icon: "pencil-simple", label: t("Group name…"), act: () => nameGroup(c) },
+    { icon: "pencil-line", label: t("Nickname…"), act: () => ownDialog(c, t("Nickname"), t("Only you see it, only here. Empty takes it away."), c.nick || "", "set_nick", "nick") },
     (c.kind === "group" || c.kind === "meeting") && { icon: icons[c.id] || "smiley-sticker", label: t("Icon"), sub: () => iconGrid(c.id) },
     { icon: "hash", label: t("Tags…"), act: () => ownDialog(c, t("Tags"), t("Only here: #tag filters the list. Separate with spaces or commas."), c.tags.map((t) => "#" + t).join(" "), "set_tags", "tags") },
     featureOn("claude") && { icon: "sparkle", label: t("Summarize with Claude"), sub: () => summarizeItems(c) },
@@ -928,10 +929,51 @@ function ownDialog(c, title, hint, value, cmd, field) {
         chats = await invoke(cmd, { key: c.key, [field]: input.value });
         if (current) current = chats.find((x) => x.id === current.id) || current;
         drawChats();
-        if (current && current.id === c.id) $("conv-title").textContent = current.title;
+        if (current && current.id === c.id) headTitle(current);
       } catch (e) {
         toast(t("Couldn't save: {0}", { 0: e }));
       }
+    });
+    setTimeout(() => input.focus(), 0);
+  });
+}
+
+// ---- a group's name, as the pencil by it in Teams: everyone's -------------------
+
+const canName = (c) => c.kind === "group" && !c.fresh;
+function headTitle(c) {
+  $("conv-title").textContent = c.title;
+  $("conv-rename").hidden = !LIVE || !canName(c);
+}
+$("conv-rename").addEventListener("click", () => current && nameGroup(current));
+
+function nameGroup(c) {
+  modal(t("Group name"), (card, close) => {
+    card.appendChild(el("p", "hint", t("Everyone in the group sees it, in Teams too. Empty goes back to the people's names.")));
+    const input = el("input", "field");
+    input.value = c.topic || "";
+    input.placeholder = c.topic ? "" : c.real;
+    card.appendChild(input);
+    const ok = buttons(card, close, t("Save"), async () => {
+      const topic = input.value.trim();
+      if (topic === (c.topic || "")) return;
+      try {
+        await invoke("rename", { conv: c.id, topic });
+        // at once here; without a name, the people's come with the next sync
+        const now = chats.find((x) => x.id === c.id);
+        if (now && topic) {
+          now.topic = now.real = topic;
+          if (!now.nick) now.title = topic;
+          drawChats();
+          if (current && current.id === c.id) headTitle(now);
+        }
+        toast(t("Renamed"));
+      } catch (e) {
+        toast(t("Couldn't save: {0}", { 0: e }));
+      }
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) ok.click();
     });
     setTimeout(() => input.focus(), 0);
   });
@@ -1046,7 +1088,7 @@ async function openChat(id) {
   }
   $("empty").hidden = true;
   $("conv").hidden = false;
-  $("conv-title").textContent = c.title;
+  headTitle(c);
   drawSub(c);
   headAvatar(c);
   $("msgs").replaceChildren();
@@ -2709,20 +2751,7 @@ function membersDialog(c, anchor = $("people-btn")) {
         toast(t("Added {0}", { 0: picked.map((p) => p.name).join(", ") }));
       }) },
       ...(hasPicture(c) ? [{ icon: "camera", label: t("Change picture"), act: () => groupPicture(c) }] : []),
-      { icon: "pencil-simple", label: t("Rename"), act: () => modal(t("Rename the group"), (card2, close2) => {
-        const input = el("input", "field");
-        input.value = c.real !== c.title ? "" : c.title;
-        card2.appendChild(input);
-        buttons(card2, close2, t("Save"), async () => {
-          try {
-            await invoke("rename", { conv: c.id, topic: input.value });
-            toast(t("Renamed"));
-          } catch (e) {
-            toast(String(e));
-          }
-        });
-        setTimeout(() => input.focus(), 0);
-      }) },
+      { icon: "pencil-simple", label: t("Group name…"), act: () => nameGroup(c) },
       { icon: "sign-out", label: t("Leave"), act: () => confirmDialog(t("Leave the group? You stop getting its messages."), t("Leave"), async () => {
         try {
           await invoke("leave", { conv: c.id });
@@ -4656,6 +4685,7 @@ listen("synced", ({ payload }) => {
   if (typeof drawBell === "function") drawBell();
   drawChats();
   if (!current) return;
+  headTitle(current); // renamed, or its people changed
   const here = payload.messages.filter((m) => m.conv === current.id);
   if (!here.length) return;
   const box = $("messages");

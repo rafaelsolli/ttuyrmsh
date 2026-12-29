@@ -12,6 +12,10 @@ use crate::session::Session;
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 /// The "chat with yourself" (Notes) conversation.
 pub const NOTES_ID: &str = "48:notes";
+/// People a nameless group's title names before "+N".
+const TITLE_PEOPLE: usize = 3;
+/// Groups whose people are read at once.
+const ROSTERS_AT_ONCE: usize = 6;
 const TARGET_TYPES: &str = "Passport|Skype|Lync|Thread|PSTN|Agent";
 
 pub fn new_client_message_id() -> String {
@@ -274,6 +278,41 @@ impl Conversation {
         self.tp("topic").filter(|t| !t.is_empty())
     }
 
+    /// A group chat nobody named: called by its people.
+    pub fn is_unnamed_group(&self) -> bool {
+        self.kind() == ConversationKind::Group && self.id.ends_with("@thread.v2") && self.topic().is_none()
+    }
+
+    /// Changes when someone comes into the group or goes.
+    pub fn roster_version(&self) -> u64 {
+        let v = &self.thread_properties["rosterVersion"];
+        v.as_u64().or_else(|| v.as_str()?.parse().ok()).unwrap_or(0)
+    }
+
+    /// "Ana, Bia": the first names of a nameless group's other people, as
+    /// Teams calls it. None while they are not known.
+    fn people_title<'a>(&self, me: &str, names: &'a Names, call: impl Fn(&'a str) -> Option<String>) -> Option<String> {
+        if !self.is_unnamed_group() {
+            return None;
+        }
+        let mut people: Vec<(&str, &str)> =
+            names.roster(&self.id)?.iter().filter(|m| *m != me).filter_map(|m| Some((names.real(m)?, m.as_str()))).collect();
+        people.sort();
+        // someone and you: their whole name
+        if let [(name, mri)] = people[..] {
+            return Some(call(mri).unwrap_or_else(|| name.to_string()));
+        }
+        let shown = if people.len() > TITLE_PEOPLE + 1 { TITLE_PEOPLE } else { people.len() };
+        let mut parts: Vec<String> = people[..shown]
+            .iter()
+            .map(|(name, mri)| call(mri).unwrap_or_else(|| name.split_whitespace().next().unwrap_or(name).to_string()))
+            .collect();
+        if people.len() > shown {
+            parts.push(format!("+{}", people.len() - shown));
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
     /// For 1:1 chats, the other person's MRI ("8:orgid:<guid>").
     /// The id is "19:<guidA>_<guidB>@unq.gbl.spaces", or the MRI itself.
     pub fn other_member(&self, me: &str) -> Option<String> {
@@ -292,11 +331,15 @@ impl Conversation {
     }
 
     /// Best effort human title: topic, else the other person's name for
-    /// 1:1s; your nickname for the chat (or the other person) first.
+    /// 1:1s and the people's for a group without one; your nickname for the
+    /// chat (or the people) first.
     pub fn title(&self, me: &str, names: &Names) -> String {
         let nick = names.nick(&self.id).or_else(|| self.other_member(me).and_then(|m| names.nick(&m)));
         if let Some(n) = nick {
             return n.to_string();
+        }
+        if let Some(t) = self.people_title(me, names, |m| names.nick(m).map(str::to_string)) {
+            return t;
         }
         self.real_title(me, names)
     }
@@ -313,6 +356,10 @@ impl Conversation {
         if let Some(n) = self.other_member(me).and_then(|m| names.real(&m)) {
             return n.to_string();
         }
+        if let Some(t) = self.people_title(me, names, |_| None) {
+            return t;
+        }
+        // until its people are read
         if let Some(m) = &self.last_message {
             if m.sender_mri() != Some(me) {
                 if let Some(n) = m.imdisplayname.as_deref().filter(|n| !n.is_empty()) {
@@ -890,6 +937,21 @@ impl ChatClient {
             meeting,
             pinned,
         })
+    }
+
+    /// Who is in these groups (`Names::stale_groups`), a few at a time;
+    /// one that cannot be read (you left it) is left out.
+    pub async fn rosters(&self, groups: Vec<(String, u64)>) -> Vec<(String, crate::profiles::Roster)> {
+        use futures_util::StreamExt;
+        futures_util::stream::iter(groups)
+            .map(|(id, version)| async move {
+                let members = self.thread_info(&id).await.ok()?.members;
+                Some((id, crate::profiles::Roster { version, members }))
+            })
+            .buffer_unordered(ROSTERS_AT_ONCE)
+            .filter_map(|r| async move { r })
+            .collect()
+            .await
     }
 
     /// Pins (for everyone) or unpins a message. The thread keeps the whole
@@ -1554,6 +1616,40 @@ mod tests {
         assert_eq!((one.title(me, &names), one.real_title(me, &names)), ("Aninha".into(), "Ana Souza".into()));
         assert_eq!((group.title(me, &names), group.real_title(me, &names)), ("billing".into(), "Billing squad".into()));
         assert_eq!((names.get("8:orgid:bbb"), names.real("8:orgid:bbb")), (Some("Aninha"), Some("Ana Souza")));
+    }
+
+    #[test]
+    fn a_nameless_group_is_called_by_its_people() {
+        use crate::profiles::Roster;
+        let conv = |topic: &str, by: &str, version: u64| -> Conversation {
+            serde_json::from_value(json!({
+                "id": "19:g@thread.v2", "threadProperties": { "topic": topic, "rosterVersion": version },
+                "lastMessage": { "id": "5", "from": format!("https://x/v1/users/ME/contacts/8:orgid:{by}"), "imdisplayname": format!("{by} Someone") }
+            }))
+            .unwrap()
+        };
+        let me = "8:orgid:me";
+        let mut names = Names::default();
+        for (m, n) in [("me", "Mia Prado"), ("c", "Caio Lima"), ("a", "Ana Souza"), ("b", "Bia Rocha"), ("d", "Davi Reis"), ("e", "Eva Luz")] {
+            names.insert(format!("8:orgid:{m}"), n.into());
+        }
+        let people = |ids: &[&str], version| [("19:g@thread.v2".to_string(), Roster { version, members: ids.iter().map(|m| format!("8:orgid:{m}")).collect() })];
+        assert_eq!(names.stale_groups(&[conv("", "a", 7)]), [("19:g@thread.v2".to_string(), 7)]);
+        names.set_rosters(people(&["c", "me", "a"], 7));
+        // whoever spoke last, the same name
+        for by in ["a", "c", "me"] {
+            assert_eq!(conv("", by, 7).title(me, &names), "Ana, Caio");
+        }
+        // read again only when someone came or went; never for one with a name
+        assert!(names.stale_groups(&[conv("", "a", 7), conv("Obra", "a", 8)]).is_empty());
+        assert_eq!(names.stale_groups(&[conv("", "a", 8)]).len(), 1);
+        assert_eq!(conv("Obra", "a", 7).title(me, &names), "Obra");
+        names.set_nicks([("8:orgid:c".to_string(), "Caíto".to_string())].into());
+        assert_eq!((conv("", "a", 7).title(me, &names), conv("", "a", 7).real_title(me, &names)), ("Ana, Caíto".into(), "Ana, Caio".into()));
+        names.set_rosters(people(&["me", "a"], 8));
+        assert_eq!(conv("", "a", 8).title(me, &names), "Ana Souza");
+        names.set_rosters(people(&["me", "a", "b", "c", "d", "e"], 9));
+        assert_eq!(conv("", "a", 9).title(me, &names), "Ana, Bia, Caíto, +2");
     }
 
     #[test]

@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{bail, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::chatsvc::{ChatClient, Conversation};
 use crate::session::{cache_dir, write_private, Session};
 
 #[derive(Default, Clone)]
@@ -14,6 +15,24 @@ pub struct Names {
     map: HashMap<String, String>,
     /// your own nicknames, by MRI or chat id (kept in the cache, not here)
     nicks: HashMap<String, String>,
+    /// who is in the groups without a name, by chat id: their title
+    rosters: HashMap<String, Roster>,
+}
+
+/// The people of a group, and the `rosterVersion` they were read at: it
+/// changes when someone comes in or goes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Roster {
+    pub version: u64,
+    pub members: Vec<String>,
+}
+
+fn rosters_path() -> Result<PathBuf> {
+    Ok(cache_dir()?.join("rosters.json"))
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(p: Result<PathBuf>) -> T {
+    p.ok().and_then(|p| std::fs::read(p).ok()).and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
 }
 
 fn path() -> Result<PathBuf> {
@@ -22,12 +41,7 @@ fn path() -> Result<PathBuf> {
 
 impl Names {
     pub fn load() -> Self {
-        let map = path()
-            .ok()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|d| serde_json::from_slice(&d).ok())
-            .unwrap_or_default();
-        Self { map, nicks: HashMap::new() }
+        Self { map: read_json(path()), nicks: HashMap::new(), rosters: read_json(rosters_path()) }
     }
 
     pub fn save(&self) -> Result<()> {
@@ -59,7 +73,49 @@ impl Names {
 
     /// The same names without the nicknames.
     pub fn without_nicks(&self) -> Names {
-        Names { map: self.map.clone(), nicks: HashMap::new() }
+        Names { map: self.map.clone(), nicks: HashMap::new(), rosters: self.rosters.clone() }
+    }
+
+    /// The names another copy looked up meanwhile; nicknames and groups
+    /// stay as they are here.
+    pub fn learn(&mut self, other: Names) {
+        self.map.extend(other.map);
+    }
+
+    pub fn roster(&self, conv: &str) -> Option<&[String]> {
+        self.rosters.get(conv).map(|r| r.members.as_slice())
+    }
+
+    pub fn set_rosters(&mut self, found: impl IntoIterator<Item = (String, Roster)>) {
+        self.rosters.extend(found);
+    }
+
+    pub fn save_rosters(&self) -> Result<()> {
+        write_private(&rosters_path()?, &serde_json::to_vec(&self.rosters)?)
+    }
+
+    /// The groups without a name whose people are not known, or changed
+    /// since: (chat id, `rosterVersion`), for `ChatClient::rosters`.
+    pub fn stale_groups<'a>(&self, convs: impl IntoIterator<Item = &'a Conversation>) -> Vec<(String, u64)> {
+        convs
+            .into_iter()
+            .filter(|c| c.is_unnamed_group())
+            .map(|c| (c.id.clone(), c.roster_version()))
+            .filter(|(id, v)| self.rosters.get(id).is_none_or(|r| r.version != *v))
+            .collect()
+    }
+
+    /// Reads who is in the groups of `convs` without a name, and their
+    /// names: what their titles are made of.
+    pub async fn resolve_groups(&mut self, http: &reqwest::Client, session: &Session, client: &ChatClient, convs: &[Conversation]) -> Result<()> {
+        let found = client.rosters(self.stale_groups(convs)).await;
+        if !found.is_empty() {
+            self.set_rosters(found);
+            self.save_rosters()?;
+        }
+        let people: Vec<String> = convs.iter().filter(|c| c.is_unnamed_group()).filter_map(|c| self.roster(&c.id)).flatten().cloned().collect();
+        self.resolve(http, session, people).await?;
+        Ok(())
     }
 
     /// Every (MRI, name) known.
