@@ -11,8 +11,9 @@ const agentSay = {
 const agentWhy = (why) => ({ "permission prompt": t("asks permission"), "input needed": t("asks you something"), "": "" })[why] ?? why;
 // what it was started from (actions.js)
 const AGENT_FROM = { jira: "kanban", issue: "github-logo", pr: "github-logo", chat: "chat-circle-text", messages: "chat-circle-text", mail: "envelope-simple", mails: "envelope-simple", event: "calendar-blank" };
-const endedOpen = new Set(); // the folders whose ended sessions show
 
+// (one that ended is found by the search, as in `claude --resume`; its
+// folder stays)
 // a session is under its folder; one in a worktree of Claude Code's, under
 // the repository's
 const WORKTREE = /[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+).*$/;
@@ -52,11 +53,6 @@ function agentLine(r) {
       { icon: "terminal-window", label: r.state === "ended" ? t("Take it up again") : r.term ? t("Open") : t("Continue a copy here"), act: () => agentOpen(r, true) },
       { icon: "plus", label: t("New session in this folder"), act: () => agentIn(agentFolder(r.dir)) },
       r.term && { icon: "stop", label: t("End this session"), act: () => agentEnd(terms.get(r.term) || { id: r.term }) },
-      r.state === "ended" && !r.past && { icon: "trash", label: t("Take it off the list"), act: () => {
-        agentRows = agentRows.filter((x) => x !== r);
-        drawAgents();
-        invoke("agent_forget", { id: r.id }).catch((err) => toast(String(err)));
-      } },
     ].filter(Boolean), { x: e.clientX, y: e.clientY });
   });
   return li;
@@ -161,23 +157,13 @@ function folderSections(sessions, more, found) {
   return dirs.flatMap((d) => {
     const all = by.get(d);
     const open = all.filter((r) => r.state !== "ended").sort((a, b) => AGENT_STATES.indexOf(a.state) - AGENT_STATES.indexOf(b.state) || b.at - a.at);
-    const ended = all.filter((r) => r.state === "ended");
     const menu = (at) => folderMenu(d, all, at);
     return agentSection("agents:" + d, {
       name: name(d), title: d, mark: "folder-simple", count: open.length, waits: open.filter((r) => r.state === "waiting").length, menu,
       buttons: [sectionButton("dots-three", t("More options"), menu), sectionButton("plus", t("New session in this folder"), () => agentIn(d))],
     }, () => {
       const rows = open.map(agentLine);
-      if (found || endedOpen.has(d)) rows.push(...ended.map(agentLine));
-      if (!found && ended.length) {
-        const line = el("li", "agt-more", endedOpen.has(d) ? t("Hide the ended ones") : ended.length === 1 ? t("1 ended") : t("{0} ended", { 0: ended.length }));
-        line.addEventListener("click", () => {
-          endedOpen.has(d) ? endedOpen.delete(d) : endedOpen.add(d);
-          drawAgents();
-          if (flyKey) fillFly();
-        });
-        rows.push(line);
-      }
+      if (found) rows.push(...all.filter((r) => r.state === "ended").map(agentLine));
       if (!rows.length) rows.push(el("li", "nothing", t("No session here: + opens one.")));
       return rows;
     });
