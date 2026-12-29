@@ -120,8 +120,9 @@ function drawTasks() {
   $("tasks").classList.toggle("no-lists", !any); // its + stays in sight
   const title = $("tasks").querySelector("h2");
   title.textContent = t("Tasks");
-  // each once, though in more than one list
-  const open = new Set(workShownLists().flatMap((l) => ((workRows.get(l.id) || {}).rows || []).filter((r) => !WORK_DONE.has(r.state)).map((r) => r.key)));
+  // each once, though in more than one list; not of the lists you left out
+  // (their dialog, sections.js)
+  const open = new Set(workShownLists().filter((l) => !icons["uncounted:work:" + l.id]).flatMap((l) => ((workRows.get(l.id) || {}).rows || []).filter((r) => !WORK_DONE.has(r.state)).map((r) => r.key)));
   paneCount(title, open.size, t("Open tasks in your lists")); // panes.js
   for (const b of $("tasks-chips").children) b.classList.toggle("on", workView.only[b.dataset.f]);
   if (!lists.length) return $("work-list").replaceChildren(el("li", "nothing", any ? t("Nothing here") : t("No list yet: + makes one.")));

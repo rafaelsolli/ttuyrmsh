@@ -1604,7 +1604,6 @@ DICT.es = {
   "Unread chats": "Chats sin leer",
   "Unread e-mails": "Correos sin leer",
   "Open tasks in your lists": "Tareas abiertas en tus listas",
-  "Invitations with no answer": "Invitaciones sin respuesta",
   "Open sessions": "Sesiones abiertas",
   "Find a session, earlier ones too": "Buscar una sesión, también las anteriores",
   "Title, last request, folder or branch": "Título, última petición, carpeta o rama",
@@ -1616,4 +1615,7 @@ DICT.es = {
   "No session here: + opens one.": "Ninguna sesión aquí: + abre una.",
   "Take the folder off the list": "Quitar la carpeta de la lista",
   "Add a folder": "Añadir una carpeta",
+  "Invitations with no answer: click to see only them": "Invitaciones sin respuesta: haz clic para ver solo esas",
+  "No invitation waits for your answer": "Ninguna invitación espera tu respuesta",
+  "Its open tasks count in the number beside Tasks": "Sus tareas abiertas cuentan en el número junto a Tareas",
 };

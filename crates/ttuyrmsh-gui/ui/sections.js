@@ -8,7 +8,7 @@
 //   Outlook    yours* ✓     ✓      -       -     (* your folders, renamed in Outlook)
 //   lists      ✓      ✓     ✓      -       filter, repo, account
 //
-// Icon and color are kept only here (the own table); a Teams section's
+// Icon, color and whether a list counts are kept only here (the own table); a Teams section's
 // name and order go to Teams.
 
 // (the colors and tintHead are in app.js: the list is drawn
@@ -102,7 +102,7 @@ async function sectionDialog(what) {
     let sort = yours ? (fresh ? "custom" : what.sec.sort) : null;
     if (yours) field(t("Sort"), choice([["custom", t("Custom")], ["recent", t("Most recent")]], sort, (v) => (sort = v)));
     // a list's query: whose account, which repository, the filter
-    let account = null, repo = null, filter = null, every = null;
+    let account = null, repo = null, filter = null, every = null, counts = null;
     if (what.kind === "work") {
       account = el("select", "field");
       for (const [v, label] of accounts) account.appendChild(Object.assign(el("option", null, label), { value: v }));
@@ -129,6 +129,12 @@ async function sectionDialog(what) {
       for (const m of WORK_EVERIES) every.appendChild(Object.assign(el("option", null, workEveryLabel(m)), { value: String(m) }));
       every.value = String(l && l.every != null ? l.every : 5);
       field(t("Refresh"), every);
+      const row = el("label", "set-choice sec-counts");
+      counts = el("input");
+      counts.type = "checkbox";
+      counts.checked = !key || !icons["uncounted:" + key];
+      row.append(counts, el("span", null, t("Its open tasks count in the number beside Tasks")));
+      card.appendChild(row);
     }
     const err = el("p", "hint fail");
     err.hidden = true;
@@ -186,6 +192,7 @@ async function sectionDialog(what) {
       const saves = [];
       if ((icons[k] || "") !== pickedIcon) saves.push(setIcon(k, pickedIcon));
       if (secColor(k) !== pickedColor) saves.push(setIcon("color:" + k, pickedColor));
+      if (counts && counts.checked === !!icons["uncounted:" + k]) saves.push(setIcon("uncounted:" + k, counts.checked ? "" : "1"));
       await Promise.all(saves);
       if (what.kind === "work") {
         await loadWork();

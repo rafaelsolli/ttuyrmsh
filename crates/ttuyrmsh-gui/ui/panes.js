@@ -144,12 +144,14 @@ function foldButton(name, title, toggle) {
   return b;
 }
 // how much waits in a block, beside its title (h1, h2), folded or not; none:
-// nothing. `now`: it waits for you to go on
-function paneCount(title, n, hint, now) {
+// nothing. `now`: it waits for you to go on; `click`: what it does, if it does
+function paneCount(title, n, hint, now, click) {
   let b = title.nextElementSibling;
   if (!b || !b.classList.contains("pane-n")) title.after((b = el("b", "pane-n")));
   b.textContent = n ? String(n) : "";
   b.title = n ? hint : "";
   b.classList.toggle("waits", !!now);
+  b.classList.toggle("acts", !!click && n > 0);
+  b.onclick = (n && click) || null;
 }
 for (const n of foldedPanes) document.body.classList.add(n + "-folded");

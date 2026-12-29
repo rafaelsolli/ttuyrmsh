@@ -25,9 +25,54 @@ const agenda = {
 // the list: the days from the one chosen, or, while words are searched,
 // what Outlook found for them
 function drawList(list) {
+  list.classList.toggle("asked", !!agenda.hide.answered);
   if (agenda.find && agenda.found) return drawFound(list);
+  if (agenda.hide.answered) return drawAsked(list);
   list.more = drawDays;
   drawDays(list);
+}
+
+// events with a date over each day's
+function drawByDay(list, items) {
+  let day = null;
+  for (const ev of items) {
+    const d = evDay(ev);
+    if (+d !== day) {
+      day = +d;
+      const head = el("div", "ag-date");
+      head.append(el("b", null, dateText(d, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric", weekday: "short" })));
+      list.appendChild(head);
+    }
+    list.appendChild(eventLine(ev));
+  }
+}
+
+// the invitations to come with no answer yet, as many as the title's number
+// (not a note of your own; a series, by its next one)
+function unanswered() {
+  const seen = new Set();
+  return agenda.events
+    .filter((e) => ["none", "notResponded"].includes(e.response) && !e.cancelled && ((e.guests || []).length || e.join_url) && e.end_ms > Date.now())
+    .sort((a, b) => a.start_ms - b.start_ms)
+    .filter((e) => {
+      const key = e.recurring ? `${e.organizer}\n${e.subject}` : evKey(e);
+      return !seen.has(key) && seen.add(key);
+    });
+}
+function drawAsked(list) {
+  list.more = () => {};
+  const evs = unanswered().filter(agendaShows);
+  if (!evs.length) return list.appendChild(el("p", "nothing", t("No invitation waits for your answer")));
+  drawByDay(list, evs);
+}
+// the number beside the title: only them, and back
+function askedOnly() {
+  const on = agenda.find !== null && agenda.hide.answered;
+  agenda.find = on ? null : agenda.find || "";
+  agenda.hide = on ? {} : { answered: true };
+  agenda.found = null;
+  foldPane("cal", false);
+  drawAgenda();
 }
 
 // a search's finds from a year back to half a year ahead: what is coming
@@ -42,17 +87,7 @@ function drawFound(list) {
   const part = (title, items) => {
     if (!items.length) return;
     list.appendChild(el("div", "ag-found", title));
-    let day = null;
-    for (const ev of items) {
-      const d = evDay(ev);
-      if (+d !== day) {
-        day = +d;
-        const head = el("div", "ag-date");
-        head.append(el("b", null, dateText(d, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric", weekday: "short" })));
-        list.appendChild(head);
-      }
-      list.appendChild(eventLine(ev));
-    }
+    drawByDay(list, items);
   };
   part(t("Coming"), evs.filter((e) => e.end_ms > now).sort((a, b) => a.start_ms - b.start_ms));
   part(t("Before"), evs.filter((e) => e.end_ms <= now).sort((a, b) => b.start_ms - a.start_ms));
@@ -302,12 +337,7 @@ FLY.ev = (key) => {
   return [card];
 };
 
-// invitations to come with no answer yet (not a note of your own); a
-// series, once
-function countAgenda(title) {
-  const ask = agenda.events.filter((e) => ["none", "notResponded"].includes(e.response) && !e.cancelled && ((e.guests || []).length || e.join_url) && e.end_ms > Date.now());
-  paneCount(title, new Set(ask.map((e) => (e.recurring ? `${e.organizer}\n${e.subject}` : evKey(e)))).size, t("Invitations with no answer")); // panes.js
-}
+const countAgenda = (title) => paneCount(title, unanswered().length, t("Invitations with no answer: click to see only them"), false, askedOnly); // panes.js
 
 function drawAgenda() {
   if (!agenda.open) {
@@ -378,7 +408,7 @@ function drawAgenda() {
       drawAgenda();
     });
     const chips = el("div", "chips pane-chips");
-    for (const [k, label] of [["declined", t("No declined")], ["cancelled", t("No cancelled")], ["notTeams", t("Only Teams")]]) {
+    for (const [k, label] of [["answered", t("No answer")], ["declined", t("No declined")], ["cancelled", t("No cancelled")], ["notTeams", t("Only Teams")]]) {
       const b = el("button", agenda.hide[k] ? "on" : "", label);
       b.addEventListener("click", () => {
         agenda.hide[k] = !agenda.hide[k];

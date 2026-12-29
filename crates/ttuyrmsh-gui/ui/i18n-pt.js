@@ -1604,7 +1604,6 @@ DICT.pt = {
   "Unread chats": "Conversas não lidas",
   "Unread e-mails": "E-mails não lidos",
   "Open tasks in your lists": "Tarefas abertas nas suas listas",
-  "Invitations with no answer": "Convites sem resposta",
   "Open sessions": "Sessões abertas",
   "Find a session, earlier ones too": "Buscar uma sessão, até as antigas",
   "Title, last request, folder or branch": "Título, último pedido, pasta ou branch",
@@ -1616,4 +1615,7 @@ DICT.pt = {
   "No session here: + opens one.": "Nenhuma sessão aqui: + abre uma.",
   "Take the folder off the list": "Tirar a pasta da lista",
   "Add a folder": "Adicionar uma pasta",
+  "Invitations with no answer: click to see only them": "Convites sem resposta: clique para ver só eles",
+  "No invitation waits for your answer": "Nenhum convite espera sua resposta",
+  "Its open tasks count in the number beside Tasks": "As tarefas abertas dela contam no número ao lado de Tarefas",
 };

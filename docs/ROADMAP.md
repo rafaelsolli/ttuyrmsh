@@ -975,7 +975,8 @@ there when the other needs it. Checked items are done in the GUI.
       of each file is read: 9,600 files (11 GB) in 2.6 s the first time, 24
       ms after. Conversations of programs and of folders gone are left out
     - [x] Each block's title has how much waits there: unread chats and e-mails,
-      invitations with no answer, open tasks, sessions that wait for you
+      invitations with no answer (a click shows only them), open tasks (a
+      list can be left out, in its dialog), sessions that wait for you
     - [ ] Seen only offscreen: a real window's mouse, selection and
       clipboard, Windows and macOS
 

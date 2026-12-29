@@ -174,6 +174,7 @@ MOCK = """
               { kind: "reviewed", who: "ana", state: "changes_requested", ms: Date.now() - 3 * 3600e3, html: "<p>Falta o fuso horário no cabeçalho.</p>" },
               { kind: "cross-referenced", who: "ana", ms: Date.now() - 2 * 3600e3, extra: ["Agenda não mostra o fuso", "acme/app#30", "open", "issue"] },
             ] };
+      case "work_save_list": return a.id || "jira-2";
       case "work_github_repos": return ["acme/app", "acme/web"];
       case "music_account": return window.__MUSIC ? { name: "Mia Prado", client: "0123456789abcdef0123456789abcdef" } : null;
       case "player_state": return window.__PLAYER || { available: true, installed: true, days_left: 87, key: false, paired: false, name: "ttuyrmsh (notebook)" };
