@@ -980,6 +980,8 @@ there when the other needs it. Checked items are done in the GUI.
       written. Closed in the middle of an answer, or killed, the session
       went on. A logout still ends them
     - [ ] The same on Windows, where they end with the window (it asks first)
+    - [x] Not on the board: sessions another one started, and the ones other
+      programs run in a temporary folder
     - [x] Each block's title has how much waits there: unread chats and e-mails,
       invitations with no answer (a chip in its search shows only them), open
       tasks (a list can be left out, in its dialog), sessions that wait for you

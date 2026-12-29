@@ -331,14 +331,30 @@ fn has_talk(config: &str, id: &str) -> bool {
     dirs.iter().any(|c| std::fs::read_dir(c.join("projects")).into_iter().flatten().flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
 }
 
+/// A folder that is only for a while.
+fn temporary(dir: &str) -> bool {
+    let dir = Path::new(dir);
+    dir.starts_with(std::env::temp_dir()) || ["/tmp", "/private/tmp", "/var/tmp", "/private/var/folders"].iter().any(|t| dir.starts_with(t))
+}
+
 /// The board, out of what is live, the terminals and what was kept (which
 /// it brings up to date).
 fn board(live: &[Live], terms: &[(String, Option<u32>, Duration)], list: &mut Vec<Kept>, now: i64, up: impl Fn(u32) -> Vec<u32>, talk: impl Fn(&str, &str) -> bool) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut seen = Vec::new(); // terminals whose session is known
     for l in live {
-        let above = if terms.is_empty() || l.pid == 0 { Vec::new() } else { up(l.pid) };
+        let above = if l.pid == 0 { Vec::new() } else { up(l.pid) };
+        // started by another session, in its own work: that one is on the
+        // board. Up to our terminal only: what started the app is no matter
+        let below = above.iter().skip(1).take_while(|p| !terms.iter().any(|t| t.1 == Some(**p)));
+        if l.kind != "background" && below.into_iter().any(|p| live.iter().any(|o| o.pid == *p)) {
+            continue;
+        }
         let term = terms.iter().find(|(id, pid, _)| *id == l.session_id || pid.is_some_and(|p| above.contains(&p))).map(|t| t.0.clone());
+        // a script's or a test's, not one you left open
+        if term.is_none() && l.kind != "background" && temporary(&l.cwd) && !list.iter().any(|k| k.id == l.session_id) {
+            continue;
+        }
         if let Some(t) = &term {
             seen.push(t.clone());
             // `/clear` and `/resume` in there: another session, ours too
@@ -660,6 +676,20 @@ mod tests {
         let rows = board(&after, &terms[..1], &mut list, now, up, |_, _| true);
         assert_eq!((rows[0].id.as_str(), rows[0].term.as_deref()), ("a2", Some("a")));
         assert!(rows.iter().any(|r| r.id == "a" && r.state == "ended"));
+    }
+
+    #[test]
+    fn what_another_session_started_is_not_on_the_board() {
+        let l = |id: &str, pid, cwd: &str| Live { session_id: id.into(), pid, cwd: cwd.into(), kind: "interactive".into(), status: "busy".into(), ..Default::default() };
+        // 10 and 30 are yours, 30 in our terminal (20); 11 and 31 are theirs
+        let live = [l("yours", 10, "/w"), l("its", 11, "/w"), l("here", 30, "/w"), l("within", 31, "/w"), l("script", 40, "/tmp/tmpab12"), l("kept", 50, "/tmp/mine"), l("tmpish", 60, "/w/tmp")];
+        let terms = [("here".to_string(), Some(20), Duration::from_secs(60))];
+        // the app itself was opened from session 10
+        let up = |p| match p { 11 => vec![11, 9, 10], 30 => vec![30, 20, 15, 10], 31 => vec![31, 30, 20, 15, 10], p => vec![p] };
+        let mut list = vec![Kept { id: "kept".into(), ..Default::default() }];
+        let rows = board(&live, &terms, &mut list, 1, up, |_, _| true);
+        assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.place)).collect::<Vec<_>>(), [("yours", "elsewhere"), ("here", "here"), ("kept", "elsewhere"), ("tmpish", "elsewhere")]);
+        assert!(!list.iter().any(|k| k.id == "within"));
     }
 
     #[test]
