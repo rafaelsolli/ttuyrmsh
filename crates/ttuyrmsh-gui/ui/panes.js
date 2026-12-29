@@ -79,17 +79,25 @@
 })();
 
 // A block of a side column: the line over it (`grip`) drags its height,
-// a double click puts it back. The blocks above give way down to their
-// least (style.css). Kept in localStorage, under `key`. `above`: the block is
-// the one over the line, and `prop` the most it takes: it may need less.
+// a double click makes it follow what the block holds (body.<name>-auto,
+// style.css) until the next drag. The blocks above give way down to their
+// least (style.css). Kept in localStorage, under `key`: the height, or
+// "auto". `above`: the block is the one over the line, and `prop` the most
+// it takes: it may need less.
 // `mid`: the grip is a middle block's; while that one is folded its two
 // lines move as one, so this one drags the block under it (`mid.box`...).
 function dragHeight(grip, box, prop, key, above, mid) {
   const root = document.documentElement;
   const own = { box, prop, key, above };
   const line = () => (mid && foldedPanes.has(mid.pane) ? mid : own);
+  // "--chats-h": chats-auto
+  const auto = (prop, on) => {
+    document.body.classList.toggle(prop.slice(2, -2) + "-auto", on);
+    if (on) fitBlocks();
+  };
   const kept = localStorage.getItem(key);
-  if (kept) root.style.setProperty(prop, kept);
+  if (kept === "auto") auto(prop, true);
+  else if (kept) root.style.setProperty(prop, kept);
   grip.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -100,6 +108,7 @@ function dragHeight(grip, box, prop, key, above, mid) {
     const move = (ev) => {
       if (!moved && Math.abs(ev.clientY - y0) < 3) return;
       moved = true;
+      auto(prop, false);
       root.style.setProperty(prop, Math.max(0, Math.round(start + ((above ? -1 : 1) * (y0 - ev.clientY)) / zoom)) + "px");
     };
     const up = () => {
@@ -117,8 +126,34 @@ function dragHeight(grip, box, prop, key, above, mid) {
   grip.addEventListener("dblclick", () => {
     const { prop, key } = line();
     root.style.removeProperty(prop);
-    localStorage.removeItem(key);
+    auto(prop, true);
+    localStorage.setItem(key, "auto");
   });
+}
+
+// How tall each block is with all it holds, for the ones that follow it:
+// --<name>-full. The chats are only a list: style.css does it.
+const FITS = { mail: ["mail-pane", "mail-list", "chats"], agents: ["agents-pane", "agents-list", "agents"], tasks: ["tasks", "work-list", "tasks"], music: ["music", "mu-list", "music"] };
+function fitBlocks() {
+  const px = (node, prop) => parseFloat(getComputedStyle(node)[prop]) || 0;
+  const zoom = document.body.getBoundingClientRect().width / px(document.body, "width") || 1;
+  for (const [name, [boxId, listId, by]] of Object.entries(FITS)) {
+    if (!document.body.classList.contains(by + "-auto")) continue;
+    const box = document.getElementById(boxId), list = document.getElementById(listId);
+    if (!list || !list.getClientRects().length) continue; // folded: as it was
+    const seen = (from, next) => { while (from && !from.getClientRects().length) from = from[next]; return from; };
+    const first = seen(list.firstElementChild, "nextElementSibling"), last = seen(list.lastElementChild, "previousElementSibling");
+    const rows = first ? last.getBoundingClientRect().bottom - first.getBoundingClientRect().top : 0;
+    const rest = box.getBoundingClientRect().height - list.getBoundingClientRect().height;
+    const full = Math.ceil((rest + rows) / zoom + px(list, "paddingTop") + px(list, "paddingBottom")) + "px";
+    document.documentElement.style.setProperty(`--${name}-full`, full);
+  }
+}
+{
+  let due = 0;
+  const soon = () => { due = due || requestAnimationFrame(() => { due = 0; fitBlocks(); }); };
+  const seen = new MutationObserver(soon);
+  for (const [boxId] of Object.values(FITS)) seen.observe(document.getElementById(boxId), { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
 }
 
 // A block folds to its title, by the arrow beside it or the title itself,

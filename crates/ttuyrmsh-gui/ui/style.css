@@ -1801,6 +1801,15 @@ body.mail-folded .list:has(> .mail-pane:not([hidden])) > #chats { max-height: no
 :is(.ag-row, .ag-talk):hover .when { visibility: visible; } /* no … over it */
 .list:has(> .agents-pane:not([hidden])) > #chats { min-height: 64px; }
 .pane-grip { position: absolute; top: -3px; left: 0; right: 0; height: 7px; cursor: row-resize; z-index: 2; }
+/* a line double-clicked (panes.js): its block is as tall as what it holds.
+   Without the room for all, they share it evenly, and what a short one
+   leaves goes to the others. --*-full is measured (panes.js): WebKit gets
+   the max-content of a flex column wrong */
+body.chats-auto:not(.mail-folded) .list:has(> .mail-pane:not([hidden])) > #chats { flex: 1 1 0; max-height: max-content; }
+body.chats-auto:not(.mail-folded, .chats-folded) .mail-pane { max-height: var(--mail-full, none); }
+body.agents-auto .agents-pane { flex: 1 1 0; height: auto; min-height: 72px; max-height: var(--agents-full, none); }
+body.tasks-auto .tasks { flex: 1 1 0; height: auto; min-height: 72px; max-height: var(--tasks-full, none); }
+body.music-auto:not(.agenda-shut) .music.open { flex: 1 1 0; height: auto; min-height: 72px; max-height: var(--music-full, none); }
 #mail-list { list-style: none; margin: 0; padding: 4px 16px 8px; overflow-y: auto; flex: 1; min-height: 0; -webkit-user-select: none; user-select: none; }
 #mail-list > .sec { height: 32px; margin: 0; }
 #mail-list > .sec:not(.shut) { color: var(--fg); font-weight: 600; }
@@ -2523,7 +2532,7 @@ body.mail-folded .mail-pane:has(~ .agents-pane[hidden]) > .pane-grip,
 body.tasks-folded .tasks:not(:has(~ .music.open:not([hidden]))) > .tasks-grip { display: none; }
 body.agents-folded .agents-pane { flex: none; height: auto; min-height: 0; }
 /* the chats and the e-mails folded (or no e-mails): the agents fill it */
-body.chats-folded:not(.agents-folded) :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) { flex: 1; height: auto; }
+body.chats-folded:not(.agents-folded) :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) { flex: 1; height: auto; max-height: none; }
 body.chats-folded :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) > .pane-grip { display: none; }
 body.cal-folded:not(.agenda-shut) #agenda-body { flex: none; min-height: 0; }
 body.call-folded .callpane { flex: none; min-height: 0; }
@@ -2531,7 +2540,7 @@ body.call-folded .callpane { flex: none; min-height: 0; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.tasks-folded) .tasks { flex: 1; height: auto; max-height: none; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks > .tasks-grip { display: none; }
 body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
-:is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; }
+:is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; max-height: none; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) > .pane-grip { display: none; }
 
 /* Claude Code's terminal (term.js) */
