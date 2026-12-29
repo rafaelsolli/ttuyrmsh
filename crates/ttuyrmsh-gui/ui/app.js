@@ -2340,10 +2340,11 @@ async function frameAsk(f, foot) {
   if (said.kind === "dirall") return toast(t("✦ Talkbacks without a folder of their own run in {0}", { 0: said.note }));
   if (said.kind === "new") return toast(t("✦ The next question starts a new conversation with Claude"));
   frameBusy.add(f.id);
-  frameWork.set(f.id, { start: Date.now(), steps: [] });
+  frameWork.set(f.id, { start: Date.now(), steps: [], conv: c.id });
   privates.push(said.row);
   fillFoot(foot);
   markClaude(c);
+  drawAgents();
   // what it does, every moment, until it answers
   const watch = setInterval(async () => {
     const steps = await invoke("frame_progress", { id: f.id }).catch(() => null);
@@ -2371,6 +2372,7 @@ async function frameAsk(f, foot) {
     fillFoot(foot);
     markClaude(c);
   }
+  drawAgents();
 }
 
 // WebKit lets scrollIntoView and focus() scroll a box whose overflow is

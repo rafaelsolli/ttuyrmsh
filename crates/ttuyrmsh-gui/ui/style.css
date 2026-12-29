@@ -2581,11 +2581,12 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 :is(#agents-list, .agt-fly) .rows > .nothing { padding: 4px 0 4px 16px; text-align: left; }
 .ag-mark { grid-row: 1 / 3; position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; background: var(--card); color: var(--fg2); }
 .ag-mark::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--pane); background: #8a8886; }
-.ag-row.waiting .ag-mark::after { background: #e97548; }
-.ag-row.busy .ag-mark::after { background: #7f85f5; }
-.ag-row.idle .ag-mark::after { background: #6bb700; }
+.ag-talk .ag-mark { border-radius: 50%; }
+:is(.ag-row, .ag-talk).waiting .ag-mark::after { background: #e97548; }
+:is(.ag-row, .ag-talk).busy .ag-mark::after { background: #7f85f5; }
+:is(.ag-row, .ag-talk).idle .ag-mark::after { background: #6bb700; }
 .ag-row.ended .ag-mark::after { display: none; }
-.ag-row.waiting .name { font-weight: 700; color: var(--fg); }
+:is(.ag-row, .ag-talk).waiting .name { font-weight: 700; color: var(--fg); }
 /* how much waits in a block, beside its title (panes.js) */
 .pane-n { flex: none; margin: 0 auto 0 8px; font-size: 12px; font-weight: 400; color: var(--fg2); }
 .pane-n.waits { font-weight: 600; color: #fff; background: #c4501b; border-radius: 9px; padding: 0 6px; }

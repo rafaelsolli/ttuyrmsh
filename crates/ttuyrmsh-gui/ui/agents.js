@@ -58,13 +58,19 @@ function agentLine(r) {
   return li;
 }
 
+// as a session's: at work on an answer, one that waits for you, or ready
+const talkState = (c) => ([...frameWork.values()].some((w) => w.conv === c.id) ? "busy" : c.claude === 2 ? "waiting" : "idle");
+
 function chatLine(c) {
-  const li = el("li", "chat mail ag-talk" + (c.claude === 2 ? " unread" : ""));
+  const state = talkState(c);
+  const li = el("li", "chat mail ag-talk " + state);
+  const mark = el("span", "ag-mark");
+  mark.appendChild(avatar(c.title, c.kind, c.id));
   const name = el("span", "name");
   name.appendChild(el("span", "t", c.title));
   const when = el("span", "when", listTime(c.ms));
   when.title = dateLabel(c.ms);
-  li.append(avatar(c.title, c.kind, c.id), name, when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
+  li.append(mark, name, when, el("span", "prev", state === "waiting" ? t("A reply by Claude waits here") : agentSay[state]()));
   li.addEventListener("click", () => openChat(c.id).catch((e) => toast(String(e))));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
