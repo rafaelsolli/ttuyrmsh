@@ -814,6 +814,33 @@ paths:
       responses:
         "201": { description: Added. }
 
+  /api/mt/{region}/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute:
+    servers: [{ url: https://teams.microsoft.com }]
+    parameters:
+      - { name: region, in: path, required: true, schema: { type: string } }
+      - { name: version, in: query, schema: { const: "1.0" } }
+    post:
+      tags: [Media]
+      summary: Search GIFs on Giphy; an empty query gives the trending ones
+      description: |
+        The answer is `result[0].result[]`: `composeValue` is the GIF's
+        address, `fieldValues[]` (`fieldName`, `fieldValue`, all strings) has
+        `title`, `width`, `height` and `previewImageFW`, a small one. A message
+        has it as `<img src width height alt itemtype="http://schema.skype.com/Giphy">`.
+      x-ttuyrmsh: gifs::search
+      security: [{ aad: [], skypetoken: [] }]
+      requestBody:
+        content:
+          application/json:
+            example:
+              - { name: query, value: parabéns }
+              - { name: rating, value: g }
+              - { name: limit, value: "27" }
+              - { name: lang, value: pt }
+      responses:
+        "200": { description: What was found; nothing found is an empty list. }
+        "403": { description: The organization has GIFs turned off. }
+
   /api/mt/{region}/beta/users/fetchShortProfile:
     servers: [{ url: https://teams.microsoft.com }]
     parameters: [{ name: region, in: path, required: true, schema: { type: string } }]

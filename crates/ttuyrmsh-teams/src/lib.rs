@@ -14,7 +14,7 @@
 //!   settings), [`profiles`] (people, presence), [`calendar`],
 //!   [`search`] (Substrate), [`media`] and [`upload`] (images),
 //!   [`mail`] (Graph, and Outlook web's notification channel),
-//!   [`share`] (files through OneDrive).
+//!   [`share`] (files through OneDrive), [`gifs`] (Giphy, through Teams).
 //! - **Message format**: [`html`] (Teams' HTML both ways), [`activity`]
 //!   (cards, files, system events), [`reactions`], [`palette`].
 //!
@@ -32,6 +32,7 @@ mod emoji_ids;
 pub mod code;
 pub mod directory;
 pub mod feed;
+pub mod gifs;
 pub mod graph;
 pub mod outlook_settings;
 pub mod teams_settings;

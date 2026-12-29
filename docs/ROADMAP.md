@@ -809,7 +809,10 @@ there when the other needs it. Checked items are done in the GUI.
       fetched, and kept in the cache folder (a person's asked for again
       after 7 days). Memory at the first screen, offline, 7 photos in
       it: 259 → 263 MB PSS (3 runs each)
-- [ ] GIFs and stickers in the picker
+- [x] GIFs in the box's picker, by Teams' own search (`teams/src/gifs.rs`,
+      `ui/gifs.js`): what is trending, or what you type; a click puts one in
+      the box. Not in e-mails, nor in the TUI yet
+- [ ] Stickers in the picker
 - [x] Message menu: reply, edit (also ↑ in an empty box), delete, forward,
       copy text and link, save, pin, remind, mark unread, edit history
 - [x] A mention loses any word of the name, whole words only, as in Teams
@@ -1109,7 +1112,7 @@ hidden SVG icons cost ~3 MB.
 
 Left as they are, and why:
 
-- Teams' GIFs and stickers in the picker, and its Outlook, translation
+- Teams' stickers in the picker, and its Outlook, translation
   and report items in the message menu: we have none of these.
 - A person's organization chart, tabs and work hours on the profile:
   not in what we read (the profile call gives name, job, department,

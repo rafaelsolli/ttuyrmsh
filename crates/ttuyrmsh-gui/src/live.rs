@@ -288,7 +288,7 @@ pub(crate) fn outgoing(html: &str) -> String {
         if let Some(n) = crate::attr(tag, "data-at").and_then(|n| n.parse::<usize>().ok()) {
             return Some(format!(r#"<img data-at="{n}">"#));
         }
-        if let Some(pic) = crate::attr(tag, "data-full").and_then(|full| kept_image(tag, full)) {
+        if let Some(pic) = crate::attr(tag, "data-full").and_then(|full| kept_image(tag, full).or_else(|| gif(tag, full))) {
             return Some(pic);
         }
         let alt = ttuyrmsh_core::html::decode_entities(crate::attr(tag, "alt").unwrap_or(""));
@@ -313,6 +313,15 @@ fn kept_image(tag: &str, full: &str) -> Option<String> {
         dim("width"),
         dim("height"),
     ))
+}
+
+/// A GIF picked in the box, or of a message being edited: only Giphy's.
+fn gif(tag: &str, full: &str) -> Option<String> {
+    use ttuyrmsh_core::gifs;
+    let url = String::from_utf8(B64.decode(full).ok()?).ok().filter(|u| gifs::is_gif(u))?;
+    let dim = |k| crate::attr(tag, k).and_then(|v| v.parse::<u32>().ok()).filter(|&n| n > 0);
+    let title = html::decode_entities(crate::attr(tag, "alt").unwrap_or(""));
+    Some(gifs::html(&url, dim("width")?, dim("height")?, &title))
 }
 
 /// The message a reply quotes.
@@ -527,6 +536,29 @@ pub async fn emoji_group(h: AppHandle, lang: String, n: usize) -> Vec<EmojiRow> 
 #[tauri::command]
 pub async fn emoji_find(h: AppHandle, lang: String, q: String, most: usize) -> Vec<EmojiRow> {
     emoji_catalog(&h, &lang).await.find(&q, most).into_iter().map(emoji_row).collect()
+}
+
+/// A GIF of the picker: `full` is the page's `data-full` (what is sent),
+/// `src` the small one it shows.
+#[derive(Serialize)]
+pub struct GifRow {
+    full: String,
+    src: String,
+    title: String,
+    width: u32,
+    height: u32,
+}
+
+/// The GIFs for `q` (none typed: what is trending), by Teams' own search.
+/// `None`: the organization has them turned off.
+#[tauri::command]
+pub async fn gif_find(h: AppHandle, lang: String, q: String) -> Result<Option<Vec<GifRow>>, String> {
+    let b = live(&h.state::<App>())?;
+    let s = fresh_session(&b).await?;
+    let found = ttuyrmsh_core::gifs::search(&b.http, &s, q.trim(), &lang).await.map_err(err)?;
+    Ok(found.map(|l| {
+        l.into_iter().map(|g| GifRow { full: B64.encode(&g.url), src: crate::media_url(&g.preview), title: g.title, width: g.width, height: g.height }).collect()
+    }))
 }
 
 /// The organization's own emoji, for the reaction picker: (key, name,
@@ -1696,6 +1728,21 @@ mod tests {
         // not Teams' own: its text, as before
         let web = crate::sanitize(r#"<p><img src="https://example.com/v1/objects/0-a/views/imgo"></p>"#);
         assert_eq!(outgoing(&web), "<p>image</p>");
+    }
+
+    #[test]
+    fn a_gif_is_sent_as_teams_and_kept_on_an_edit() {
+        use base64::Engine as _;
+        let sent = r#"<p>a <img src="https://media0.giphy.com/media/a/giphy.gif?x=1&amp;y=2" width="249" height="250" alt="Say &quot;hi&quot; &amp; wave" itemtype="http://schema.skype.com/Giphy"> b</p>"#;
+        let full = super::B64.encode("https://media0.giphy.com/media/a/giphy.gif?x=1&y=2");
+        let boxed = format!(r#"<div>a <img class="pic" data-full="{full}" width="249" height="250" alt="Say &quot;hi&quot; &amp; wave" src="media://localhost/x"> b</div>"#);
+        assert_eq!(outgoing(&boxed), sent);
+        let shown = crate::sanitize(sent);
+        assert!(shown.contains(&format!(r#"data-full="{full}""#)) && shown.contains(r#"class="pic""#), "{shown}");
+        assert_eq!(outgoing(&shown), sent);
+        // from anywhere else it is not a GIF of ours
+        let other = super::B64.encode("https://evil.example/a.gif");
+        assert_eq!(outgoing(&format!(r#"<p><img data-full="{other}" width="1" height="1" alt="x"></p>"#)), "<p>x</p>");
     }
 
     #[test]

@@ -662,6 +662,18 @@ body.web-on .toast { top: 8px; bottom: auto; }
 .emo { width: 46px; height: 46px; border-radius: 4px; font-size: 26px; line-height: 46px; text-align: center; }
 .emo:hover, .emo:focus-visible { background: var(--hover); }
 .emo .emoji { width: 30px; height: 30px; vertical-align: middle; }
+/* Emoji | GIF, over the search */
+.emoji-kinds { flex: none; display: flex; gap: 20px; padding: 8px 16px 0; }
+.emoji-kinds button { padding: 6px 2px; border-bottom: 2px solid transparent; color: var(--fg2); }
+.emoji-kinds button:hover { color: var(--fg); }
+.emoji-kinds .on { color: var(--fg); border-bottom-color: var(--brand); font-weight: 600; }
+.emoji-kinds + .emoji-head, .gif-pane .emoji-head { padding-top: 10px; }
+.gif-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.gif-grid { display: flex; align-items: flex-start; gap: 6px; padding-top: 4px; }
+.gif-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.gif { display: block; width: 100%; padding: 0; border-radius: 4px; overflow: hidden; background: var(--chip-bg); }
+.gif img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.gif:hover, .gif:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .emoji-bar { display: flex; padding: 0 8px; border-top: 1px solid var(--line); }
 .emoji-bar button { flex: 1; min-width: 0; padding: 0; height: 40px; display: flex; align-items: center; justify-content: center; position: relative; color: var(--fg-icon); }
 .emoji-bar .ico { width: 20px; height: 20px; }
