@@ -2547,8 +2547,6 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 .ag-row.waiting .name { font-weight: 700; color: var(--fg); }
 /* how much waits in a block, beside its title (panes.js) */
 .pane-n { flex: none; margin: 0 auto 0 8px; font-size: 12px; font-weight: 400; color: var(--fg2); }
-.pane-n.acts { cursor: pointer; padding: 2px 6px; margin-left: 2px; border-radius: 4px; }
-.pane-n.acts:hover { background: var(--hover); color: var(--brand); }
 .pane-n.waits { font-weight: 600; color: #fff; background: #c4501b; border-radius: 9px; padding: 0 6px; }
 :is(.list-head h1, .tasks-head h2, .ag-head h2):has(+ .pane-n) { flex: 0 1 auto; }
 .ag-folder { display: flex; gap: 8px; align-items: center; }

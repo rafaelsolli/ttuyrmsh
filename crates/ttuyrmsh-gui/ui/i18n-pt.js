@@ -1615,7 +1615,7 @@ DICT.pt = {
   "No session here: + opens one.": "Nenhuma sessão aqui: + abre uma.",
   "Take the folder off the list": "Tirar a pasta da lista",
   "Add a folder": "Adicionar uma pasta",
-  "Invitations with no answer: click to see only them": "Convites sem resposta: clique para ver só eles",
+  "Invitations with no answer": "Convites sem resposta",
   "No invitation waits for your answer": "Nenhum convite espera sua resposta",
   "Its open tasks count in the number beside Tasks": "As tarefas abertas dela contam no número ao lado de Tarefas",
 };

@@ -65,15 +65,6 @@ function drawAsked(list) {
   if (!evs.length) return list.appendChild(el("p", "nothing", t("No invitation waits for your answer")));
   drawByDay(list, evs);
 }
-// the number beside the title: only them, and back
-function askedOnly() {
-  const on = agenda.find !== null && agenda.hide.answered;
-  agenda.find = on ? null : agenda.find || "";
-  agenda.hide = on ? {} : { answered: true };
-  agenda.found = null;
-  foldPane("cal", false);
-  drawAgenda();
-}
 
 // a search's finds from a year back to half a year ahead: what is coming
 // first, soonest first; then what was, the latest first
@@ -337,7 +328,7 @@ FLY.ev = (key) => {
   return [card];
 };
 
-const countAgenda = (title) => paneCount(title, unanswered().length, t("Invitations with no answer: click to see only them"), false, askedOnly); // panes.js
+const countAgenda = (title) => paneCount(title, unanswered().length, t("Invitations with no answer")); // panes.js
 
 function drawAgenda() {
   if (!agenda.open) {
