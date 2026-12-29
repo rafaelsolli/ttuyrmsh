@@ -79,7 +79,6 @@
     <li class="sec quick-head" id="quick-head"><svg class="ico"><use href="icons.svg#caret-down"/></svg><span>Quick views</span></li>
     <li class="prow" id="row-mentions"><svg class="ico"><use href="icons.svg#at"/></svg><span>Mentions</span><b class="n" id="n-mentions"></b></li>
     <li class="prow" id="row-saved"><svg class="ico"><use href="icons.svg#bookmark-simple"/></svg><span>Saved</span></li>
-    <li class="prow" id="row-agents"><svg class="ico"><use href="icons.svg#sparkle"/></svg><span>Agents</span><b class="n" id="n-agents"></b></li>
     <li class="prow" id="row-reminders"><svg class="ico"><use href="icons.svg#clock"/></svg><span>Reminders</span><b class="n" id="n-reminders"></b></li>
   </ul>
   <ul id="chats" role="listbox"></ul>
@@ -93,6 +92,16 @@
     </div>
     <div class="filters" id="mail-filters" hidden><input id="mail-filter" class="field" placeholder="Filter by subject or person" autocomplete="off"><div class="chips pane-chips" id="mail-chips"><button data-f="unread">Unread</button><button data-f="flagged">Flagged</button><button data-f="files">With attachments</button></div></div>
     <ul id="mail-list" class="secs" role="listbox"></ul>
+  </div>
+  <div class="agents-pane" id="agents-pane" hidden>
+    <div class="pane-grip" id="agents-grip"></div>
+    <div class="list-head pane-head">
+      <h1>Agents</h1>
+      <b class="n" id="n-agents"></b>
+      <button class="icon-btn" id="agents-more" title="More options"><svg class="ico"><use href="icons.svg#dots-three"/></svg></button>
+      <button class="icon-btn" id="agents-new" title="New session"><svg class="ico"><use href="icons.svg#plus"/></svg></button>
+    </div>
+    <ul id="agents-list"></ul>
   </div>
 </section>
 <aside class="side" id="side" hidden aria-label="Saved"></aside>

@@ -654,7 +654,7 @@ const SECTION_BODY = {
           group(t("Quick answers"), t("Summaries, rewrites and questions about messages and e-mails. A lighter model answers sooner."), ...claudeHow(o, "answers", draw)),
         ] : []),
         ...(can && actionsOn() ? [actionsGroup()] : []), // actions.js
-        ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents view.")))] : []),
+        ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents block.")))] : []),
       );
     };
     box.appendChild(el("p", "hint", t("Loading…")));

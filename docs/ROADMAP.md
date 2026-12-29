@@ -962,6 +962,10 @@ there when the other needs it. Checked items are done in the GUI.
       may read without asking; `--add-dir` would ask to trust the folder.
       Titles and other people's text are not fields: they would speak as
       you. The file goes with the session's line on the board
+    - [x] A block of its own at the foot of the left column, under the
+      e-mails, as Music is on the right (2026-12-29): it folds, its line
+      drags its height, the narrow column has a button for it. No row in
+      Quick views, no column beside the chats
     - [ ] Seen only offscreen: a real window's mouse, selection and
       clipboard, Windows and macOS
 

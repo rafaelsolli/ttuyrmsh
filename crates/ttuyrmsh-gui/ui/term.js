@@ -108,7 +108,7 @@ async function openTerm(name, dir, start) {
   });
   new ResizeObserver(() => room.isConnected && room.clientWidth && fit.fit()).observe(room);
   if (termOn === one) term.focus();
-  if (side === "agents") drawAgents();
+  drawAgents();
   return one;
 }
 
@@ -159,7 +159,7 @@ function termKey(one, e, say) {
 function termShow(one) {
   if (typeof closeMail === "function") closeMail();
   closeResults();
-  if (side !== "agents") closeSide();
+  closeSide();
   if (!panel) {
     $("conv").hidden = true;
     $("empty").hidden = true;
@@ -204,7 +204,7 @@ function termLeave() {
   termOn = null;
   $("panel").replaceChildren();
   closePanel();
-  if (side === "agents") drawAgents();
+  drawAgents();
 }
 
 // what ran there ended: its last words stay until you close it

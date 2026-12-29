@@ -1783,8 +1783,19 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 #work-list .chat.work { padding-left: 8px; }
 .gtk #work-list { overflow-y: scroll; }
 /* the left column in two: chats, then e-mail under a line that drags */
-.mail-pane { flex: none; height: var(--mail-h, 45%); min-height: 120px; max-height: calc(100% - 200px); position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.mail-pane { flex: 0 999 auto; height: var(--mail-h, 45%); min-height: 120px; max-height: calc(100% - 200px); position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .mail-pane[hidden], body.list-shut .mail-pane { display: none; }
+/* the Agents block, at the column's foot under the e-mails; with little
+   room the e-mails give way first */
+.agents-pane { flex: 0 1 auto; height: var(--agents-h, 26%); min-height: 112px; margin-top: auto; position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.agents-pane[hidden], body.list-shut .agents-pane { display: none; }
+#agents-list { list-style: none; margin: 0; padding: 0 16px 8px; overflow-y: auto; flex: 1; min-height: 0; }
+.gtk #agents-list { overflow-y: scroll; padding-right: 8px; }
+#agents-list .sv { padding: 6px 8px; }
+.agt-fly { padding: 0 8px 8px; margin: 0; list-style: none; overflow-y: auto; min-height: 0; }
+#agents-list .prev, .agt-fly .prev { -webkit-line-clamp: 1; }
+.list:has(> .agents-pane:not([hidden])) > #chats { min-height: 64px; }
+.list:has(> .agents-pane:not([hidden])) > .mail-pane { height: var(--mail-h, 36%); }
 .pane-grip { position: absolute; top: -3px; left: 0; right: 0; height: 7px; cursor: row-resize; z-index: 2; }
 #mail-list { list-style: none; margin: 0; padding: 4px 16px 8px; overflow-y: auto; flex: 1; min-height: 0; -webkit-user-select: none; user-select: none; }
 #mail-list > .sec { height: 32px; margin: 0; }
@@ -1825,7 +1836,7 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
    block, or one of them is on (its search open) or has the focus */
 #list-more, #filter-btn, #new-chat, .pane-head .icon-btn, .ag-nav .icon-btn { opacity: 0; transition: opacity .12s; }
 .list:has(> .list-head:hover, > #chats:hover, > .pinned-rows:hover, > .chips:hover, > .filters:hover, > .strip:hover) :is(#list-more, #filter-btn, #new-chat),
-.mail-pane:hover .pane-head .icon-btn, .tasks:hover .pane-head .icon-btn, .music:hover .pane-head .icon-btn, .ag-body:hover .ag-nav .icon-btn,
+.mail-pane:hover .pane-head .icon-btn, .agents-pane:hover .pane-head .icon-btn, .tasks:hover .pane-head .icon-btn, .music:hover .pane-head .icon-btn, .ag-body:hover .ag-nav .icon-btn,
 :is(#list-more, #filter-btn, #new-chat, .pane-head .icon-btn, .ag-nav .icon-btn):is(.on, :focus-visible) { opacity: 1; }
 .saved-mail .name .ico.over { color: #c4314b; }
 /* Settings › Storage: the cache as a bar by what holds it */
@@ -2488,16 +2499,21 @@ body.agenda-shut :is(#mu-list, .mu-line, .mu-mix, .music > .pane-grip, .music > 
 .fold-btn .ico, .list-head .fold-btn .ico { width: 12px; height: 12px; transition: transform .1s; }
 .fold-btn[aria-expanded="false"] .ico { transform: rotate(-90deg); }
 .folds { cursor: pointer; -webkit-user-select: none; user-select: none; }
-.mail-pane > .pane-head, .tasks-head, .call-head { padding-left: 7px; }
+.mail-pane > .pane-head, .agents-pane > .pane-head, .tasks-head, .call-head { padding-left: 7px; }
 body:not(.agenda-shut) .ag-head:has(.fold-btn) { padding-left: 7px; gap: 2px; }
-body.chats-folded .list > :not(.list-head, .strip, .mail-pane), body.chats-folded .list > .list-head > .icon-btn:not(#left-fold),
+body.chats-folded .list > :not(.list-head, .strip, .mail-pane, .agents-pane), body.chats-folded .list > .list-head > .icon-btn:not(#left-fold),
 body.mail-folded .mail-pane > :not(.pane-head), body.mail-folded .mail-pane .icon-btn,
+body.agents-folded .agents-pane > :not(.pane-head), body.agents-folded .agents-pane .icon-btn,
 body.tasks-folded .tasks > :not(.pane-head), body.tasks-folded .tasks .icon-btn,
 body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
 body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
-body.chats-folded .mail-pane { flex: 1; height: auto; max-height: none; }
-body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
+body.chats-folded .list > .mail-pane.mail-pane.mail-pane { flex: 1; height: auto; max-height: none; }
+body.mail-folded .list > .mail-pane.mail-pane.mail-pane { flex: none; height: auto; min-height: 0; }
 body.chats-folded .mail-pane > .pane-grip { display: none; }
+body.agents-folded .agents-pane { flex: none; height: auto; min-height: 0; }
+/* the chats and the e-mails folded (or no e-mails): the agents fill it */
+body.chats-folded:not(.agents-folded) :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) { flex: 1; height: auto; }
+body.chats-folded :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) > .pane-grip { display: none; }
 body.cal-folded:not(.agenda-shut) #agenda-body { flex: none; min-height: 0; }
 body.call-folded .callpane { flex: none; min-height: 0; }
 /* the right column's first block folded: the next one open fills it */
@@ -2511,12 +2527,11 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 .term-room { flex: 1; min-height: 0; padding: 8px 0 0 10px; background: #1b1a19; overflow: hidden; }
 .term-room .xterm { height: 100%; }
 
-/* the Agents column (agents.js) */
-#side .ag-title { display: flex; justify-content: space-between; padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
-#side .ag-title:first-child { padding-top: 0; }
-#side .ag-title .n { font-weight: 400; }
-#side .ag-more { padding: 4px 8px; font-size: 12px; color: var(--brand); cursor: pointer; }
-#side .list-head h1 { flex: 1; }
+/* the Agents block's rows (agents.js) */
+.agt-title { display: flex; justify-content: space-between; padding: 12px 8px 4px; font-size: 12px; font-weight: 600; color: var(--fg2); }
+.agt-title:first-child { padding-top: 0; }
+.agt-title .n { font-weight: 400; }
+.agt-more { padding: 4px 8px; font-size: 12px; color: var(--brand); cursor: pointer; }
 .ag-mark { grid-row: 1 / 4; position: relative; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; background: var(--card); color: var(--fg2); }
 .ag-mark::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--pane); background: #8a8886; }
 .ag-row.waiting .ag-mark::after { background: #e97548; }
@@ -2524,7 +2539,9 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 .ag-row.idle .ag-mark::after { background: #6bb700; }
 .ag-row.ended .ag-mark::after { display: none; }
 .ag-row.waiting .name { font-weight: 700; color: var(--fg); }
-#row-agents.waits .n { color: #fff; background: #c4501b; border-radius: 9px; padding: 0 6px; }
+.agents-pane .pane-head h1 { flex: none; }
+#n-agents { margin: 0 auto 0 8px; font-size: 12px; font-weight: 400; color: var(--fg2); }
+#n-agents.waits { font-weight: 600; color: #fff; background: #c4501b; border-radius: 9px; padding: 0 6px; }
 .ag-folder { display: flex; gap: 8px; align-items: center; }
 .ag-folder .field { flex: 1; min-width: 0; margin: 0; }
 .ag-recent { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }

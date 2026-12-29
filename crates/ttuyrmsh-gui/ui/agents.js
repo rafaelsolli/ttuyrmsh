@@ -1,5 +1,5 @@
 "use strict";
-// The Agents column: every Claude Code session on this computer (agents.rs),
+// The Agents block, at the foot of the left column: every Claude Code session on this computer (agents.rs),
 // the ones that wait for you first, then the chats where you talk with
 // Claude.
 
@@ -20,14 +20,14 @@ function shortDir(dir) {
 }
 
 function agentLine(r) {
-  const on = termOn && r.term === termOn.id && !$("panel").hidden;
-  const li = el("li", "sv ag-row " + r.state + (on ? " on" : ""));
+  const li = el("li", "sv ag-row " + r.state);
+  li.row = r;
   const mark = el("span", "ag-mark");
   mark.appendChild(icon((r.from && AGENT_FROM[r.from.kind]) || "terminal-window"));
   const when = el("span", "when", listTime(r.at));
   when.title = dateLabel(r.at);
   const place = r.place === "elsewhere" ? t("in another terminal") : r.place === "background" ? t("in the background") : "";
-  const what = r.state === "waiting" ? agentWhy(r.why) : "";
+  const what = r.state === "ended" ? "" : (r.state === "waiting" && agentWhy(r.why)) || agentSay[r.state]();
   li.append(mark, el("span", "name", r.name || shortDir(r.dir) || t("New session")), when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
   li.title = [r.from && r.from.title, r.dir].filter(Boolean).join("\n");
   li.addEventListener("click", () => agentOpen(r));
@@ -48,15 +48,11 @@ function agentLine(r) {
 }
 
 function chatLine(c) {
-  const li = el("li", "sv" + (c.claude === 2 ? " unread" : "") + (sideOn === c.id ? " on" : ""));
+  const li = el("li", "sv" + (c.claude === 2 ? " unread" : ""));
   const when = el("span", "when", listTime(c.ms));
   when.title = dateLabel(c.ms);
   li.append(avatar(c.title, c.kind, c.id), el("span", "name", c.title), when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
-  li.addEventListener("click", () => {
-    sideOn = c.id;
-    fromSide(() => openChat(c.id)).catch((e) => toast(String(e)));
-    drawAgents();
-  });
+  li.addEventListener("click", () => openChat(c.id).catch((e) => toast(String(e))));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     showMenu([{ icon: "sparkle", label: t("End conversations with Claude"), act: () => endClaude(c) }], { x: e.clientX, y: e.clientY });
@@ -64,23 +60,45 @@ function chatLine(c) {
   return li;
 }
 
+const agentTalks = () => (featureOn("claude") ? chats.filter((c) => c.claude).sort((a, b) => b.ms - a.ms) : []);
+const agentsShown = () => featureOn("claude") && (agentsHere || agentTalks().length > 0);
+
 function drawAgents() {
-  if (side !== "agents") return;
-  const top = $("side").querySelector("ul")?.scrollTop || 0;
+  $("agents-pane").hidden = !agentsShown();
+  if ($("agents-pane").hidden) return;
+  // the ones that wait for you, else how many are open: also while folded
+  const waiting = agentRows.filter((r) => r.state === "waiting").length;
+  $("n-agents").textContent = waiting || agentRows.filter((r) => r.state !== "ended").length || "";
+  $("n-agents").classList.toggle("waits", waiting > 0);
+  $("agents-more").hidden = $("agents-new").hidden = !agentsHere;
+  const list = $("agents-list"), top = list.scrollTop;
+  list.replaceChildren(...agentItems());
+  list.scrollTop = top;
+  markAgents();
+}
+
+// the one whose terminal is on screen
+function markAgents() {
+  for (const li of $("agents-list").children)
+    if (li.row) li.classList.toggle("on", panel === "term" && !!termOn && li.row.term === termOn.id);
+}
+
+function agentItems() {
   const items = [];
   const title = (text, n) => {
-    const li = el("li", "ag-title", text);
+    const li = el("li", "agt-title", text);
     if (n) li.appendChild(el("span", "n", String(n)));
     items.push(li);
   };
   for (const state of AGENT_STATES) {
     const rows = agentRows.filter((r) => r.state === state).sort((a, b) => b.at - a.at);
     if (!rows.length) continue;
-    title(agentSay[state](), rows.length);
+    // each open one says its own state: the block is short
+    if (state === "ended") title(agentSay[state](), rows.length);
     const shown = state === "ended" && !endedAll ? rows.slice(0, 5) : rows;
     items.push(...shown.map(agentLine));
     if (shown.length < rows.length) {
-      const more = el("li", "ag-more", t("Show {0} more", { 0: rows.length - shown.length }));
+      const more = el("li", "agt-more", t("Show {0} more", { 0: rows.length - shown.length }));
       more.addEventListener("click", () => {
         endedAll = true;
         drawAgents();
@@ -88,35 +106,33 @@ function drawAgents() {
       items.push(more);
     }
   }
-  const talks = chats.filter((c) => c.claude).sort((a, b) => b.ms - a.ms);
+  const talks = agentTalks();
   if (talks.length) title(t("In your chats"), talks.length);
   items.push(...talks.map(chatLine));
-  drawSide("agents", items, agentsHere ? t("No session yet: + starts one.") : t("No conversations with Claude open."));
-  $("side").querySelector("ul").scrollTop = top;
-  if (!agentsHere) return;
-  const head = $("side").querySelector(".list-head");
-  const button = (ic, label, act) => {
-    const b = el("button", "icon-btn");
-    b.title = label;
-    b.appendChild(icon(ic));
-    b.addEventListener("click", act);
-    head.appendChild(b);
-  };
-  button("dots-three", t("More options"), (e) => {
-    const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
-    showMenu([
-      idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
-      { icon: "gear-six", label: t("Claude settings"), act: () => openSettings("ai") },
-    ].filter(Boolean), e.currentTarget);
-  });
-  button("plus", t("New session"), () => newAgent());
+  if (!items.length) items.push(el("li", "nothing", t("No session yet: + starts one.")));
+  return items;
 }
+
+FLY.agents = () => {
+  if (!agentsShown()) return null;
+  const ul = el("ul", "agt-fly");
+  ul.append(...agentItems());
+  return [el("h3", null, t("Agents")), ul];
+};
+dragHeight($("agents-grip"), $("agents-pane"), "--agents-h", "agentsHeight"); // panes.js
+$("agents-new").addEventListener("click", () => newAgent());
+$("agents-more").addEventListener("click", (e) => {
+  const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
+  showMenu([
+    idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
+    { icon: "gear-six", label: t("Claude settings"), act: () => openSettings("ai") },
+  ].filter(Boolean), e.currentTarget);
+});
 
 async function agentOpen(r, sure) {
   const had = r.term && terms.get(r.term);
   if (had) {
-    termShow(had);
-    return drawAgents();
+    return termShow(had);
   }
   // two at once on one conversation would write over each other
   if (r.place === "elsewhere" && r.state !== "ended" && !sure) {
@@ -136,7 +152,7 @@ function agentEnd(one) {
   const r = agentRows.find((x) => x.term === one.id);
   const go = () => {
     termGone(one);
-    if (side === "agents") drawAgents();
+    drawAgents();
   };
   if (!r || r.state !== "busy") return go();
   confirmDialog(t("It is still working. End it? The conversation stays, to take up again."), t("End"), go);
@@ -207,7 +223,7 @@ listen("agents", (e) => {
     const one = r.term && terms.get(r.term);
     if (one) termNamed(one, r.name, r.dir || one.dir);
   }
-  quickRows();
+  drawStrip();
   drawAgents();
 });
 listen("agents-closing", (e) => confirmDialog(
@@ -220,7 +236,7 @@ async function watchAgents() {
   const on = featureOn("claude");
   agentsHere = await invoke("agents_watch", { on }).catch(() => false) && on;
   if (!on) agentRows = [];
-  quickRows();
+  drawStrip();
   drawAgents();
 }
 watchAgents();

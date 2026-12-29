@@ -450,25 +450,7 @@ for (const b of $("mail-chips").children)
     drawMail();
   });
 // the line between the chats and e-mail drags (double click: as it was)
-{
-  const h = localStorage.getItem("mailHeight");
-  if (h) document.querySelector(".list").style.setProperty("--mail-h", h);
-  const box = () => document.querySelector(".list");
-  $("mail-grip").addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    const r = box().getBoundingClientRect();
-    const move = (ev) => box().style.setProperty("--mail-h", Math.round(Math.min(r.height - 200, Math.max(120, r.bottom - ev.clientY))) + "px");
-    addEventListener("pointermove", move);
-    addEventListener("pointerup", () => {
-      removeEventListener("pointermove", move);
-      localStorage.setItem("mailHeight", box().style.getPropertyValue("--mail-h"));
-    }, { once: true });
-  });
-  $("mail-grip").addEventListener("dblclick", () => {
-    box().style.removeProperty("--mail-h");
-    localStorage.removeItem("mailHeight");
-  });
-}
+dragHeight($("mail-grip"), $("mail-pane"), "--mail-h", "mailHeight"); // panes.js
 
 // a thread dragged onto a mail section's header goes to that folder
 let mailDrag = null; // {li, x0, y0, ghost, over}

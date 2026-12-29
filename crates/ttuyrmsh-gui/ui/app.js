@@ -159,7 +159,7 @@ function foldList(shut) {
   closeFly();
   drawStrip();
 }
-for (const [name, title] of [["chats", document.querySelector(".list > .list-head > h1")], ["mail", document.querySelector("#mail-pane h1")], ["tasks", document.querySelector("#tasks h2")], ["call", $("call-title")]])
+for (const [name, title] of [["chats", document.querySelector(".list > .list-head > h1")], ["mail", document.querySelector("#mail-pane h1")], ["agents", document.querySelector("#agents-pane h1")], ["tasks", document.querySelector("#tasks h2")], ["call", $("call-title")]])
   title.before(foldButton(name, title)); // panes.js; the calendar's is drawn with it
 $("left-fold").addEventListener("click", () => foldList(!document.body.classList.contains("list-shut")));
 
@@ -220,6 +220,13 @@ function drawStrip() {
     b.classList.toggle("on", !!mailbox.open && mailbox.open.folder === key.slice(5));
     b.addEventListener("click", () => openFly(b));
     all.push(b);
+  }
+  if (typeof agentsShown === "function" && agentsShown()) {
+    const b = stripButton("", icon("terminal-window"), agentRows.filter((r) => r.state === "waiting").length);
+    b.setAttribute("aria-label", t("Agents"));
+    b.dataset.fly = "agents:";
+    b.addEventListener("click", () => openFly(b));
+    all.push(el("span", "strip-line"), b);
   }
   $("strip").replaceChildren(...all);
 }
@@ -468,10 +475,8 @@ function sectionLists() {
 let listed = !LIVE; // the first start's list came (or none will)
 function drawChats() {
   if (typeof drawMail === "function") drawMail();
-  if (typeof quickRows === "function" && $("row-agents")) {
-    quickRows();
-    if (side === "agents") drawAgents();
-  }
+  if (typeof quickRows === "function") quickRows();
+  if (typeof drawAgents === "function") drawAgents(); // agents.js
   if (sorting) return void (sorting.stale = true); // drawn when the drag ends
   // your own chat, "Your Name (You)" from Rust: "(You)" in your language
   for (const c of chats) {
@@ -1533,7 +1538,7 @@ function closePanel() {
   else $("empty").hidden = false;
 }
 
-const TITLES = { mentions: t("Mentions"), saved: t("Saved"), reminders: t("Reminders"), agents: t("Agents") };
+const TITLES = { mentions: t("Mentions"), saved: t("Saved"), reminders: t("Reminders") };
 
 function panelHead(kind, ...extra) {
   const head = el("div", "res-head");
@@ -1657,7 +1662,7 @@ async function unsave(s, li) {
 
 // ---- the Saved and Mentions column, as Teams': between the list and the chat;
 // a chat opened from it keeps it, one picked anywhere else closes it
-let side = null; // "saved" | "mentions" | "agents"
+let side = null; // "saved" | "mentions"
 let agentRows = []; // Claude Code's sessions, as Rust tells them (agents.js)
 let agentsHere = false; // Claude Code is on this computer
 let sideOn = null, sideOpening = false;
@@ -1675,7 +1680,6 @@ function showSide(kind) {
     if (!feed.items || feed.error) loadFeed(); // activity.js
     return drawMentions();
   }
-  if (kind === "agents") return drawAgents();
   drawSide("saved", null);
   loadSaved();
 }
@@ -1683,7 +1687,7 @@ function showSide(kind) {
 const toggleSide = (kind) => (side === kind ? closeSide() : showSide(kind));
 
 function markSide() {
-  for (const kind of ["saved", "mentions", "agents"]) $("row-" + kind).classList.toggle("on", side === kind);
+  for (const kind of ["saved", "mentions"]) $("row-" + kind).classList.toggle("on", side === kind);
   quickRows();
 }
 
@@ -1711,8 +1715,6 @@ function drawSide(kind, items, empty) {
   else list.append(...items);
   $("side").replaceChildren(head, list);
 }
-
-// (the Agents column: agents.js)
 
 // -- mentions of you not seen yet, as Teams' (Activity keeps the others;
 // activity.js tells of every change)
@@ -1767,20 +1769,12 @@ function setReminders(list = teamsReminders) {
 }
 function quickRows() {
   const shut = localStorage.getItem("quickShut") === "1";
-  const claude = featureOn("claude");
-  const agents = claude ? chats.filter((c) => c.claude).length : 0;
-  const waiting = agentRows.filter((r) => r.state === "waiting").length;
-  const open = agentRows.filter((r) => r.state !== "ended").length;
-  const has = { mentions: mentionsNew > 0 || side === "mentions", saved: [...savedIds].some((id) => !id.startsWith("mail:")) || side === "saved", agents: (claude && agentsHere) || agents > 0 || side === "agents", reminders: remindersOpen > 0 || panel === "reminders" };
+  const has = { mentions: mentionsNew > 0 || side === "mentions", saved: [...savedIds].some((id) => !id.startsWith("mail:")) || side === "saved", reminders: remindersOpen > 0 || panel === "reminders" };
   $("quick-head").classList.toggle("shut", shut);
   $("row-mentions").hidden = shut || !has.mentions;
   $("row-saved").hidden = shut || !has.saved;
-  $("row-agents").hidden = shut || !has.agents;
-  // the ones that wait for you, else how many there are
-  $("n-agents").textContent = waiting || agents + open || "";
-  $("row-agents").classList.toggle("waits", waiting > 0);
   $("row-reminders").hidden = shut || !has.reminders;
-  $("pinned-rows").hidden = !has.mentions && !has.saved && !has.agents && !has.reminders;
+  $("pinned-rows").hidden = !has.mentions && !has.saved && !has.reminders;
   drawStrip();
 }
 
@@ -1859,7 +1853,6 @@ function laterItems() {
 
 $("row-mentions").addEventListener("click", () => toggleSide("mentions"));
 $("row-saved").addEventListener("click", () => toggleSide("saved"));
-$("row-agents").addEventListener("click", () => toggleSide("agents"));
 // "Quick views", as Teams: Mentions, Saved and Reminders, folded or not
 $("quick-head").addEventListener("click", () => {
   localStorage.setItem("quickShut", localStorage.getItem("quickShut") === "1" ? "0" : "1");
@@ -1925,6 +1918,7 @@ function drawScheduled() {
 // what the window shows, for desktop notifications (none for the chat
 // you are looking at)
 function tellViewing() {
+  if (typeof markAgents === "function") markAgents(); // agents.js
   // an e-mail thread open (mail.js): "mail:<thread>"
   const mail = typeof mailbox !== "undefined" && mailbox.open;
   const conv = mail ? "mail:" + mailbox.open.row.conversation : current && !panel ? current.id : null;

@@ -78,7 +78,7 @@
   }
 })();
 
-// A block of the right column: the line over it (`grip`) drags its height,
+// A block of a side column: the line over it (`grip`) drags its height,
 // a double click puts it back. The blocks above give way down to their
 // least (style.css). Kept in localStorage, under `key`.
 function dragHeight(grip, box, prop, key) {
