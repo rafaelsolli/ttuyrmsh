@@ -2508,13 +2508,19 @@ body.agenda-shut :is(#mu-list, .mu-line, .mu-mix, .music > .pane-grip, .music > 
 .mail-pane > .pane-head, .agents-pane > .pane-head, .tasks-head, .call-head { padding-left: 7px; }
 body:not(.agenda-shut) .ag-head:has(.fold-btn) { padding-left: 7px; gap: 2px; }
 body.chats-folded .list > :not(.list-head, .strip, .mail-pane, .agents-pane), body.chats-folded .list > .list-head > .icon-btn:not(#left-fold),
-body.mail-folded .mail-pane > :not(.pane-head), body.mail-folded .mail-pane .icon-btn,
+body.mail-folded .mail-pane > :not(.pane-head, .pane-grip), body.mail-folded .mail-pane .icon-btn,
 body.agents-folded .agents-pane > :not(.pane-head), body.agents-folded .agents-pane .icon-btn,
-body.tasks-folded .tasks > :not(.pane-head), body.tasks-folded .tasks .icon-btn,
+body.tasks-folded .tasks > :not(.pane-head, .tasks-grip), body.tasks-folded .tasks .icon-btn,
 body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
 body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
 body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
-body.chats-folded .mail-pane > .pane-grip { display: none; }
+/* the middle block folded between two open ones: they share its room, and
+   both its lines drag them; else its own line has nothing to drag */
+body.mail-folded:not(.agents-folded) .list:has(> .mail-pane:not([hidden])):has(> .agents-pane:not([hidden])) > #chats { flex: 1 1 0; }
+body.chats-folded .mail-pane > .pane-grip,
+body.mail-folded.agents-folded .mail-pane > .pane-grip,
+body.mail-folded .mail-pane:has(~ .agents-pane[hidden]) > .pane-grip,
+body.tasks-folded .tasks:not(:has(~ .music.open:not([hidden]))) > .tasks-grip { display: none; }
 body.agents-folded .agents-pane { flex: none; height: auto; min-height: 0; }
 /* the chats and the e-mails folded (or no e-mails): the agents fill it */
 body.chats-folded:not(.agents-folded) :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) { flex: 1; height: auto; }

@@ -229,7 +229,7 @@ $("work-list").addEventListener("contextmenu", (e) => {
 });
 // its top line drags: more calendar or more tasks (double click: as it was)
 {
-  dragHeight($("tasks").querySelector(".tasks-grip"), $("tasks"), "--tasks-h", "tasksHeight"); // panes.js
+  dragHeight($("tasks").querySelector(".tasks-grip"), $("tasks"), "--tasks-h", "tasksHeight", false, { pane: "tasks", box: $("music"), prop: "--music-h", key: "musicHeight" }); // panes.js
 }
 
 function workRowMenu(li, anchor) {

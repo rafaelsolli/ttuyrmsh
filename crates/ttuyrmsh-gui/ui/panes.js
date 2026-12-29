@@ -82,14 +82,19 @@
 // a double click puts it back. The blocks above give way down to their
 // least (style.css). Kept in localStorage, under `key`. `above`: the block is
 // the one over the line, and `prop` the most it takes: it may need less.
-function dragHeight(grip, box, prop, key, above) {
+// `mid`: the grip is a middle block's; while that one is folded its two
+// lines move as one, so this one drags the block under it (`mid.box`...).
+function dragHeight(grip, box, prop, key, above, mid) {
   const root = document.documentElement;
-  const used = () => parseFloat(getComputedStyle(box).height) || 0; // CSS px, whatever the zoom
+  const own = { box, prop, key, above };
+  const line = () => (mid && foldedPanes.has(mid.pane) ? mid : own);
   const kept = localStorage.getItem(key);
   if (kept) root.style.setProperty(prop, kept);
   grip.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    const { box, prop, key, above } = line();
+    const used = () => parseFloat(getComputedStyle(box).height) || 0; // CSS px, whatever the zoom
     const y0 = e.clientY, start = used(), zoom = parseFloat(root.style.zoom) || 1;
     let moved = false;
     const move = (ev) => {
@@ -110,6 +115,7 @@ function dragHeight(grip, box, prop, key, above) {
     grip.setPointerCapture(e.pointerId);
   });
   grip.addEventListener("dblclick", () => {
+    const { prop, key } = line();
     root.style.removeProperty(prop);
     localStorage.removeItem(key);
   });
