@@ -11,6 +11,11 @@ let webRoom = null; // the box it lies over, in the panel
 let webShown = ""; // the page it holds, asked for by us; "" when there is none
 let webPlaced = ""; // what it was last told
 let webHost = "";
+// left for a chat, it goes by itself after this: Jira's page alone takes
+// several times the memory of the whole app, and works on unseen. The
+// minute is for a quick look elsewhere, with a comment half written.
+const WEB_STAYS = 60e3;
+let webGoing = 0;
 
 async function openWeb(r, source) {
   const browser = () => invoke("open_url", { url: r.url }).catch((e) => toast(String(e)));
@@ -80,6 +85,8 @@ function closeWeb() {
   const here = webRoom && webRoom.isConnected;
   webRoom = null;
   webShown = webPlaced = "";
+  clearTimeout(webGoing);
+  webGoing = 0;
   webSize.disconnect();
   webSeen.disconnect();
   if (WEB_INSIDE) invoke("web_close").catch(() => {});
@@ -110,6 +117,12 @@ function webPlace() {
     if (r.width && r.height && !webCovered(r)) at = [(r.left - w.left) / w.width, (r.top - w.top) / w.height, r.width / w.width, r.height / w.height];
   }
   document.body.classList.toggle("web-on", !!at);
+  // under a menu or a dialog is not left
+  const left = !webRoom || !webRoom.isConnected || $("panel").hidden;
+  if (!left) {
+    clearTimeout(webGoing);
+    webGoing = 0;
+  } else webGoing = webGoing || setTimeout(closeWeb, WEB_STAYS);
   const said = JSON.stringify(at);
   if (said === webPlaced) return;
   webPlaced = said;
