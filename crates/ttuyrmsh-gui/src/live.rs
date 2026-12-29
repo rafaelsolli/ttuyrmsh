@@ -321,7 +321,7 @@ fn gif(tag: &str, full: &str) -> Option<String> {
     let url = String::from_utf8(B64.decode(full).ok()?).ok().filter(|u| gifs::is_gif(u))?;
     let dim = |k| crate::attr(tag, k).and_then(|v| v.parse::<u32>().ok()).filter(|&n| n > 0);
     let title = html::decode_entities(crate::attr(tag, "alt").unwrap_or(""));
-    Some(gifs::html(&url, dim("width")?, dim("height")?, &title))
+    Some(gifs::html(&url, dim("width").zip(dim("height")), &title))
 }
 
 /// The message a reply quotes.
@@ -1728,6 +1728,14 @@ mod tests {
         // not Teams' own: its text, as before
         let web = crate::sanitize(r#"<p><img src="https://example.com/v1/objects/0-a/views/imgo"></p>"#);
         assert_eq!(outgoing(&web), "<p>image</p>");
+    }
+
+    #[test]
+    fn a_gif_with_no_size_stays_a_gif() {
+        use base64::Engine;
+        let full = super::B64.encode("https://media0.giphy.com/media/a/giphy.gif");
+        let out = outgoing(&format!(r#"<p><img class="pic" alt="oi" data-full="{full}"></p>"#));
+        assert_eq!(out, r#"<p><img src="https://media0.giphy.com/media/a/giphy.gif" alt="oi" itemtype="http://schema.skype.com/Giphy"></p>"#);
     }
 
     #[test]

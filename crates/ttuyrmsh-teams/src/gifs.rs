@@ -79,10 +79,12 @@ fn gif(v: &Value) -> Option<Gif> {
     })
 }
 
-/// A GIF in a message, as Teams writes it.
-pub fn html(url: &str, width: u32, height: u32, title: &str) -> String {
+/// A GIF in a message, as Teams writes it; some of its apps leave the size
+/// out.
+pub fn html(url: &str, size: Option<(u32, u32)>, title: &str) -> String {
+    let size = size.map(|(w, h)| format!(r#" width="{w}" height="{h}""#)).unwrap_or_default();
     format!(
-        r#"<img src="{}" width="{width}" height="{height}" alt="{}" itemtype="http://schema.skype.com/Giphy">"#,
+        r#"<img src="{}"{size} alt="{}" itemtype="http://schema.skype.com/Giphy">"#,
         crate::html::escape(url),
         crate::html::escape(title),
     )
@@ -133,7 +135,7 @@ mod tests {
     #[test]
     fn as_teams_writes_it() {
         assert_eq!(
-            html("https://media0.giphy.com/a.gif?x=1&y=2", 20, 10, r#"Say "hi""#),
+            html("https://media0.giphy.com/a.gif?x=1&y=2", Some((20, 10)), r#"Say "hi""#),
             r#"<img src="https://media0.giphy.com/a.gif?x=1&amp;y=2" width="20" height="10" alt="Say &quot;hi&quot;" itemtype="http://schema.skype.com/Giphy">"#
         );
     }

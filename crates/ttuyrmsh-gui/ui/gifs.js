@@ -17,8 +17,9 @@ function gifImg(g) {
 }
 
 function insertGif(g) {
-  // not in a piece of code: after it
-  const code = upTo(codeNode(), "pre, code");
+  // not in a piece of code, where it would be lost: after it, and after the
+  // whole block, not only the <code> in it
+  const code = caretBlock() || upTo(codeNode(), "code");
   if (code) {
     const after = document.createRange();
     after.setStartAfter(code);
