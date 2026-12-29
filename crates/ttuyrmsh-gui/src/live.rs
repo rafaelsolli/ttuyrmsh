@@ -1189,30 +1189,37 @@ pub async fn older(h: AppHandle, conv: String, before: u64, limit: u32) -> Resul
     let app = h.state::<App>();
     let limit = limit.clamp(1, 200);
     let rows = |raw: &[ttuyrmsh_core::chatsvc::Message]| raw.iter().filter_map(|m| crate::row(&app, m)).collect::<Vec<_>>();
-    let disk = || -> Result<Older, String> {
-        let raw = app.cache.messages_before(&conv, Some(before), limit).map_err(err)?;
-        Ok(Older { more: raw.len() as u32 >= limit, rows: rows(&raw) })
-    };
-    let (Some(chain), Ok(b)) = (app.cache.chain(&conv).map_err(err)?, live(&app)) else { return disk() };
-    if before > chain.floor {
-        let raw: Vec<_> = app
-            .cache
-            .messages_before(&conv, Some(before), limit)
-            .map_err(err)?
-            .into_iter()
-            .filter(|m| m.sort_key().0 >= chain.floor)
-            .collect();
-        if !raw.is_empty() {
-            return Ok(Older { rows: rows(&raw), more: true });
+    let mut before = before;
+    // a page may draw nothing at all (see `drawn`): then on to the next,
+    // or the window would ask for the same one again
+    for _ in 0..20 {
+        let (Some(chain), Ok(b)) = (app.cache.chain(&conv).map_err(err)?, live(&app)) else {
+            let read = |b, n| app.cache.messages_before(&conv, b, n);
+            let rows = crate::drawn(limit as usize, false, Some(before), read, |m| crate::row(&app, m)).map_err(err)?;
+            return Ok(Older { more: rows.len() >= limit as usize, rows });
+        };
+        let mut raw = Vec::new();
+        let mut more = true;
+        if before > chain.floor {
+            raw = app.cache.messages_before(&conv, Some(before), limit).map_err(err)?;
+            raw.retain(|m| m.sort_key().0 >= chain.floor);
         }
+        if raw.is_empty() {
+            let Some(link) = chain.link else { return Ok(Older { rows: Vec::new(), more: false }) };
+            let client = b.client(&app).await.map_err(err)?;
+            let page = client.older_page_tracked(&conv, &link).await.map_err(err)?;
+            more = page.older.is_some();
+            raw = page.messages;
+            raw.retain(|m| m.sort_key().0 < before);
+            resolve(&app, &b, raw.iter().filter_map(|m| m.sender_mri().map(str::to_string)).collect()).await;
+        }
+        let rows = rows(&raw);
+        if !rows.is_empty() || !more {
+            return Ok(Older { rows, more });
+        }
+        before = raw.first().map_or(before, |m| m.sort_key().0);
     }
-    let Some(link) = chain.link else { return Ok(Older { rows: Vec::new(), more: false }) };
-    let client = b.client(&app).await.map_err(err)?;
-    let page = client.older_page_tracked(&conv, &link).await.map_err(err)?;
-    let raw: Vec<_> = page.messages.into_iter().filter(|m| m.sort_key().0 < before).collect();
-    resolve(&app, &b, raw.iter().filter_map(|m| m.sender_mri().map(str::to_string)).collect()).await;
-    let more = page.older.is_some();
-    Ok(Older { rows: rows(&raw), more })
+    Ok(Older { rows: Vec::new(), more: true })
 }
 
 /// Names for new people first (a new 1:1 would be "(1:1)"), then one event

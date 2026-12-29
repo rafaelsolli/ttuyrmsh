@@ -334,13 +334,41 @@ fn messages(
     after: Option<u64>,
     limit: u32,
 ) -> Result<Vec<MessageRow>, String> {
-    let limit = limit.clamp(1, 200);
-    let raw = match after {
-        Some(a) => app.cache.messages_after(&conv, a, limit),
-        None => app.cache.messages_before(&conv, before, limit),
+    let limit = limit.clamp(1, 200) as usize;
+    match after {
+        Some(a) => drawn(limit, true, Some(a), |a, n| app.cache.messages_after(&conv, a.unwrap_or(0), n), |m| row(&app, m)),
+        None => drawn(limit, false, before, |b, n| app.cache.messages_before(&conv, b, n), |m| row(&app, m)),
     }
-    .map_err(|e| e.to_string())?;
-    Ok(raw.iter().filter_map(|m| row(&app, m)).collect())
+    .map_err(|e| e.to_string())
+}
+
+/// `limit` rows, oldest first, from as many stored pages as they take: some
+/// messages draw nothing (`row`), and the window takes a short page for the
+/// chat's end. `read` gives up to so many messages on from an id, oldest
+/// first; `up` when it goes towards the newest. Fewer rows only at the end.
+pub(crate) fn drawn<T>(
+    limit: usize,
+    up: bool,
+    mut from: Option<u64>,
+    read: impl Fn(Option<u64>, u32) -> anyhow::Result<Vec<Message>>,
+    draw: impl Fn(&Message) -> Option<T>,
+) -> anyhow::Result<Vec<T>> {
+    let mut out = std::collections::VecDeque::new();
+    while out.len() < limit {
+        let want = limit - out.len();
+        let raw = read(from, want as u32)?;
+        if up {
+            out.extend(raw.iter().filter_map(&draw));
+        } else {
+            raw.iter().rev().filter_map(&draw).for_each(|r| out.push_front(r));
+        }
+        let edge = if up { raw.last() } else { raw.first() };
+        match edge {
+            Some(m) if raw.len() == want => from = Some(m.sort_key().0),
+            _ => break,
+        }
+    }
+    Ok(out.into())
 }
 
 pub(crate) fn row(app: &App, m: &Message) -> Option<MessageRow> {
@@ -1193,6 +1221,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_full_though_some_messages_draw_nothing() {
+        let all: Vec<Message> = (1..=10u64).map(|i| serde_json::from_value(serde_json::json!({ "id": i.to_string() })).unwrap()).collect();
+        let id = |m: &Message| m.sort_key().0;
+        let before = |b: Option<u64>, n: u32| {
+            let v: Vec<_> = all.iter().filter(|m| b.is_none_or(|b| id(m) < b)).cloned().collect();
+            Ok(v[v.len().saturating_sub(n as usize)..].to_vec())
+        };
+        let after = |a: Option<u64>, n: u32| Ok(all.iter().filter(|m| id(m) > a.unwrap_or(0)).take(n as usize).cloned().collect());
+        // 7 to 9 draw nothing
+        let draw = |m: &Message| Some(id(m)).filter(|i| !(7..=9).contains(i));
+        assert_eq!(drawn(4, false, None, before, draw).unwrap(), [4, 5, 6, 10]);
+        assert_eq!(drawn(4, false, Some(4), before, draw).unwrap(), [1, 2, 3], "short only at the start");
+        assert_eq!(drawn(3, true, Some(5), after, draw).unwrap(), [6, 10]);
+        assert_eq!(drawn(2, true, Some(5), after, draw).unwrap(), [6, 10]);
+    }
 
     #[test]
     fn an_image_file_without_teams_preview_gets_graphs() {
