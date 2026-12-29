@@ -1058,6 +1058,7 @@ fn main() {
             work::work_remove_github,
             calls::call_available,
             calls::call_join,
+            calls::call_pictures,
             calls::call_person,
             calls::call_answer,
             calls::call_decline,

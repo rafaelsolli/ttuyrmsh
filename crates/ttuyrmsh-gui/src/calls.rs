@@ -122,8 +122,45 @@ pub fn renamed(h: &AppHandle) {
     }
 }
 
+/// The last picture of each line, until the page takes it. Never a queue:
+/// some seventy come in a second, and a page that fell behind would draw
+/// old ones first, with your typing waiting its turn after them.
+static PICTURES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// The page was told there are some, and has not come for them yet.
+static TOLD: AtomicBool = AtomicBool::new(false);
+
+fn no_pictures() {
+    if let Ok(mut p) = PICTURES.lock() {
+        p.clear();
+    }
+    TOLD.store(false, Ordering::Release);
+}
+
+/// The new pictures of `lines` (the ones in sight).
+#[tauri::command]
+pub fn call_pictures(lines: Vec<String>) -> BTreeMap<String, String> {
+    TOLD.store(false, Ordering::Release);
+    let Ok(mut p) = PICTURES.lock() else { return BTreeMap::new() };
+    lines.into_iter().filter_map(|l| p.remove(&l).map(|jpeg| (l, jpeg))).collect()
+}
+
 /// The running call's news, to the page.
 fn tell(h: &AppHandle, v: Option<serde_json::Value>) {
+    if let Some(serde_json::Value::Object(o)) = &v {
+        if let (Some("picture"), Some(line), Some(jpeg)) = (o["type"].as_str(), o.get("line").and_then(|l| l.as_str()), o.get("jpeg").and_then(|j| j.as_str())) {
+            if let Ok(mut p) = PICTURES.lock() {
+                p.insert(line.to_string(), jpeg.to_string());
+            }
+            if !TOLD.swap(true, Ordering::AcqRel) {
+                let _ = h.emit_to("main", "call-pictures", ());
+            }
+            return;
+        }
+    }
+    // a line may have changed hands, and a call ended has none
+    if v.as_ref().is_none_or(|v| v["type"] == "people") {
+        no_pictures();
+    }
     let over = v.is_none();
     if let Ok(mut last) = NAMED.lock() {
         match &v {
@@ -149,6 +186,7 @@ fn run(h: AppHandle, args: &[&str]) -> Result<(), String> {
     if running.is_some() {
         return Err("you are in a call already".into());
     }
+    no_pictures();
     let log = new_log(LAST_LOG);
     let mut args = args.to_vec();
     if let Some(l) = &log {

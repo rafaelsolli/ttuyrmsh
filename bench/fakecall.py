@@ -6,7 +6,11 @@ Bia shares a "screen", Caio only listens, Mia waits in the lobby.
 With --to or --ring, a 1:1 call instead (TTUYRMSH_FAKE_RING=Ana makes
 the TUI ring).
 FAKECALL_CAMERAS=9: that many people with cameras instead (nine come in
-at most, as in a real one), no screen.
+at most, as in a real one), no screen. With it, to weigh a busy meeting:
+FAKECALL_SCREEN=1 the first one shares a screen as big as a real one's,
+FAKECALL_CROWD=90 as many more people without a camera, FAKECALL_ROSTER=1
+someone's microphone goes on or off every second, and who speaks changes
+four times a second.
 
     TTUYRMSH_CALL_EXE=bench/fakecall.py python3 -I bench/tuishot.py --out x.png --keys "<A-j>" --wait 3
 """
@@ -20,6 +24,7 @@ if "--help" in sys.argv:
 
 
 def say(**v):
+    v["at"] = time.time() * 1000  # when it was said: how late the page hears it
     sys.stdout.write(json.dumps(v) + "\n")
     sys.stdout.flush()
 
@@ -60,9 +65,23 @@ people = [
     {"mri": "8:orgid:caio", "name": "Caio Prado", "line": None, "screen": None},
 ]
 crowd = int(os.environ.get("FAKECALL_CAMERAS", 0))
+desk = []
+if crowd and os.environ.get("FAKECALL_SCREEN"):
+    # a page of small text that scrolls: as heavy as a real screen's JPEG
+    for k in range(4):
+        img = Image.new("RGB", (1600, 900), (250, 250, 250))
+        d = ImageDraw.Draw(img)
+        for y in range(0, 900, 14):
+            d.text((20, y), " ".join(f"{(y * 7 + x * 13 + k * 14) % 9973:04d}" for x in range(50)), fill=(40, 40, 60))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=70)
+        desk.append(base64.b64encode(out.getvalue()).decode())
 if crowd:
     names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga", "Nina Alves"]
     people = [{"mri": f"8:orgid:p{i}", "name": names[i % 12], "camera": True, "line": str(i + 2) if i < 9 else None, "screen": None} for i in range(crowd)]
+    if desk:
+        people[0]["screen"] = "20"
+    people += [{"mri": f"8:orgid:q{i}", "name": f"Pessoa {i}", "camera": False, "line": None, "screen": None, "muted": True} for i in range(int(os.environ.get("FAKECALL_CROWD", 0)))]
 if "--to" in sys.argv or "--ring" in sys.argv:
     # a 1:1: it rings (there, or here till "answer"), then they talk;
     # the other one's camera comes on by itself, ours when asked
@@ -113,6 +132,7 @@ for s in ("joining", "connecting the media", "in the lobby", "in the meeting"):
 say(type="people", people=people)
 say(type="lobby", names=state["lobby"])
 t0 = time.time()
+beat = 0
 while True:
     r, _, _ = select.select([sys.stdin], [], [], 0.125)
     if r:
@@ -155,6 +175,15 @@ while True:
             say(type="people", people=people)
     t = time.time() - t0
     if crowd:
+        beat += 1
+        if desk and beat % 2:
+            say(type="picture", line="20", jpeg=desk[beat // 2 % 4])
+        if os.environ.get("FAKECALL_ROSTER"):
+            if beat % 2:
+                say(type="speaking", who=[people[beat // 2 % len(people)]["mri"]])
+            if beat % 8 == 0:
+                people[-1]["muted"] = not people[-1].get("muted")
+                say(type="people", people=people)
         for i, p in enumerate(people):
             if p["line"]:
                 picture(p["line"], 360, 202, t + i, (40 + i * 18, 70, 150 - i * 10), (90, 40 + i * 14, 110), p["name"])

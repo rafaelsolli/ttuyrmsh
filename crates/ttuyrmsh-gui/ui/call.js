@@ -29,6 +29,7 @@ async function joinCall(what, title, orElse) {
 }
 
 function startCall(what) {
+  callTiles.clear();
   callOn = { since: 0, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], clip: {}, focus: null, step: t("Connecting…"), ...what };
   if (!agenda.open) setAgenda(true);
   drawCall();
@@ -159,6 +160,7 @@ const CALL_ENDS = {
 
 listen("call", ({ payload: e }) => {
   if (!callOn) return;
+  // the app's come by takePictures; made-up ones (bench/shot.py) like this
   if (e.type === "picture") return showPicture(e.line, e.jpeg);
   if (e.type === "devices") return callMenu(e);
   if (e.type === "step") {
@@ -216,12 +218,14 @@ listen("call", ({ payload: e }) => {
     const shown = e.people.find((p) => p.spotlight && !lit.has(p.mri));
     if (shown && !(callOn.focus || "").startsWith("screen:")) callOn.focus = shown.mri;
     else if (!shown && lit.has(callOn.focus) && !e.people.some((p) => p.spotlight && p.mri === callOn.focus)) callOn.focus = null;
-    drawCallTiles();
+    drawPeopleSoon();
   } else if (e.type === "playing") clipNews(e);
   else if (e.type === "lobby") callOn.lobby = e.names;
   else if (e.type === "ended" || e.type === "exit") {
     const why = e.type === "ended" && e.why && !["hung up", "done"].includes(e.why) ? e.why : "";
     callOn = null;
+    rosterWhere = "";
+    callTiles.clear();
     clipQuiet();
     callMenuFor = "";
     if ($("menu")?.classList.contains("call-menu")) closeMenu();
@@ -364,27 +368,46 @@ function showReaction(who, name) {
   }, 4000);
 }
 
+// a tile stays as long as what it shows does: with a hundred people, one
+// microphone made all of them again, a tenth of a second your typing waited
+const callTiles = new Map(); // key → { of, tile }
+function keptTile(key, ...of) {
+  const now = JSON.stringify([callOn.focus === key, ...of]);
+  const had = callTiles.get(key);
+  if (had && had.of === now) return had.tile;
+  const tile = callTile(key, ...of);
+  callTiles.set(key, { of: now, tile });
+  return tile;
+}
+function setTiles(box, tiles) {
+  // the ones gone first: then those that stay are already in their places
+  const stay = new Set(tiles);
+  for (const c of [...box.children]) if (!stay.has(c)) c.remove();
+  tiles.forEach((tile, i) => box.children[i] !== tile && box.insertBefore(tile, box.children[i] || null));
+}
+
 function drawCallTiles() {
   if (!callOn) return;
   const cams = new Set(); // the others' cameras that come in
-  const all = [["me", callTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera || callOn.clip.picture, false, false, { muted: callOn.muted, hand: callOn.hand ? 0 : null })]];
+  const all = [["me", keptTile("me", t("You"), window.__TTUYRMSH_ME__, "me", callOn.camera || callOn.clip.picture, false, false, { muted: callOn.muted, hand: callOn.hand ? 0 : null })]];
   // whose hand went up first
   const queue = callOn.people.filter((p) => p.hand != null).sort((a, b) => a.hand - b.hand).map((p) => p.mri);
-  if (callOn.sharing) all.push(["screen:me", callTile("screen:me", t("Your screen"), null, "screen", true, true)]);
+  if (callOn.sharing) all.push(["screen:me", keptTile("screen:me", t("Your screen"), null, "screen", true, true)]);
   for (const p of callOn.people) {
     const name = p.name || t("A guest");
-    if (p.screen) all.unshift(["screen:" + p.mri, callTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
-    all.push([p.mri, callTile(p.mri, name, p.mri, p.line || "", !!p.line, false, p.camera && !p.line, { ...p, place: queue.length > 1 ? queue.indexOf(p.mri) + 1 : 0 })]);
+    if (p.screen) all.unshift(["screen:" + p.mri, keptTile("screen:" + p.mri, t("{0}'s screen", { 0: name }), p.mri, p.screen, true, true)]);
+    all.push([p.mri, keptTile(p.mri, name, p.mri, p.line || "", !!p.line, false, p.camera && !p.line, { ...p, place: queue.length > 1 ? queue.indexOf(p.mri) + 1 : 0 })]);
     if (p.line) cams.add(p.mri);
   }
   const big = all.find(([k]) => k === callOn.focus);
   $("call-stage").hidden = !big;
-  $("call-stage").replaceChildren(...(big ? [big[1]] : []));
+  setTiles($("call-stage"), big ? [big[1]] : []);
   // nobody picked: the cameras fill the pane; else they line up with the others
   const inGrid = big ? [] : all.filter(([k]) => cams.has(k));
   const rest = all.filter((x) => x !== big && !inGrid.includes(x)).sort((a, b) => cams.has(b[0]) - cams.has(a[0]));
-  $("call-cams").replaceChildren(...inGrid.map(([, tile]) => tile));
-  $("call-grid").replaceChildren(...rest.map(([, tile]) => tile));
+  setTiles($("call-cams"), inGrid.map(([, tile]) => tile));
+  setTiles($("call-grid"), rest.map(([, tile]) => tile));
+  for (const key of callTiles.keys()) if (!all.some(([k]) => k === key)) callTiles.delete(key);
   // a redraw keeps what floats
   for (const [who, floats] of callFloats) if (floats.length) document.querySelector(`#callpane .call-tile[data-key="${CSS.escape(who)}"]`)?.append(...floats);
   fitCams();
@@ -422,6 +445,65 @@ new ResizeObserver(() => callOn && fitCams()).observe($("call-scroll"));
 const callPictures = new Map(); // line → its last picture (a data: URL)
 const callOwners = new Map(); // line → whose picture it carries (mri)
 let callLooked = ""; // whose camera we last asked to come sharp
+
+// with many people someone's microphone changes all the time, and each
+// time every tile is made again: at most once a second. At once when who is
+// where changes: a picture never shows under someone else's name.
+let rosterDrawn = 0, rosterTimer = 0, rosterWhere = "";
+function drawPeopleSoon() {
+  const where = JSON.stringify([callOn.focus, callOn.people.map((p) => [p.mri, p.line, p.screen, p.camera, p.spotlight])]);
+  if (where !== rosterWhere) {
+    rosterWhere = where;
+    rosterDrawn = performance.now();
+    return drawCallTiles();
+  }
+  if (rosterTimer) return;
+  rosterTimer = setTimeout(() => {
+    rosterTimer = 0;
+    rosterDrawn = performance.now();
+    drawCallTiles();
+  }, Math.max(0, rosterDrawn + 1000 - performance.now()));
+}
+
+// The pictures are fetched, not sent to us: the newest of each tile in
+// sight, all together, and the next ones only once these are drawn. Slower
+// while you type, which this same thread has to draw too.
+const PICTURES_GAP = 150, PICTURES_TYPING = 400;
+let picturesAt = 0, picturesBusy = false, picturesMore = false, typedAt = -1e9;
+document.addEventListener("beforeinput", () => (typedAt = performance.now()), true);
+const picturesDrawn = () => new Promise((go) => {
+  // no frames come to a window out of sight
+  const late = setTimeout(go, 500);
+  requestAnimationFrame(() => setTimeout(() => (clearTimeout(late), go()), 0));
+});
+async function takePictures() {
+  picturesMore = true;
+  if (picturesBusy) return;
+  picturesBusy = true;
+  try {
+    while (picturesMore && callOn && !document.hidden) {
+      const gap = performance.now() - typedAt < 1500 ? PICTURES_TYPING : PICTURES_GAP;
+      const wait = picturesAt + gap - performance.now();
+      if (wait > 0) await new Promise((go) => setTimeout(go, wait));
+      picturesMore = false;
+      picturesAt = performance.now();
+      const pane = $("call-scroll").getBoundingClientRect();
+      const lines = [...document.querySelectorAll("#callpane .call-tile.video")].filter((tile) => {
+        const r = tile.getBoundingClientRect();
+        return r.height && r.bottom > pane.top && r.top < pane.bottom;
+      }).map((tile) => tile.dataset.line);
+      const got = await invoke("call_pictures", { lines });
+      if (!callOn) break;
+      for (const [line, jpeg] of Object.entries(got)) showPicture(line, jpeg);
+      await picturesDrawn();
+    }
+  } catch (e) {
+    console.warn("call pictures", e);
+  }
+  picturesBusy = false;
+}
+listen("call-pictures", takePictures);
+document.addEventListener("visibilitychange", () => callOn && !document.hidden && takePictures());
 
 function showPicture(line, jpeg) {
   callPictures.set(line, "data:image/jpeg;base64," + jpeg);
