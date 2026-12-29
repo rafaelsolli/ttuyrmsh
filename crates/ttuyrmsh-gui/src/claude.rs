@@ -148,6 +148,24 @@ fn transcript(msgs: &[Message], names: &ttuyrmsh_core::profiles::Names) -> Strin
     }))
 }
 
+/// The chat's messages as text, for a session of Claude Code about them:
+/// from `first` to `last`, else its latest 80; with its title and id.
+#[tauri::command]
+pub fn chat_text(h: AppHandle, conv: String, first: Option<u64>, last: Option<u64>) -> Result<String, String> {
+    let app = h.state::<App>();
+    let mut msgs = match (first, last) {
+        (Some(first), Some(last)) => {
+            let mut m = app.cache.messages_after(&conv, first.saturating_sub(1), 400).map_err(err)?;
+            m.retain(|m| m.sort_key().0 <= last);
+            m
+        }
+        _ => app.cache.messages_before(&conv, None, ai::SUMMARY_MESSAGES as u32).map_err(err)?,
+    };
+    msgs.retain(|m| m.is_chat());
+    let names = app.names.read().map_err(|_| "names")?;
+    Ok(format!("# {}\n\nMicrosoft Teams chat, id {conv}\n\n{}", title(&app, &conv, &names), transcript(&msgs, &names)))
+}
+
 /// The chat's frames: conversations with Claude about some of its messages.
 #[tauri::command]
 pub fn frames(h: AppHandle, conv: String) -> Result<Vec<Frame>, String> {

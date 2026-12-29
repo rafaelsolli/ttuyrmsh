@@ -733,6 +733,7 @@ function drawDetail(ev) {
   };
   if (ev.chat) link("chat-circle-text", t("Meeting chat"), () => openById(ev.chat, ev.subject, "meeting"));
   if (ev.web_link) link("arrow-square-out", t("Open in Outlook"), () => invoke("open_url", { url: ev.web_link }).catch(() => {}));
+  if (actionsOn()) link("terminal-window", t("Claude Code"), (e) => showMenu(actionItems(eventAction(ev)), e.currentTarget)); // actions.js
   const organizer = ev.response === "organizer";
   link("trash", organizer && !ev.cancelled ? t("Cancel the meeting") : t("Delete"), () =>
     confirmDialog(organizer && !ev.cancelled ? t("Cancel this meeting? Outlook tells the attendees.") : t("Delete it from your calendar? Others are not affected."), t("Delete"), async () => {

@@ -885,6 +885,7 @@ function chatMenu(c, anchor) {
     (c.kind === "group" || c.kind === "meeting") && { icon: icons[c.id] || "smiley-sticker", label: t("Icon"), sub: () => iconGrid(c.id) },
     { icon: "hash", label: t("Tags…"), act: () => ownDialog(c, t("Tags"), t("Only here: #tag filters the list. Separate with spaces or commas."), c.tags.map((t) => "#" + t).join(" "), "set_tags", "tags") },
     featureOn("claude") && { icon: "sparkle", label: t("Summarize with Claude"), sub: () => summarizeItems(c) },
+    actionsRow(chatAction(c)), // actions.js
   ].filter(Boolean), anchor);
 }
 
@@ -3898,6 +3899,7 @@ function messageMenu(m, anchor) {
     }) },
     { icon: "alarm", label: t("Remind me"), sub: () => remindItems(m) },
     featureOn("claude") && { icon: "sparkle", label: t("Ask Claude about this"), act: () => openFrame(m) },
+    actionsRow(messageAction(m)), // actions.js
     m.mine && { icon: "trash", label: t("Delete"), hint: "Del", act: () => confirmDialog(t("Delete this message?"), t("Delete"), () => act(t("Deleted"), "delete", { conv, id }, () => dropMsg(msgs.findIndex((x) => x.id === m.id)))) },
     { icon: pinned ? "push-pin-fill" : "push-pin", label: pinned ? t("Unpin") : t("Pin for everyone"), hint: "P", act: () => act(pinned ? t("Unpinned") : t("📌 Pinned for everyone"), "pin", { conv, id, pin: !pinned }, () => {
       pinned ? info.pinned.delete(id) : info.pinned.add(id);

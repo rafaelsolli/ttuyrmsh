@@ -68,6 +68,7 @@ function webHead(r, source, browser) {
   head.append(
     button("caret-left", t("Back"), go("back")),
     where,
+    ...(listOf(r, source) ? [actionsButton(workAction(listOf(r, source).id, r, source))] : []), // actions.js
     button("arrows-clockwise", t("Refresh"), go("reload")),
     button("arrow-square-out", source === "jira" ? t("Open in Jira") : t("Open in GitHub"), browser),
     button("x", t("Close"), closeWeb));

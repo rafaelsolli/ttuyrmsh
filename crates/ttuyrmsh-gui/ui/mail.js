@@ -288,6 +288,7 @@ function mailMenu(li, anchor) {
     { icon: "folder-simple", label: t("Move to"), sub: () => mailPlaces(folder).map((p) => ({ icon: icons["mail:" + p.id] || "folder-simple", label: p.name, act: () => mailDo(r, folder, "move", p.id) })) },
     { icon: "archive", label: t("Archive"), act: () => mailDo(r, folder, "archive") },
     { icon: "trash", label: t("Delete"), danger: true, act: () => mailDo(r, folder, "delete") },
+    ...(actionsOn() && r.conversation ? ["-", actionsRow(mailAction(r))] : []), // actions.js
   ], anchor);
 }
 
@@ -1458,6 +1459,7 @@ function mailMessageMenu(m, anchor) {
     { icon: "video-camera", label: t("Meeting with everyone"), act: () => meetAbout(r) },
     "-",
     featureOn("claude") && { icon: "sparkle", label: t("Ask Claude about this"), act: () => openMailFrame(r) },
+    actionsRow(mailsAction(r)), // actions.js
     r.conversation && (place === "deleteditems"
       ? { icon: "bell", label: t("Stop ignoring"), act: () => unignoreMail(r) }
       : { icon: "bell-slash", label: t("Ignore conversation"), act: () => ignoreMail(r) }),

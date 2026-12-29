@@ -210,6 +210,11 @@ $("work-list").addEventListener("click", (e) => {
   toggleSec(sec.dataset.sec, true);
 });
 $("work-list").addEventListener("contextmenu", (e) => {
+  const li = e.target.closest(".chat");
+  if (li && li.work) {
+    e.preventDefault();
+    return workRowMenu(li, { x: e.clientX, y: e.clientY });
+  }
   const sec = e.target.closest(".sec");
   if (!sec) return;
   e.preventDefault();
@@ -218,6 +223,17 @@ $("work-list").addEventListener("contextmenu", (e) => {
 // its top line drags: more calendar or more tasks (double click: as it was)
 {
   dragHeight($("tasks").querySelector(".tasks-grip"), $("tasks"), "--tasks-h", "tasksHeight"); // panes.js
+}
+
+function workRowMenu(li, anchor) {
+  const l = workLists.find((x) => x.id === li.listId);
+  if (!l) return;
+  const r = li.work;
+  showMenu([
+    ...(actionsOn() ? [...actionItems(workAction(l.id, r, l.source)), "-"] : []), // actions.js
+    { icon: "arrow-square-out", label: l.source === "jira" ? t("Open in Jira") : t("Open in GitHub"), act: () => invoke("open_url", { url: r.url }).catch((e) => toast(String(e))) },
+    { icon: "link", label: t("Copy link"), act: () => { copy(r.url); toast(t("Link copied")); } },
+  ], anchor);
 }
 
 // Jira's or GitHub's state, as a mark and a word
@@ -313,7 +329,7 @@ function workHead(r, source) {
     for (const li of document.querySelectorAll("#work-list .chat.on")) li.classList.remove("on");
     closePanel();
   });
-  head.append(where, web, again, x);
+  head.append(where, actionsButton(workAction(workOpen.listId, r, source)), web, again, x);
   return head;
 }
 

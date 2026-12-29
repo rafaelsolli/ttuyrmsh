@@ -97,6 +97,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Claude proposes a reply; you send it            | — | ✅ | ✅ | ✅ `save_draft` |
 | Claude Code itself, in a terminal of the app    | — | — | ✅ | — |
 | Every Claude Code session on this computer: who waits for you, works, is ready | — | — | ✅ | — |
+| Your own actions ("Develop", "Review"…) on a Jira issue, a pull request, a chat, an e-mail or an event, as a Claude Code session | — | — | ✅ | — |
 | Claude's model, effort, permissions, chosen in Settings | — | ✅ (the GUI's) | ✅ | — |
 | Teams as tools for any agent                    | — | — | — | ✅ |
 

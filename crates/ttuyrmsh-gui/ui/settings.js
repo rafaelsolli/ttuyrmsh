@@ -321,6 +321,7 @@ function dialogButtons(card, close, save) {
     }
     ok.disabled = false;
   });
+  return ok;
 }
 
 // the Microsoft account you signed in with (its sign-out is on your
@@ -652,6 +653,7 @@ const SECTION_BODY = {
           group(t("Sessions"), t("The ones you start in Agents. What you choose here wins over the command's own options, and counts from the next session on."), ...claudeHow(o, "sessions", draw)),
           group(t("Quick answers"), t("Summaries, rewrites and questions about messages and e-mails. A lighter model answers sooner."), ...claudeHow(o, "answers", draw)),
         ] : []),
+        ...(can && actionsOn() ? [actionsGroup()] : []), // actions.js
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents view.")))] : []),
       );
     };

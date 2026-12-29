@@ -949,13 +949,16 @@ there when the other needs it. Checked items are done in the GUI.
       worktree and MCP servers, apart for sessions and for quick answers
       (`ai::Options`, the TUI's answers too). Plain asks start none of your
       MCP servers: a summary's start went from 5.6 s to 2.5 s
-    - [ ] Actions of your own: a name, an icon, where it shows (a chat, a
-      block of messages, an e-mail thread or block, an event, a Jira issue,
-      a GitHub issue or pull request), a prompt with variables ({key},
-      {url}…) and a folder; started from the ✦ and ⋯ of each place, as a
-      session with the item as its context, marked as data and not as
-      orders. A map from a Jira project or a repository to its folder.
-      First on Jira and GitHub, then chats and e-mail, then events
+    - [x] Actions of your own (2026-12-29, `ui/actions.js`): a name, an
+      icon, where it shows (a Jira issue, a GitHub issue or pull request, a
+      chat, messages, an e-mail conversation or its e-mails, an event), a
+      request with fields ({key}, {url}, {repo}, {number}, {branch}…) and a
+      folder; from the ✦ of an open task and the menus. Each Jira project
+      and repository keeps its folder. What the item is goes in a file only
+      you can read, which Claude is told is information and not orders, and
+      may read without asking; `--add-dir` would ask to trust the folder.
+      Titles and other people's text are not fields: they would speak as
+      you. The file goes with the session's line on the board
     - [ ] Seen only offscreen: a real window's mouse, selection and
       clipboard, Windows and macOS
 

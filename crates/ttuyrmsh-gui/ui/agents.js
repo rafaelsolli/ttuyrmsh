@@ -9,6 +9,8 @@ const agentSay = {
 };
 // what it waits for, in Claude Code's words; others show as they are
 const agentWhy = (why) => ({ "permission prompt": t("asks permission"), "input needed": t("asks you something"), "": "" })[why] ?? why;
+// what it was started from (actions.js)
+const AGENT_FROM = { jira: "kanban", issue: "github-logo", pr: "github-logo", chat: "chat-circle-text", messages: "chat-circle-text", mail: "envelope-simple", mails: "envelope-simple", event: "calendar-blank" };
 let endedAll = false;
 
 // "~/Documents/x" → the last two parts; the whole is in the tooltip
@@ -21,13 +23,13 @@ function agentLine(r) {
   const on = termOn && r.term === termOn.id && !$("panel").hidden;
   const li = el("li", "sv ag-row " + r.state + (on ? " on" : ""));
   const mark = el("span", "ag-mark");
-  mark.appendChild(icon("terminal-window"));
+  mark.appendChild(icon((r.from && AGENT_FROM[r.from.kind]) || "terminal-window"));
   const when = el("span", "when", listTime(r.at));
   when.title = dateLabel(r.at);
   const place = r.place === "elsewhere" ? t("in another terminal") : r.place === "background" ? t("in the background") : "";
   const what = r.state === "waiting" ? agentWhy(r.why) : "";
   li.append(mark, el("span", "name", r.name || shortDir(r.dir) || t("New session")), when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
-  li.title = r.dir;
+  li.title = [r.from && r.from.title, r.dir].filter(Boolean).join("\n");
   li.addEventListener("click", () => agentOpen(r));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -143,29 +145,35 @@ function agentEnd(one) {
 // the folders of the sessions there are, the latest first
 const agentDirs = () => [...new Set([...agentRows].sort((a, b) => b.at - a.at).map((r) => r.dir).filter((d) => d && !/[\\/]\.claude[\\/]worktrees[\\/]/.test(d)))].slice(0, 6);
 
+// a folder: typed, chosen, or one of the latest
+function folderField(card, dir, label) {
+  card.appendChild(el("label", "ag-label", label || t("Folder")));
+  const row = el("div", "ag-folder");
+  const where = tokenField(row, "~/", "text");
+  where.value = dir;
+  where.spellcheck = false;
+  const pick = el("button", "btn", t("Choose…"));
+  pick.addEventListener("click", async () => {
+    const got = await invoke("agent_folder").catch((e) => toast(String(e)));
+    if (got) where.value = got;
+  });
+  row.appendChild(pick);
+  card.appendChild(row);
+  const recent = el("div", "ag-recent");
+  for (const d of agentDirs()) {
+    const b = el("button", "btn small", shortDir(d));
+    b.title = d;
+    b.addEventListener("click", () => (where.value = d));
+    recent.appendChild(b);
+  }
+  card.appendChild(recent);
+  return where;
+}
+
 function newAgent(dir) {
   modal(t("New session"), (card, close) => {
     card.classList.add("work-dialog", "ag-new");
-    card.appendChild(el("label", "ag-label", t("Folder")));
-    const row = el("div", "ag-folder");
-    const where = tokenField(row, "~/", "text");
-    where.value = dir || agentDirs()[0] || "";
-    where.spellcheck = false;
-    const pick = el("button", "btn", t("Choose…"));
-    pick.addEventListener("click", async () => {
-      const got = await invoke("agent_folder").catch((e) => toast(String(e)));
-      if (got) where.value = got;
-    });
-    row.appendChild(pick);
-    card.appendChild(row);
-    const recent = el("div", "ag-recent");
-    for (const d of agentDirs()) {
-      const b = el("button", "btn small", shortDir(d));
-      b.title = d;
-      b.addEventListener("click", () => (where.value = d));
-      recent.appendChild(b);
-    }
-    card.appendChild(recent);
+    const where = folderField(card, dir || agentDirs()[0] || "");
     card.appendChild(el("label", "ag-label", t("First request (optional)")));
     const ask = el("textarea", "field");
     ask.rows = 3;
@@ -174,7 +182,7 @@ function newAgent(dir) {
       const at = where.value.trim();
       if (!at) return where.focus();
       close();
-      openTerm("", at, (o) => invoke("agent_start", { dir: at, prompt: ask.value, ...o })).catch((e) => toast(t("Couldn't: {0}", { 0: e })));
+      openTerm("", at, (o) => invoke("agent_start", { new: { dir: at, prompt: ask.value }, ...o })).catch((e) => toast(t("Couldn't: {0}", { 0: e })));
     };
     const bar = el("div", "btns");
     const no = el("button", "btn", t("Cancel"));
@@ -184,7 +192,7 @@ function newAgent(dir) {
     bar.append(no, ok);
     card.appendChild(bar);
     card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target !== no && e.target !== pick) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.tagName !== "BUTTON") {
         e.preventDefault();
         go();
       }
