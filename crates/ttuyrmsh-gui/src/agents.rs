@@ -295,10 +295,20 @@ fn ask(program: &Path, config: &Path) -> Option<Vec<Live>> {
     }
     let out = ttuyrmsh_core::system::no_window(&mut cmd).output().ok()?;
     let mut list = parse(&out.stdout)?;
+    list.retain(|l| l.kind == "background" || !answers(config, l.pid));
     for l in &mut list {
         l.config = dir.clone();
     }
     Some(list)
+}
+
+/// It is a `claude -p`, as our answers in the chats are: the list calls it
+/// interactive too, only its session file tells.
+fn answers(config: &Path, pid: u32) -> bool {
+    std::fs::read(config.join("sessions").join(format!("{pid}.json")))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .is_some_and(|v| v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")))
 }
 
 fn parse(out: &[u8]) -> Option<Vec<Live>> {
@@ -676,6 +686,18 @@ mod tests {
         let rows = board(&after, &terms[..1], &mut list, now, up, |_, _| true);
         assert_eq!((rows[0].id.as_str(), rows[0].term.as_deref()), ("a2", Some("a")));
         assert!(rows.iter().any(|r| r.id == "a" && r.state == "ended"));
+    }
+
+    #[test]
+    fn an_answer_in_a_chat_is_not_a_session() {
+        let dir = std::env::temp_dir().join(format!("ttuyrmsh-answers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sessions")).unwrap();
+        for (pid, entry) in [(1, "cli"), (2, "sdk-cli"), (3, "claude-vscode")] {
+            std::fs::write(dir.join(format!("sessions/{pid}.json")), format!(r#"{{"pid":{pid},"kind":"interactive","entrypoint":"{entry}"}}"#)).unwrap();
+        }
+        let got = [1, 2, 3, 4].map(|pid| answers(&dir, pid));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [false, true, false, false]);
     }
 
     #[test]
