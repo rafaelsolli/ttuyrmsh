@@ -24,6 +24,8 @@ mod list;
 mod mail;
 mod storage;
 mod term;
+#[cfg(unix)]
+mod term_host;
 mod updates;
 mod web;
 mod panels;
@@ -885,6 +887,11 @@ fn forget_another_accounts_chats() {
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     few_arenas();
+    // a terminal's keeper, not the window
+    #[cfg(unix)]
+    if std::env::args().nth(1).is_some_and(|a| a == term_host::FLAG) {
+        return term_host::run();
+    }
     STARTED.get_or_init(|| {
         let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         (Instant::now(), epoch.as_secs_f64() * 1000.0)
@@ -966,6 +973,7 @@ fn main() {
             term::term_size,
             term::term_ack,
             term::term_close,
+            term::term_attach,
             web::web_open,
             web::web_place,
             web::web_go,

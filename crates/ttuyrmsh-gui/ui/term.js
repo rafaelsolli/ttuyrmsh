@@ -54,8 +54,11 @@ function termStyles(root) {
   };
 }
 
-// a terminal on what `start({ cols, rows, out })` runs, which gives its id
-async function openTerm(name, dir, start) {
+// a terminal on what `start({ cols, rows, out })` runs, which gives its id;
+// or, for one that runs since before this window, { id, cols, rows, bytes }:
+// its first `bytes` were written before, for that size. What they ask of a
+// terminal was answered then, so nothing is said until they are drawn
+async function openTerm(name, dir, start, again) {
   await termLoad();
   const room = el("div", "term-room");
   const web = (e, url) => /^https?:/.test(url) && invoke("open_url", { url }).catch((err) => toast(String(err)));
@@ -79,20 +82,46 @@ async function openTerm(name, dir, start) {
   // drawn before its id came
   let early = 0;
   const ack = (n) => (one.id ? invoke("term_ack", { id: one.id, n }).catch(() => {}) : (early += n));
+  let before = 0; // of the replay, still to come
+  const draw = (bytes) => {
+    if (!bytes.length) return one.id ? termEnded(one) : void (one.over = true);
+    const old = bytes.subarray(0, before);
+    before -= old.length;
+    if (old.length) term.write(old, () => {
+      ack(old.length);
+      if (!before && one.quiet) {
+        one.quiet = false;
+        if (room.isConnected && room.clientWidth) fit.fit();
+      }
+    });
+    const rest = bytes.subarray(old.length);
+    if (rest.length) term.write(rest, () => ack(rest.length));
+  };
+  let held = []; // come before what it is
   out.onmessage = (data) => {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
-    if (!bytes.length) return one.id ? termEnded(one) : void (one.over = true);
-    term.write(bytes, () => ack(bytes.length));
+    if (held && one.again) held.push(bytes);
+    else draw(bytes);
   };
+  one.again = again;
   try {
-    one.id = await start({ cols: term.cols, rows: term.rows, out });
+    const got = await start({ cols: term.cols, rows: term.rows, out });
+    one.id = again ? got.id : got;
+    if (again) {
+      before = got.bytes;
+      one.quiet = before > 0;
+      if (one.quiet) term.resize(got.cols, got.rows);
+    }
+    const all = held;
+    held = null;
+    all.forEach(draw);
   } catch (e) {
     termGone(one);
     throw e;
   }
   terms.set(one.id, one);
   if (early) ack(early);
-  const say = (text) => !one.ended && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
+  const say = (text) => !one.ended && !one.quiet && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
   term.onData(say);
   term.onResize(({ cols, rows }) => invoke("term_size", { id: one.id, cols, rows }).catch(() => {}));
   term.attachCustomKeyEventHandler((e) => termKey(one, e, say));
@@ -106,7 +135,10 @@ async function openTerm(name, dir, start) {
       { icon: "note", label: t("Paste"), act: () => termPaste(one, say) },
     ], { x: e.clientX, y: e.clientY });
   });
-  new ResizeObserver(() => room.isConnected && room.clientWidth && fit.fit()).observe(room);
+  new ResizeObserver(() => room.isConnected && room.clientWidth && !one.quiet && fit.fit()).observe(room);
+  // the size it has now, when the replay was for another
+  if (again && !one.quiet) fit.fit();
+  if (again) invoke("term_size", { id: one.id, cols: term.cols, rows: term.rows }).catch(() => {});
   if (termOn === one) term.focus();
   drawAgents();
   if (one.over) termEnded(one); // before its id came
@@ -171,7 +203,7 @@ function termShow(one) {
   $("panel").replaceChildren(termHead(one), one.room);
   $("panel").hidden = false;
   if (one.id) {
-    one.fit.fit();
+    if (!one.quiet) one.fit.fit();
     one.term.focus();
   }
 }
@@ -221,6 +253,12 @@ async function termEnded(one) {
   }
   one.term.write("\r\n\x1b[2m— " + t("Ended") + " —\x1b[0m\x1b[?25l");
   $("panel").firstChild.replaceWith(termHead(one));
+}
+
+// ends what runs in terminal `id`, shown in this window or not yet
+function termEnd(id) {
+  if (terms.has(id)) return termGone(terms.get(id));
+  invoke("term_close", { id }).catch((e) => toast(String(e)));
 }
 
 function termGone(one) {

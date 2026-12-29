@@ -974,6 +974,12 @@ there when the other needs it. Checked items are done in the GUI.
       `claude --resume` offers, of every folder. Only the start and the end
       of each file is read: 9,600 files (11 GB) in 2.6 s the first time, 24
       ms after. Conversations of programs and of folders gone are left out
+    - [x] Sessions outlive the window (`term_host.rs`, 2026-12-29): each
+      terminal is held by a small process of its own (12-17 MB), which the
+      window finds again when it opens, with the last 512 KB of what was
+      written. Closed in the middle of an answer, or killed, the session
+      went on. A logout still ends them
+    - [ ] The same on Windows, where they end with the window (it asks first)
     - [x] Each block's title has how much waits there: unread chats and e-mails,
       invitations with no answer (a chip in its search shows only them), open
       tasks (a list can be left out, in its dialog), sessions that wait for you

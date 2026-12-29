@@ -597,11 +597,12 @@ fn err_(e: impl std::fmt::Display) -> String {
 /// when a close was last held back
 static HELD: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// The window is being closed with sessions at work here: the page asks
+/// The window is being closed with sessions at work that end with it (none
+/// does where they have a process of their own, `term_host.rs`): the page asks
 /// first ("agents-closing", how many). Asked again within 10 s it closes,
 /// so a page that doesn't answer never keeps it open.
 pub fn hold_close(h: &AppHandle) -> bool {
-    let n = ROWS.lock().map_or(0, |r| r.iter().filter(|r| r.term.is_some() && matches!(r.state, "busy" | "waiting")).count());
+    let n = ROWS.lock().map_or(0, |r| r.iter().filter(|r| r.term.as_deref().is_some_and(term::ends_with_us) && matches!(r.state, "busy" | "waiting")).count());
     let Ok(mut held) = HELD.lock() else { return false };
     if n == 0 || held.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
         return false;

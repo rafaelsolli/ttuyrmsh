@@ -51,7 +51,7 @@ function agentLine(r) {
     showMenu([
       { icon: "terminal-window", label: r.state === "ended" ? t("Take it up again") : r.term ? t("Open") : t("Continue a copy here"), act: () => agentOpen(r, true) },
       { icon: "plus", label: t("New session in this folder"), act: () => agentIn(agentFolder(r.dir)) },
-      r.term && terms.has(r.term) && { icon: "stop", label: t("End this session"), act: () => agentEnd(terms.get(r.term)) },
+      r.term && { icon: "stop", label: t("End this session"), act: () => agentEnd(terms.get(r.term) || { id: r.term }) },
       r.state === "ended" && !r.past && { icon: "trash", label: t("Take it off the list"), act: () => {
         agentRows = agentRows.filter((x) => x !== r);
         drawAgents();
@@ -89,7 +89,7 @@ function drawAgents() {
   paneCount($("agents-pane").querySelector("h1"), waiting || open, waiting ? t("Waiting for you") : t("Open sessions"), waiting > 0); // panes.js
   for (const id of ["agents-find", "agents-new"]) $(id).hidden = !agentsHere;
   // all it has is ending the ones that are ready
-  $("agents-more").hidden = !agentRows.some((r) => r.state === "idle" && terms.has(r.term));
+  $("agents-more").hidden = !agentRows.some((r) => r.state === "idle" && r.term);
   const list = $("agents-list"), top = list.scrollTop;
   list.replaceChildren(...agentItems());
   list.scrollTop = top;
@@ -272,16 +272,23 @@ FLY.agents = () => {
 dragHeight($("agents-grip"), $("agents-pane"), "--agents-h", "agentsHeight"); // panes.js
 $("agents-new").addEventListener("click", addFolder);
 $("agents-more").addEventListener("click", (e) => {
-  const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
+  const idle = agentRows.filter((r) => r.state === "idle" && r.term);
   showMenu([
-    idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
+    idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termEnd(r.term)) },
   ].filter(Boolean), e.currentTarget);
 });
 
+const agentJoining = new Set(); // terminals on their way to the screen
 async function agentOpen(r, sure) {
   const had = r.term && terms.get(r.term);
-  if (had) {
-    return termShow(had);
+  if (had) return termShow(had);
+  // running since before this window
+  if (r.term) {
+    if (agentJoining.has(r.term)) return; // a double click
+    agentJoining.add(r.term);
+    return openTerm(r.name, r.dir, ({ out }) => invoke("term_attach", { id: r.term, out }), true)
+      .catch((e) => toast(t("Couldn't: {0}", { 0: e })))
+      .finally(() => agentJoining.delete(r.term));
   }
   // two at once on one conversation would write over each other
   if (r.place === "elsewhere" && r.state !== "ended" && !sure) {
@@ -300,7 +307,7 @@ async function agentOpen(r, sure) {
 function agentEnd(one) {
   const r = agentRows.find((x) => x.term === one.id);
   const go = () => {
-    termGone(one);
+    termEnd(one.id);
     drawAgents();
   };
   if (!r || r.state !== "busy") return go();
