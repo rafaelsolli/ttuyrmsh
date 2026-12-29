@@ -450,8 +450,10 @@ for (const b of $("mail-chips").children)
     mailView[b.dataset.f] = !mailView[b.dataset.f];
     drawMail();
   });
-// the line between the chats and e-mail drags (double click: as it was)
-dragHeight($("mail-grip"), $("mail-pane"), "--mail-h", "mailHeight"); // panes.js
+// the line between the chats and e-mail drags (double click: as it was): it
+// is how far the chats go; e-mail, right under them, has the rest
+dragHeight($("mail-grip"), $("chats"), "--chats-h", "chatsHeight", true); // panes.js
+localStorage.removeItem("mailHeight"); // e-mail's own, before
 
 // a thread dragged onto a mail section's header goes to that folder
 let mailDrag = null; // {li, x0, y0, ghost, over}

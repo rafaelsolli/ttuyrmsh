@@ -80,8 +80,9 @@
 
 // A block of a side column: the line over it (`grip`) drags its height,
 // a double click puts it back. The blocks above give way down to their
-// least (style.css). Kept in localStorage, under `key`.
-function dragHeight(grip, box, prop, key) {
+// least (style.css). Kept in localStorage, under `key`. `above`: the block is
+// the one over the line, and `prop` the most it takes: it may need less.
+function dragHeight(grip, box, prop, key, above) {
   const root = document.documentElement;
   const used = () => parseFloat(getComputedStyle(box).height) || 0; // CSS px, whatever the zoom
   const kept = localStorage.getItem(key);
@@ -94,14 +95,14 @@ function dragHeight(grip, box, prop, key) {
     const move = (ev) => {
       if (!moved && Math.abs(ev.clientY - y0) < 3) return;
       moved = true;
-      root.style.setProperty(prop, Math.max(0, Math.round(start + (y0 - ev.clientY) / zoom)) + "px");
+      root.style.setProperty(prop, Math.max(0, Math.round(start + ((above ? -1 : 1) * (y0 - ev.clientY)) / zoom)) + "px");
     };
     const up = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("lostpointercapture", up);
       if (!moved) return;
       // as it ended on screen, not where the mouse went
-      root.style.setProperty(prop, Math.round(used()) + "px");
+      if (!above || box.scrollHeight > box.clientHeight + 1) root.style.setProperty(prop, Math.round(used()) + "px");
       localStorage.setItem(key, root.style.getPropertyValue(prop));
     };
     grip.addEventListener("pointermove", move);

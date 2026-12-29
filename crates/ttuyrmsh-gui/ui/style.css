@@ -1782,11 +1782,14 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 #work-list .rows { list-style: none; margin: 0; padding: 0 0 8px; }
 #work-list .chat.work { padding-left: 8px; }
 .gtk #work-list { overflow-y: scroll; }
-/* the left column in two: chats, then e-mail under a line that drags */
-.mail-pane { flex: 0 999 auto; height: var(--mail-h, 45%); min-height: 120px; max-height: calc(100% - 200px); position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+/* the left column: the chats as tall as they are, up to the line that
+   drags; e-mail right under them, to the Agents block or the foot */
+.list:has(> .mail-pane:not([hidden])) > #chats { flex: 0 999 auto; min-height: 64px; max-height: var(--chats-h, 34%); }
+body.mail-folded .list:has(> .mail-pane:not([hidden])) > #chats { max-height: none; }
+.mail-pane { flex: 1 1 0; min-height: 120px; position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .mail-pane[hidden], body.list-shut .mail-pane { display: none; }
 /* the Agents block, at the column's foot under the e-mails; with little
-   room the e-mails give way first */
+   room the e-mails give way first, then the chats */
 .agents-pane { flex: 0 1 auto; height: var(--agents-h, 26%); min-height: 112px; margin-top: auto; position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .agents-pane[hidden], body.list-shut .agents-pane { display: none; }
 #agents-list { list-style: none; margin: 0; padding: 4px 16px 8px; -webkit-user-select: none; user-select: none; overflow-y: auto; flex: 1; min-height: 0; }
@@ -1797,7 +1800,6 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 #agents-list .rows, .agt-fly .rows { list-style: none; margin: 0; padding: 0 0 8px; }
 :is(.ag-row, .ag-talk):hover .when { visibility: visible; } /* no … over it */
 .list:has(> .agents-pane:not([hidden])) > #chats { min-height: 64px; }
-.list:has(> .agents-pane:not([hidden])) > .mail-pane { height: var(--mail-h, 36%); }
 .pane-grip { position: absolute; top: -3px; left: 0; right: 0; height: 7px; cursor: row-resize; z-index: 2; }
 #mail-list { list-style: none; margin: 0; padding: 4px 16px 8px; overflow-y: auto; flex: 1; min-height: 0; -webkit-user-select: none; user-select: none; }
 #mail-list > .sec { height: 32px; margin: 0; }
@@ -2509,8 +2511,7 @@ body.agents-folded .agents-pane > :not(.pane-head), body.agents-folded .agents-p
 body.tasks-folded .tasks > :not(.pane-head), body.tasks-folded .tasks .icon-btn,
 body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
 body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
-body.chats-folded .list > .mail-pane.mail-pane.mail-pane { flex: 1; height: auto; max-height: none; }
-body.mail-folded .list > .mail-pane.mail-pane.mail-pane { flex: none; height: auto; min-height: 0; }
+body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
 body.chats-folded .mail-pane > .pane-grip { display: none; }
 body.agents-folded .agents-pane { flex: none; height: auto; min-height: 0; }
 /* the chats and the e-mails folded (or no e-mails): the agents fill it */

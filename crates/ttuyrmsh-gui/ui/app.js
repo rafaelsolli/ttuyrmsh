@@ -635,7 +635,8 @@ document.addEventListener("pointerup", () => {
   saveOrder([...secOrder.filter((k) => !here.has(k)), ...keys]);
 });
 $("chats").addEventListener("scroll", () => ($("chats").classList.contains("secs") ? listScrolled() : fillRows($("chats"))), { passive: true });
-window.addEventListener("resize", () => ($("chats").classList.contains("secs") ? listScrolled() : fillRows($("chats"))));
+// the window's height, or the line under it moved, or a block folded
+new ResizeObserver(() => ($("chats").classList.contains("secs") ? listScrolled() : fillRows($("chats")))).observe($("chats"));
 
 // -- a section in your own order: its chats are dragged by their dots. With
 // pointer events: Tauri keeps the page's own drag and drop for files.
