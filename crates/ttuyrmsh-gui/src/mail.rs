@@ -276,6 +276,8 @@ fn rows(found: &[mail::Mail]) -> Vec<ThreadRow> {
 #[derive(Serialize)]
 pub struct MailRow {
     id: String,
+    /// its other copies (Sent Items'), deleted with it
+    copies: Vec<String>,
     mine: bool,
     sender: String,
     email: String,
@@ -755,6 +757,7 @@ pub async fn mail_thread(h: AppHandle, conversation: String) -> Result<Vec<MailR
                 subject: m.subject,
                 attachments: m.attachments,
                 read: m.read,
+                copies: m.copies,
                 id: m.id,
             }
         })

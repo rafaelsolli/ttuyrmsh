@@ -1522,6 +1522,8 @@ async function mailMark(m, act, atMs) {
     || t("I'll remind you {0}", { 0: dateText(new Date(atMs), { weekday: "short", hour: HOUR, minute: "2-digit" }) });
   try {
     await invoke("mail_message_act", { id: r.id, act, atMs: atMs || null });
+    // sent to you too: with one copy left, it would still be here
+    if (act === "delete") for (const id of r.copies || []) await invoke("mail_message_act", { id, act, atMs: null });
   } catch (e) {
     return toast(t("Couldn't save: {0}", { 0: e }));
   }
@@ -1954,6 +1956,36 @@ function mailLineOf(k, label) {
   return line;
 }
 
+// "@words" in an e-mail: who is in it first, then the people you write to
+// (Outlook's search), as Outlook does
+async function mailMentions(q, ask) {
+  const o = mailbox.open;
+  const list = [];
+  const add = (people) => {
+    for (const p of people) {
+      if (list.length < 8 && p.email && notMe(p) && !list.some((x) => sameMail(x[4], p))) list.push([p.email, p.email, p.name || p.email, false, { name: p.name || p.email, email: p.email }]);
+    }
+  };
+  const inIt = [...mailTo.to, ...mailTo.cc, ...mailTo.bcc];
+  for (const m of [...(o.got || [])].reverse()) inIt.push({ name: m.sender, email: m.email }, ...(m.to_addr || []), ...(m.cc_addr || []));
+  add(inIt.filter((p) => !q.q || [p.name, p.email].some((n) => (n || "").toLowerCase().includes(q.q))));
+  if (list.length) drawMentionPop(q, list);
+  if (q.q.length < 2 || list.length >= 8) return;
+  const found = await invoke("mail_people", { q: q.q }).catch(() => []);
+  const now = mentionQuery();
+  if (ask !== mentionAsk || mailbox.open !== o || !now || now.q !== q.q || now.node !== q.node) return; // typed on, or closed, meanwhile
+  const had = list.length;
+  add(found);
+  if (list.length > had) drawMentionPop(q, list, mention ? mention.at : 0);
+}
+
+// someone mentioned gets the e-mail: into To, when in no line yet
+function mailMentioned(p) {
+  if (!mailTo || ["to", "cc", "bcc"].some((k) => mailTo[k].some((q) => sameMail(p, q)))) return;
+  mailTo.to.push(p);
+  drawMailTo();
+}
+
 // sent from the box while a thread is open (sendNow, app.js)
 async function sendMail() {
   const o = mailbox.open;
@@ -1965,7 +1997,7 @@ async function sendMail() {
     $("mail-to").querySelector("input").focus();
     return toast(t("Who is it to?"));
   }
-  const { html, images } = composed();
+  const { html, images } = composed(true);
   const files = [...images.map((i) => ({ path: i.path, name: i.name, at: i.at })), ...attachments.map((a) => ({ path: a.path, name: a.name, at: null }))];
   const written = compose.innerHTML, kept = attachments;
   setEditor("");

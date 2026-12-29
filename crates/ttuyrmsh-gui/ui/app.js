@@ -5057,8 +5057,9 @@ function setEditor(html) {
 
 // the composer's HTML for sending: chips become "@Name" (the core makes
 // them Teams mentions), with the people they stand for; pasted images a
-// mark of their place, with the images
-function composed() {
+// mark of their place, with the images. `mail`: chips become Outlook's
+// mentions instead (its "OWAAM" links, which mail.rs lists)
+function composed(mail) {
   const copy = compose.cloneNode(true);
   const people = [];
   const images = [];
@@ -5082,7 +5083,13 @@ function composed() {
     if (chip.dataset.mri) people.push({ name, mri: chip.dataset.mri, contact: chip.dataset.contact === "1" });
     // letters stuck to the name would make it another word, no mention
     const stuck = chip.nextSibling && /^[\u200b]*[\p{L}\p{N}]/u.test(chip.nextSibling.textContent) && !chip.nextSibling.matches?.(".mention");
-    chip.replaceWith(document.createTextNode("@" + name + (stuck ? " " : "")));
+    let at = document.createTextNode("@" + name + (stuck && !(mail && chip.dataset.email) ? " " : ""));
+    if (mail && chip.dataset.email) {
+      at = el("a", "mention", "@" + name);
+      at.id = "OWAAM" + Math.floor(Math.random() * 1e9);
+      at.href = "mailto:" + chip.dataset.email;
+    }
+    chip.replaceWith(at);
   }
   tidyMessage(copy);
   for (const c of copy.querySelectorAll("code")) if (!c.textContent.replace(/\u200b/g, "")) c.remove();
@@ -5334,6 +5341,7 @@ function mentionPopup() {
   closeMention();
   const q = mentionQuery();
   if (!q) return;
+  if (mailbox.open) return mailMentions(q, ++mentionAsk); // mail.js
   const list = info.members
     .filter(([mri, , real]) => real && mri !== window.__TTUYRMSH_ME__)
     // a nickname finds them too; the mention carries their own name
@@ -5360,7 +5368,8 @@ async function outsidersFor(q, ask) {
   drawMentionPop(q, [...shown, ...more].slice(0, 8), mention ? mention.at : 0);
 }
 
-// list: [mri, name, real name, outside the chat?]
+// list: [mri, name, real name, outside the chat?], or in an e-mail
+// [address, address, name, false, {name, email}]
 function drawMentionPop(q, list, at = 0) {
   $("mention-pop")?.remove();
   const pop = el("div", "menu mention-pop");
@@ -5412,14 +5421,15 @@ function mentionKey(e) {
 // "Ana Lima" or "Souza"), as in Teams; never a part of a word. The chips of
 // one mention share `data-of`, and are sent as one while side by side.
 let mentionsMade = 0;
-function mentionChips(mri, name, contact) {
+function mentionChips(mri, name, contact, email) {
   const all = document.createDocumentFragment();
   const of = `${Date.now()}-${++mentionsMade}`;
   name.trim().split(/\s+/).forEach((word, i) => {
     if (i) all.append(" ");
     const chip = el("span", "mention", word);
     chip.contentEditable = "false";
-    chip.dataset.mri = mri;
+    if (email) chip.dataset.email = email;
+    else chip.dataset.mri = mri;
     chip.dataset.of = of;
     if (contact) chip.dataset.contact = "1";
     all.append(chip);
@@ -5551,7 +5561,7 @@ function holdCaret() {
 
 function pickMention(i) {
   const { node, start, end, list } = mention;
-  const [mri, , name, outside] = list[i];
+  const [mri, , name, outside, person] = list[i];
   closeMention();
   const range = document.createRange();
   range.setStart(node, start);
@@ -5561,8 +5571,9 @@ function pickMention(i) {
   sel.addRange(range);
   // by a command, so that undo knows it (and what comes after it)
   const box = el("div");
-  box.append(mentionChips(mri, name, outside), "\u00a0");
+  box.append(mentionChips(mri, name, outside, person && person.email), "\u00a0");
   insertHtml(box.innerHTML);
+  if (person) mailMentioned(person); // mail.js
   placeholder();
 }
 

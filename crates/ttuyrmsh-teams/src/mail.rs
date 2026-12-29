@@ -110,6 +110,12 @@ pub struct Mail {
     /// the meeting it invites to, changes, cancels or answers (read with a
     /// thread)
     pub meeting: Option<Meeting>,
+    /// the id every copy of it shares (`InternetMessageId`; read with a
+    /// thread)
+    pub message_id: String,
+    /// its other copies here (what you sent to yourself too: the one in
+    /// Sent Items), by id
+    pub copies: Vec<String>,
 }
 
 /// What a meeting's e-mail is.
@@ -355,6 +361,8 @@ impl Mail {
             }).filter(|r| !r.people.is_empty()).collect(),
             my_reaction: v["OwnerReactionType"].as_str().filter(|k| !k.is_empty()).map(str::to_string),
             meeting: Meeting::from_owa(v),
+            message_id: s("InternetMessageId"),
+            copies: Vec::new(),
         })
     }
 
@@ -394,6 +402,8 @@ impl Mail {
             reactions: Vec::new(),
             my_reaction: None,
             meeting: None,
+            message_id: String::new(),
+            copies: Vec::new(),
         })
     }
 }
@@ -770,7 +780,8 @@ fn searched(v: &Value) -> Option<Mail> {
 }
 
 /// What a thread reads of each message.
-const THREAD: [&str; 37] = [
+const THREAD: [&str; 38] = [
+    "InternetMessageId",
     "Reactions", "OwnerReactionType", "ReminderIsSet", "ReminderDueBy", "Attachments", "Subject", "From", "ToRecipients", "CcRecipients", "BccRecipients", "DateTimeReceived", "IsRead", "HasAttachments", "Preview", "ParentFolderId", "IsDraft",
     "Importance", "Flag", "Categories", "ConversationId", "UniqueBody", "Body", "InferenceClassification", "ItemClass",
     // a meeting's e-mail: when, where and what it changed
@@ -803,8 +814,36 @@ async fn conversation_items(http: &Client, token: &str, conversation: &str, prop
 pub async fn thread(http: &Client, token: &str, conversation: &str) -> Result<Vec<Mail>> {
     let mut out: Vec<Mail> = conversation_items(http, token, conversation, &THREAD).await?.iter().filter_map(Mail::from_owa).filter(|m| !m.draft).collect();
     out.sort_by(|a, b| a.received.cmp(&b.received));
+    let mut out = one_each(out);
     with_changes(&mut out);
     Ok(out)
+}
+
+/// Each message once: one you sent to yourself too is both in Sent Items
+/// and where it came in. The unread one stays, else the flagged one, else
+/// the one that came in (the later), with what only the other has.
+fn one_each(mails: Vec<Mail>) -> Vec<Mail> {
+    let mut out: Vec<Mail> = Vec::new();
+    for mut m in mails {
+        let Some(kept) = out.iter_mut().find(|k| !m.message_id.is_empty() && k.message_id == m.message_id) else {
+            out.push(m);
+            continue;
+        };
+        let rank = |m: &Mail| (!m.read, m.flagged, m.received);
+        if rank(&m) >= rank(kept) {
+            std::mem::swap(kept, &mut m);
+        }
+        kept.copies.push(m.id);
+        kept.copies.append(&mut m.copies);
+        if kept.bcc.is_empty() {
+            kept.bcc = m.bcc;
+        }
+        if kept.reactions.is_empty() {
+            kept.reactions = m.reactions;
+            kept.my_reaction = m.my_reaction;
+        }
+    }
+    out
 }
 
 /// The sensitivity label Outlook writes at the top of a message's words
@@ -1030,6 +1069,22 @@ fn html(value: &str) -> Value {
     json!({ "__type": "BodyContentType:#Exchange", "BodyType": "HTML", "Value": value })
 }
 
+/// Who a message's words mention, as Outlook marks them:
+/// `<a id="OWAAM…" href="mailto:ana@x.com">@Ana</a>`. Each once, with the
+/// name they have among `people`.
+fn mentioned(html: &str, people: &[&Address]) -> Vec<Address> {
+    let mut out: Vec<Address> = Vec::new();
+    for tag in html.split("<a ").skip(1).filter_map(|t| t.split_once('>')).map(|(t, _)| t).filter(|t| t.contains("id=\"OWAAM")) {
+        let Some(email) = tag.split_once("href=\"mailto:").and_then(|(_, r)| r.split_once('"')).map(|(e, _)| e.replace("&amp;", "&")) else { continue };
+        if email.is_empty() || out.iter().any(|a| a.email.eq_ignore_ascii_case(&email)) {
+            continue;
+        }
+        let name = people.iter().find(|p| p.email.eq_ignore_ascii_case(&email)).map_or_else(|| email.clone(), |p| p.name.clone());
+        out.push(Address { name, email });
+    }
+    out
+}
+
 /// Writes and sends, as Outlook web does: an answer or forward is
 /// Outlook's own (our words over the history, as Outlook writes it), with
 /// the people of our lines. With files, it is saved first, the files
@@ -1039,6 +1094,11 @@ pub async fn send(http: &Client, token: &str, how: &Compose, html_body: &str, to
         item["ToRecipients"] = owa::mailboxes(to);
         item["CcRecipients"] = owa::mailboxes(cc);
         item["BccRecipients"] = owa::mailboxes(bcc);
+        // the "@" on their list, and their "you were mentioned"
+        let at = mentioned(html_body, &to.iter().chain(cc).chain(bcc).collect::<Vec<_>>());
+        if !at.is_empty() {
+            item["Mentions"] = owa::mailboxes(&at);
+        }
         item
     };
     // an answer names its message with its current version (ChangeKey)
@@ -1806,6 +1866,26 @@ mod tests {
         assert!(changes_from(&last, "inbox").done);
         // nothing changed: the end, said or not
         assert!(changes_from(&page(json!([])), "inbox").done);
+    }
+
+    #[test]
+    fn a_message_sent_to_yourself_too_shows_once() {
+        let copy = |id: &str, mid: &str, s: i64| Mail { message_id: mid.into(), read: true, ..mail(id, "a", "me@c.com", "Oi", s) };
+        let bcc = vec![Address { name: "Caio".into(), email: "caio@c.com".into() }];
+        let got = one_each(vec![copy("1", "<x>", 1), Mail { bcc: bcc.clone(), ..copy("sent", "<y>", 2) }, copy("in", "<y>", 3), copy("4", "", 4), copy("5", "", 5)]);
+        assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["1", "in", "4", "5"]);
+        assert_eq!((got[1].copies.as_slice(), &got[1].bcc), (&["sent".to_string()][..], &bcc));
+        // the unread one stays: opening the thread has to mark it read
+        let got = one_each(vec![Mail { read: false, ..copy("in", "<y>", 2) }, copy("sent", "<y>", 3)]);
+        assert_eq!((got.len(), got[0].id.as_str(), got[0].read), (1, "in", false));
+    }
+
+    #[test]
+    fn mentions_are_read_from_the_words() {
+        let ana = Address { name: "Ana Souza".into(), email: "Ana@x.com".into() };
+        let html = r#"<a href="https://x.com">x</a> <a href="mailto:bia@x.com">bia</a> <a id="OWAAM1" class="mention" href="mailto:ana@x.com">@Ana</a>, <a id="OWAAM2" class="mention" href="mailto:ana@x.com">@Ana</a>"#;
+        assert_eq!(mentioned(html, &[&ana]), [Address { name: "Ana Souza".into(), email: "ana@x.com".into() }]);
+        assert!(mentioned("<p>@Ana</p>", &[&ana]).is_empty());
     }
 
     #[test]

@@ -73,6 +73,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | "Meeting started" bar, Join                     | ✅ | — | ✅ | — |
 | Answer invitations, new Teams meeting           | ✅ | ✅ | ✅ | — |
 | A meeting's e-mail: when it is and what changed | — Outlook | ✅ | ✅ | — |
+| @mention someone in an e-mail (Outlook's mention; adds them to To) | — Outlook | — | ✅ | — |
 | Call history                                    | ✅ | ✅ | ✅ | — |
 | Task lists: Jira issues, GitHub issues and pull requests | — | ◐ a board under the agenda, set up in the GUI | ✅ | ✅ `list_tasks`, `read_task` · `ttuyrmsh tasks` |
 | Act on a task: comment, move (Jira's transitions, close or reopen), approve or request changes | — | ✅ c m a x | ✅ | ✅ `task_action` · `ttuyrmsh tasks --comment/--move/--approve` |
