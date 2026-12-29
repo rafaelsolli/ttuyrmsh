@@ -2,7 +2,7 @@
 // Lists of your own of Jira issues and GitHub issues and pull requests:
 // "Tasks", at the calendar's foot, a section each, from a filter you paste
 // (Jira's JQL, GitHub's issues filter, or the address of either's page).
-// A row opens on the web.
+// A row opens here, or as its own page in the web window (webHere, web.rs).
 
 let workLists = [];
 // the services you have an account of, read while no list shows: the block
@@ -239,8 +239,12 @@ function workRow(r, source, listId) {
   return li;
 }
 
+// on its service's own page: in our web window when it is on, else (or for
+// an address it refuses) in your browser
 function openWork(r) {
-  invoke("open_url", { url: r.url }).catch((e) => toast(String(e)));
+  const browser = () => invoke("open_url", { url: r.url }).catch((e) => toast(String(e)));
+  if (webHere()) invoke("web_open", { url: r.url }).catch(browser);
+  else browser();
 }
 
 // ---- one issue or pull request, in the conversation's place ----------------
@@ -253,7 +257,7 @@ let workOpen = null; // { listId, row, source }
 
 function openWorkItem(listId, row) {
   const l = workLists.find((x) => x.id === listId);
-  if (!l) return openWork(row);
+  if (!l || webHere()) return openWork(row);
   if (typeof closeMail === "function") closeMail();
   closeResults();
   closeSide();
@@ -396,7 +400,7 @@ function workSectionMenu(key, anchor) {
   const got = workRows.get(l.id) || {};
   showMenu([
     { icon: "arrows-clockwise", label: t("Refresh"), act: () => readWork(l.id) },
-    got.page && { icon: "arrow-square-out", label: l.source === "jira" ? t("Open in Jira") : t("Open in GitHub"), act: () => invoke("open_url", { url: got.page }).catch(() => {}) },
+    got.page && { icon: "arrow-square-out", label: l.source === "jira" ? t("Open in Jira") : t("Open in GitHub"), act: () => openWork({ url: got.page }) },
     { icon: "pencil-simple", label: t("Edit section…"), act: () => sectionDialog({ kind: "work", source: l.source, list: l }) },
     "-",
     { icon: "trash", label: t("Remove list"), act: () => removeWorkList(l) },

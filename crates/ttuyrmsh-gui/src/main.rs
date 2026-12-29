@@ -910,7 +910,7 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .invoke_handler(only_main(tauri::generate_handler![
-            web::web_outlook,
+            web::web_open,
             web::web_forget,
             chats,
             messages,

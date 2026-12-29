@@ -332,7 +332,8 @@ function microsoftAccount(what) {
   return group(t("Account"), what, me, view);
 }
 
-// Microsoft's pages in a window of ours, not the browser (web.rs): a trial
+// Microsoft's sign-in and the tasks' pages in a window of ours, not the
+// browser (web.rs): a trial
 function webWindow() {
   const now = addButton(t("Sign in there now"), async () => {
     now.disabled = true;
@@ -345,8 +346,8 @@ function webWindow() {
     now.disabled = false;
   });
   now.hidden = !webHere();
-  return group(t("Microsoft's pages (experimental)"), null,
-    toggle(t("Sign in without a browser"), t("The sign-in opens in a small ttuyrmsh window. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies."), webHere(), (on) => {
+  return group(t("Web window (experimental)"), null,
+    toggle(t("Open pages in a ttuyrmsh window"), t("Microsoft's sign-in, and your Jira and GitHub tasks as their own pages, open in a ttuyrmsh window. Each site asks you to sign in once. Security keys may not work there: the browser and the phone's code stay available. Turning it off deletes that window's cookies, and tasks open in the app's own view again."), webHere(), (on) => {
       PREF.set("webHere", on ? "1" : "0");
       now.hidden = !on;
       if (!on) invoke("web_forget").catch((e) => toast(t("Couldn't: {0}", { 0: e })));

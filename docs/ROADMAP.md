@@ -95,15 +95,16 @@ screen lives in memory.
   rest stays on disk; message HTML is sanitized in Rust.
 
 - **A small browser window of our own, as a trial** (the user, 2026-12-28).
-  Settings > General, off unless turned on: Microsoft's sign-in, and
-  Outlook on the web, in a window on the system's webview (`web.rs`), so
-  that Chrome is not needed. An API token opens no web page, but one
-  sign-in there leaves both the token and the cookies. The browser and the
-  phone's code stay as the other ways in. Links in messages go on opening
-  in the user's browser, and meetings do not go through it. To see with a
-  real account: whether organizations accept it, whether Outlook then
-  opens without asking, and whether Outlook is quick enough without
-  WebKit's JIT (`lean_webkit`). If so, Jira and GitHub may follow.
+  Settings > General, off unless turned on: Microsoft's sign-in, and your
+  tasks' own pages on Jira and GitHub, in a window on the system's webview
+  (`web.rs`), so that Chrome is not needed. Signing in to Microsoft there
+  worked with a real account (2026-12-29); Outlook on the web was dropped,
+  the app has the mail. Off, a task opens in the app's own view, as before.
+  The browser and the phone's code stay as the other ways in. Links in
+  messages go on opening in the user's browser, and meetings do not go
+  through it. To see with real accounts: whether Jira and GitHub take a
+  sign-in there and keep it, and whether they are quick enough without
+  WebKit's JIT (`lean_webkit`). If so, the app's own task view may go.
 
 ## Open questions
 

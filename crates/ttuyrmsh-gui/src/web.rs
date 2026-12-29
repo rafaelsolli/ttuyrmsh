@@ -1,6 +1,6 @@
 //! A small browser window of our own, on the system's webview (Settings >
 //! General, off unless turned on): Microsoft's sign-in without Chrome, and
-//! Outlook on the web with the cookies that sign-in left. Its pages are
+//! your tasks' own pages on Jira and GitHub. Its pages are
 //! strangers here: a profile apart from the main window's, no command of
 //! ours (`main`, the invoke handler) and none of our pictures (`media:`,
 //! which are fetched with your token). The title is always the site's
@@ -28,6 +28,8 @@ const STORE: [u8; 16] = *b"ttuyrmsh-web-win";
 /// The profile was opened since the app started: on Linux its cookies then
 /// stay in the webview's own process until the app ends, files or not.
 static USED: AtomicBool = AtomicBool::new(false);
+/// A page finished loading (for `probe`).
+static LOADED: AtomicBool = AtomicBool::new(false);
 
 fn profile() -> Result<PathBuf, String> {
     Ok(ttuyrmsh_core::session::cache_dir().map_err(err)?.join("web-profile"))
@@ -83,10 +85,12 @@ fn window(h: &AppHandle, label: &str, url: Url, redirect: Option<mpsc::Unbounded
             }
             if matches!(p.event(), PageLoadEvent::Started) {
                 let _ = w.set_title(&host(p.url()));
+            } else {
+                LOADED.store(true, Ordering::Relaxed);
             }
         })
         // no windows out of windows: a sign-in goes on in its own, a link
-        // out of Outlook opens in your browser
+        // out of a task's page opens in your browser
         .on_new_window(move |u, _| {
             if u.scheme() == "https" && allowed(&u) {
                 if signing_in {
@@ -127,15 +131,21 @@ pub async fn capture_redirect(h: &AppHandle, url: &str) -> Result<String, String
     }
 }
 
-/// Outlook on the web in a window of ours, signed in by the sign-in's
-/// cookies when it was made here too.
+/// A task's page, or its list's, in a window of ours: one window, which goes
+/// from page to page. Each site asks for its sign-in once, there.
 #[tauri::command]
-pub async fn web_outlook(h: AppHandle) -> Result<(), String> {
+pub async fn web_open(h: AppHandle, url: String) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|e| e.to_string())?;
+    if url.scheme() != "https" || !allowed(&url) {
+        return Err("refused".into());
+    }
     if let Some(w) = h.get_webview_window(PAGE) {
+        w.navigate(url).map_err(|e| e.to_string())?;
         let _ = w.unminimize();
+        let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
     }
-    window(&h, PAGE, Url::parse("https://outlook.office.com/mail/").expect("static url"), None).map(drop)
+    window(&h, PAGE, url, None).map(drop)
 }
 
 /// Turned off, or signed out: its windows close and its cookies go.
@@ -185,9 +195,23 @@ pub fn at_start(signed_in: bool) {
 /// For checking without anyone's password (TTUYRMSH_GUI_WEB_PROBE): a
 /// sign-in asked not to show itself comes straight back with an error, the
 /// same way as a code would ("back"); "page" only opens it, to weigh it;
-/// "forget" counts its cookies before and after `web_forget`.
+/// "forget" counts its cookies before and after `web_forget`; an address
+/// opens as a task's page does, and says how long it took to load.
 pub fn probe(h: AppHandle, what: String) {
     tauri::async_runtime::spawn(async move {
+        if what.starts_with("https://") {
+            let (from, opened) = (std::time::Instant::now(), web_open(h.clone(), what).await);
+            eprintln!("ttuyrmsh-gui: web probe: opened {opened:?}");
+            while from.elapsed() < Duration::from_secs(60) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if LOADED.load(Ordering::Relaxed) {
+                    eprintln!("ttuyrmsh-gui: web probe: loaded in {} ms", from.elapsed().as_millis());
+                    return;
+                }
+            }
+            eprintln!("ttuyrmsh-gui: web probe: not loaded in 60 s");
+            return;
+        }
         let mut url = ttuyrmsh_core::auth::authorize_url("organizations", &ttuyrmsh_core::auth::Pkce::new());
         if what == "back" {
             url = url.replace("prompt=select_account", "prompt=none");
