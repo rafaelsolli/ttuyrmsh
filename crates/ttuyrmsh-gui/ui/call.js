@@ -659,8 +659,11 @@ $("call-clip-stop").addEventListener("click", () => {
   if (callOn.clip.sound) callSend("play");
 });
 
+// held while the picker is open: WebKit forgets one that nothing holds, and
+// what was picked then never comes
+let clipInput = null;
 function clipPick(kind) {
-  const input = el("input");
+  const input = (clipInput = el("input"));
   input.type = "file";
   input.accept = kind === "camera" ? "image/png,image/jpeg,image/gif,image/webp,video/*" : "audio/*,video/*";
   input.addEventListener("change", () => input.files[0] && clipAdd(kind, input.files[0]));
