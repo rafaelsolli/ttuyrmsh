@@ -345,6 +345,11 @@ pub fn probe(h: AppHandle, what: String) {
         if let Some(js) = what.strip_prefix("js:") {
             tokio::time::sleep(Duration::from_secs(3)).await;
             eprintln!("ttuyrmsh-gui: web probe: {:?}", h.get_webview_window("main").map(|w| w.eval(js)));
+            // ...and closes the window later, as its button does
+            if let Some(s) = std::env::var("TTUYRMSH_GUI_CLOSE_AFTER").ok().and_then(|s| s.parse().ok()) {
+                tokio::time::sleep(Duration::from_secs(s)).await;
+                let _ = h.get_webview_window("main").map(|w| w.close());
+            }
             return;
         }
         if what.starts_with("https://") {

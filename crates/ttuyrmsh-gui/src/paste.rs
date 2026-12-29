@@ -113,6 +113,27 @@ pub async fn paste_files(h: tauri::AppHandle) -> Result<Pasted, String> {
     })
 }
 
+/// The clipboard's text, for the terminal; none: it holds something else.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn paste_text(h: tauri::AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    h.run_on_main_thread(move || clipboard::read(tx)).map_err(|e| e.to_string())?;
+    match tokio::time::timeout(std::time::Duration::from_secs(3), rx).await {
+        Ok(Ok(clipboard::Found::Text(t))) => Ok(Some(t)),
+        // files copied in the file manager: their paths, as a terminal gets them
+        Ok(Ok(clipboard::Found::Files(p))) => Ok(Some(p.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" "))),
+        _ => Ok(None),
+    }
+}
+
+/// Elsewhere the page reads it.
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+pub async fn paste_text() -> Result<Option<String>, String> {
+    Err("the page's".into())
+}
+
 /// The files copied in the Finder; the page sees images and texts itself.
 #[cfg(target_os = "macos")]
 #[tauri::command(async)]

@@ -470,7 +470,7 @@ function drawChats() {
   if (typeof drawMail === "function") drawMail();
   if (typeof quickRows === "function" && $("row-agents")) {
     quickRows();
-    drawAgents();
+    if (side === "agents") drawAgents();
   }
   if (sorting) return void (sorting.stale = true); // drawn when the drag ends
   // your own chat, "Your Name (You)" from Rust: "(You)" in your language
@@ -1657,6 +1657,8 @@ async function unsave(s, li) {
 // ---- the Saved and Mentions column, as Teams': between the list and the chat;
 // a chat opened from it keeps it, one picked anywhere else closes it
 let side = null; // "saved" | "mentions" | "agents"
+let agentRows = []; // Claude Code's sessions, as Rust tells them (agents.js)
+let agentsHere = false; // Claude Code is on this computer
 let sideOn = null, sideOpening = false;
 
 function showSide(kind) {
@@ -1709,30 +1711,7 @@ function drawSide(kind, items, empty) {
   $("side").replaceChildren(head, list);
 }
 
-// -- the chats where you talk with Claude (frames, notes, a reply it
-// drafted), newest first: to find them again
-function drawAgents() {
-  if (side !== "agents") return;
-  const top = $("side").querySelector("ul")?.scrollTop || 0;
-  const items = chats.filter((c) => c.claude).sort((a, b) => b.ms - a.ms).map((c) => {
-    const li = el("li", "sv" + (c.claude === 2 ? " unread" : "") + (sideOn === c.id ? " on" : ""));
-    const when = el("span", "when", listTime(c.ms));
-    when.title = dateLabel(c.ms);
-    li.append(avatar(c.title, c.kind, c.id), el("span", "name", c.title), when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
-    li.addEventListener("click", () => {
-      sideOn = c.id;
-      fromSide(() => openChat(c.id)).catch((e) => toast(String(e)));
-      drawAgents();
-    });
-    li.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      showMenu([{ icon: "sparkle", label: t("End conversations with Claude"), act: () => endClaude(c) }], { x: e.clientX, y: e.clientY });
-    });
-    return li;
-  });
-  drawSide("agents", items, t("No conversations with Claude open."));
-  $("side").querySelector("ul").scrollTop = top;
-}
+// (the Agents column: agents.js)
 
 // -- mentions of you not seen yet, as Teams' (Activity keeps the others;
 // activity.js tells of every change)
@@ -1787,13 +1766,18 @@ function setReminders(list = teamsReminders) {
 }
 function quickRows() {
   const shut = localStorage.getItem("quickShut") === "1";
-  const agents = featureOn("claude") ? chats.filter((c) => c.claude).length : 0;
-  const has = { mentions: mentionsNew > 0 || side === "mentions", saved: [...savedIds].some((id) => !id.startsWith("mail:")) || side === "saved", agents: agents > 0 || side === "agents", reminders: remindersOpen > 0 || panel === "reminders" };
+  const claude = featureOn("claude");
+  const agents = claude ? chats.filter((c) => c.claude).length : 0;
+  const waiting = agentRows.filter((r) => r.state === "waiting").length;
+  const open = agentRows.filter((r) => r.state !== "ended").length;
+  const has = { mentions: mentionsNew > 0 || side === "mentions", saved: [...savedIds].some((id) => !id.startsWith("mail:")) || side === "saved", agents: (claude && agentsHere) || agents > 0 || side === "agents", reminders: remindersOpen > 0 || panel === "reminders" };
   $("quick-head").classList.toggle("shut", shut);
   $("row-mentions").hidden = shut || !has.mentions;
   $("row-saved").hidden = shut || !has.saved;
   $("row-agents").hidden = shut || !has.agents;
-  $("n-agents").textContent = agents || "";
+  // the ones that wait for you, else how many there are
+  $("n-agents").textContent = waiting || agents + open || "";
+  $("row-agents").classList.toggle("waits", waiting > 0);
   $("row-reminders").hidden = shut || !has.reminders;
   $("pinned-rows").hidden = !has.mentions && !has.saved && !has.agents && !has.reminders;
   drawStrip();

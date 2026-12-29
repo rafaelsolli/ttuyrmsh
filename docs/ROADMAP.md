@@ -935,6 +935,29 @@ there when the other needs it. Checked items are done in the GUI.
       "End" (TUI: `/end`), or the chat's menu "End conversations with
       Claude" (TUI: `/end all`): all its frames and lines go, and the
       mark in the chat list.
+- [x] Agents (2026-12-29): Claude Code itself in a terminal of the app
+      (`term.rs`, xterm.js, `ui/term.js`) and a board of every session on
+      the computer (`agents.rs`, `ui/agents.js`): waiting for you, working,
+      ready, ended (ours, to take up again). Measured with WebKit as we run
+      it, no JIT and no GPU: a key shows in 21 ms, 4 MB of coloured text in
+      1.7 s, 10 to 25 MB for the terminal. A session is what weighs: 100 MB
+      and as much again, or more, for its MCP servers. Not `claude --bg`:
+      its sessions do not get the environment they are started with, and a
+      wrapper choosing the account by folder speaks through it. So closing
+      the app ends them (it asks first when one is at work); the
+      conversation stays. Settings choose the model, effort, permissions,
+      worktree and MCP servers, apart for sessions and for quick answers
+      (`ai::Options`, the TUI's answers too). Plain asks start none of your
+      MCP servers: a summary's start went from 5.6 s to 2.5 s
+    - [ ] Actions of your own: a name, an icon, where it shows (a chat, a
+      block of messages, an e-mail thread or block, an event, a Jira issue,
+      a GitHub issue or pull request), a prompt with variables ({key},
+      {url}…) and a folder; started from the ✦ and ⋯ of each place, as a
+      session with the item as its context, marked as data and not as
+      orders. A map from a Jira project or a repository to its folder.
+      First on Jira and GitHub, then chats and e-mail, then events
+    - [ ] Seen only offscreen: a real window's mouse, selection and
+      clipboard, Windows and macOS
 
 
 - **Benchmark against Teams web**, same machine, same chats: start-up

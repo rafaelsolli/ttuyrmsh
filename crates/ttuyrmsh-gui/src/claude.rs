@@ -60,6 +60,17 @@ pub fn claude_set_command(h: AppHandle, line: String) -> Result<(), String> {
     ai::set_command(&h.state::<App>().cache, &line).map_err(err)
 }
 
+/// How Claude is called: its model, effort… for answers and for sessions.
+#[tauri::command]
+pub fn claude_options(h: AppHandle) -> ai::Options {
+    ai::options(&h.state::<App>().cache)
+}
+
+#[tauri::command]
+pub fn claude_set_options(h: AppHandle, options: ai::Options) -> Result<(), String> {
+    ai::set_options(&h.state::<App>().cache, &options).map_err(err)
+}
+
 /// At start: Claude runs with the key set, if one is.
 pub(crate) fn load_key(app: &App) {
     ai::set_api_key(app.cache.own_json::<String>(ACCOUNT, KEY));

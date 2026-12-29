@@ -1,0 +1,218 @@
+"use strict";
+// The Agents column: every Claude Code session on this computer (agents.rs),
+// the ones that wait for you first, then the chats where you talk with
+// Claude.
+
+const AGENT_STATES = ["waiting", "busy", "idle", "ended"];
+const agentSay = {
+  waiting: () => t("Waiting for you"), busy: () => t("Working"), idle: () => t("Ready"), ended: () => t("Ended"),
+};
+// what it waits for, in Claude Code's words; others show as they are
+const agentWhy = (why) => ({ "permission prompt": t("asks permission"), "input needed": t("asks you something"), "": "" })[why] ?? why;
+let endedAll = false;
+
+// "~/Documents/x" → the last two parts; the whole is in the tooltip
+function shortDir(dir) {
+  const parts = (dir || "").split(/[\\/]/).filter(Boolean);
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : dir || "";
+}
+
+function agentLine(r) {
+  const on = termOn && r.term === termOn.id && !$("panel").hidden;
+  const li = el("li", "sv ag-row " + r.state + (on ? " on" : ""));
+  const mark = el("span", "ag-mark");
+  mark.appendChild(icon("terminal-window"));
+  const when = el("span", "when", listTime(r.at));
+  when.title = dateLabel(r.at);
+  const place = r.place === "elsewhere" ? t("in another terminal") : r.place === "background" ? t("in the background") : "";
+  const what = r.state === "waiting" ? agentWhy(r.why) : "";
+  li.append(mark, el("span", "name", r.name || shortDir(r.dir) || t("New session")), when, el("span", "prev", [what, r.dir.split(/[\\/]/).filter(Boolean).pop(), place].filter(Boolean).join(" · ")));
+  li.title = r.dir;
+  li.addEventListener("click", () => agentOpen(r));
+  li.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showMenu([
+      { icon: "terminal-window", label: r.state === "ended" ? t("Take it up again") : r.term ? t("Open") : t("Continue a copy here"), act: () => agentOpen(r, true) },
+      { icon: "plus", label: t("New session in this folder"), act: () => newAgent(r.dir) },
+      r.term && terms.has(r.term) && { icon: "stop", label: t("End this session"), act: () => agentEnd(terms.get(r.term)) },
+      r.state === "ended" && { icon: "trash", label: t("Take it off the list"), act: () => {
+        agentRows = agentRows.filter((x) => x !== r);
+        drawAgents();
+        invoke("agent_forget", { id: r.id }).catch((err) => toast(String(err)));
+      } },
+    ].filter(Boolean), { x: e.clientX, y: e.clientY });
+  });
+  return li;
+}
+
+function chatLine(c) {
+  const li = el("li", "sv" + (c.claude === 2 ? " unread" : "") + (sideOn === c.id ? " on" : ""));
+  const when = el("span", "when", listTime(c.ms));
+  when.title = dateLabel(c.ms);
+  li.append(avatar(c.title, c.kind, c.id), el("span", "name", c.title), when, el("span", "prev", c.claude === 2 ? t("A reply by Claude waits here") : t("You talked to Claude about this chat")));
+  li.addEventListener("click", () => {
+    sideOn = c.id;
+    fromSide(() => openChat(c.id)).catch((e) => toast(String(e)));
+    drawAgents();
+  });
+  li.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showMenu([{ icon: "sparkle", label: t("End conversations with Claude"), act: () => endClaude(c) }], { x: e.clientX, y: e.clientY });
+  });
+  return li;
+}
+
+function drawAgents() {
+  if (side !== "agents") return;
+  const top = $("side").querySelector("ul")?.scrollTop || 0;
+  const items = [];
+  const title = (text, n) => {
+    const li = el("li", "ag-title", text);
+    if (n) li.appendChild(el("span", "n", String(n)));
+    items.push(li);
+  };
+  for (const state of AGENT_STATES) {
+    const rows = agentRows.filter((r) => r.state === state).sort((a, b) => b.at - a.at);
+    if (!rows.length) continue;
+    title(agentSay[state](), rows.length);
+    const shown = state === "ended" && !endedAll ? rows.slice(0, 5) : rows;
+    items.push(...shown.map(agentLine));
+    if (shown.length < rows.length) {
+      const more = el("li", "ag-more", t("Show {0} more", { 0: rows.length - shown.length }));
+      more.addEventListener("click", () => {
+        endedAll = true;
+        drawAgents();
+      });
+      items.push(more);
+    }
+  }
+  const talks = chats.filter((c) => c.claude).sort((a, b) => b.ms - a.ms);
+  if (talks.length) title(t("In your chats"), talks.length);
+  items.push(...talks.map(chatLine));
+  drawSide("agents", items, agentsHere ? t("No session yet: + starts one.") : t("No conversations with Claude open."));
+  $("side").querySelector("ul").scrollTop = top;
+  if (!agentsHere) return;
+  const head = $("side").querySelector(".list-head");
+  const button = (ic, label, act) => {
+    const b = el("button", "icon-btn");
+    b.title = label;
+    b.appendChild(icon(ic));
+    b.addEventListener("click", act);
+    head.appendChild(b);
+  };
+  button("dots-three", t("More options"), (e) => {
+    const idle = agentRows.filter((r) => r.state === "idle" && terms.has(r.term));
+    showMenu([
+      idle.length > 0 && { icon: "stop", label: t("End the {0} that are ready, to free memory", { 0: idle.length }), act: () => idle.forEach((r) => termGone(terms.get(r.term))) },
+      { icon: "gear-six", label: t("Claude settings"), act: () => openSettings("ai") },
+    ].filter(Boolean), e.currentTarget);
+  });
+  button("plus", t("New session"), () => newAgent());
+}
+
+async function agentOpen(r, sure) {
+  const had = r.term && terms.get(r.term);
+  if (had) {
+    termShow(had);
+    return drawAgents();
+  }
+  // two at once on one conversation would write over each other
+  if (r.place === "elsewhere" && r.state !== "ended" && !sure) {
+    return modal(t("This session is open in another terminal"), (card, close) => {
+      card.appendChild(el("p", "hint", t("Here it can go on in a copy: from this point, each follows its own way.")));
+      buttons(card, close, t("Continue a copy here"), () => agentOpen(r, true)).focus();
+    });
+  }
+  try {
+    await openTerm(r.name, r.dir, (at) => invoke("agent_resume", { id: r.id, ...at }));
+  } catch (e) {
+    toast(t("Couldn't: {0}", { 0: e }));
+  }
+}
+
+function agentEnd(one) {
+  const r = agentRows.find((x) => x.term === one.id);
+  const go = () => {
+    termGone(one);
+    if (side === "agents") drawAgents();
+  };
+  if (!r || r.state !== "busy") return go();
+  confirmDialog(t("It is still working. End it? The conversation stays, to take up again."), t("End"), go);
+}
+
+// the folders of the sessions there are, the latest first
+const agentDirs = () => [...new Set([...agentRows].sort((a, b) => b.at - a.at).map((r) => r.dir).filter((d) => d && !/[\\/]\.claude[\\/]worktrees[\\/]/.test(d)))].slice(0, 6);
+
+function newAgent(dir) {
+  modal(t("New session"), (card, close) => {
+    card.classList.add("work-dialog", "ag-new");
+    card.appendChild(el("label", "ag-label", t("Folder")));
+    const row = el("div", "ag-folder");
+    const where = tokenField(row, "~/", "text");
+    where.value = dir || agentDirs()[0] || "";
+    where.spellcheck = false;
+    const pick = el("button", "btn", t("Choose…"));
+    pick.addEventListener("click", async () => {
+      const got = await invoke("agent_folder").catch((e) => toast(String(e)));
+      if (got) where.value = got;
+    });
+    row.appendChild(pick);
+    card.appendChild(row);
+    const recent = el("div", "ag-recent");
+    for (const d of agentDirs()) {
+      const b = el("button", "btn small", shortDir(d));
+      b.title = d;
+      b.addEventListener("click", () => (where.value = d));
+      recent.appendChild(b);
+    }
+    card.appendChild(recent);
+    card.appendChild(el("label", "ag-label", t("First request (optional)")));
+    const ask = el("textarea", "field");
+    ask.rows = 3;
+    card.appendChild(ask);
+    const go = () => {
+      const at = where.value.trim();
+      if (!at) return where.focus();
+      close();
+      openTerm("", at, (o) => invoke("agent_start", { dir: at, prompt: ask.value, ...o })).catch((e) => toast(t("Couldn't: {0}", { 0: e })));
+    };
+    const bar = el("div", "btns");
+    const no = el("button", "btn", t("Cancel"));
+    no.addEventListener("click", close);
+    const ok = el("button", "btn primary", t("Start"));
+    ok.addEventListener("click", go);
+    bar.append(no, ok);
+    card.appendChild(bar);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target !== no && e.target !== pick) {
+        e.preventDefault();
+        go();
+      }
+    });
+    setTimeout(() => (where.value ? ask : where).focus(), 0);
+  });
+}
+
+listen("agents", (e) => {
+  agentRows = e.payload;
+  for (const r of agentRows) {
+    const one = r.term && terms.get(r.term);
+    if (one) termNamed(one, r.name, r.dir || one.dir);
+  }
+  quickRows();
+  drawAgents();
+});
+listen("agents-closing", (e) => confirmDialog(
+  e.payload === 1 ? t("A Claude session here is still at work. Close anyway? Its conversation stays, to take up again.") : t("{0} Claude sessions here are still at work. Close anyway? Their conversations stay, to take up again.", { 0: e.payload }),
+  t("Close"), () => invoke("agents_quit").catch((err) => toast(String(err)))));
+
+// on while Claude's features are (Settings)
+async function watchAgents() {
+  if (!LIVE && !window.__TTUYRMSH_AGENTS__) return;
+  const on = featureOn("claude");
+  agentsHere = await invoke("agents_watch", { on }).catch(() => false) && on;
+  if (!on) agentRows = [];
+  quickRows();
+  drawAgents();
+}
+watchAgents();

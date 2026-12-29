@@ -1,8 +1,10 @@
 "use strict";
-// Claude Code in a terminal of ours (term.rs), in the conversation's place.
-// xterm.js is read when the first one opens, not at the start.
+// Claude Code in terminals of ours (term.rs), in the conversation's place.
+// xterm.js is read when the first one opens, not at the start. A terminal
+// left for a chat goes on, out of the page, until its session ends.
 
-const terms = new Map(); // id → { term, fit, room, dir }
+const terms = new Map(); // id → { id, term, fit, room, name, dir, ended }
+let termOn = null; // the one in the panel
 let termCode = null;
 
 function termLoad() {
@@ -18,7 +20,7 @@ function termLoad() {
     css.rel = "stylesheet";
     css.href = "xterm/xterm.css";
     document.head.appendChild(css);
-    termCode = script("xterm/xterm.js").then(() => script("xterm/addon-fit.js"));
+    termCode = script("xterm/xterm.js").then(() => Promise.all([script("xterm/addon-fit.js"), script("xterm/addon-web-links.js")]));
   }
   return termCode;
 }
@@ -27,6 +29,10 @@ function termLoad() {
 // policy refuses; the same rules in sheets made by script are allowed
 function termStyles(root) {
   const sheets = new Map();
+  const others = () => {
+    const ours = new Set([...sheets.values()].map((h) => h.sheet));
+    return document.adoptedStyleSheets.filter((x) => !ours.has(x));
+  };
   const copy = () => {
     let changed = false;
     for (const s of root.querySelectorAll("style")) {
@@ -37,30 +43,40 @@ function termStyles(root) {
       had.sheet.replaceSync(had.text);
       changed = true;
     }
-    if (changed) document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((x) => ![...sheets.values()].some((h) => h.sheet === x)), ...[...sheets.values()].map((h) => h.sheet)];
+    if (changed) document.adoptedStyleSheets = [...others(), ...[...sheets.values()].map((h) => h.sheet)];
   };
   copy();
   const seen = new MutationObserver((l) => l.some((m) => m.target.nodeName === "STYLE" || [...m.addedNodes].some((n) => n.nodeName === "STYLE")) && copy());
   seen.observe(root, { childList: true, subtree: true });
   return () => {
     seen.disconnect();
-    const ours = [...sheets.values()].map((h) => h.sheet);
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => !ours.includes(x));
+    document.adoptedStyleSheets = others();
   };
 }
 
-async function openTerm(dir) {
+// a terminal on what `start({ cols, rows, out })` runs, which gives its id
+async function openTerm(name, dir, start) {
   await termLoad();
   const room = el("div", "term-room");
-  const term = new Terminal({ fontFamily: "'JetBrains Mono', 'Ubuntu Mono', 'DejaVu Sans Mono', monospace", fontSize: 13, scrollback: 2000, cursorBlink: false, theme: { background: "#1b1a19", foreground: "#e8e6e3" } });
+  const web = (e, url) => /^https?:/.test(url) && invoke("open_url", { url }).catch((err) => toast(String(err)));
+  const term = new Terminal({
+    fontFamily: "'JetBrains Mono', 'Ubuntu Mono', 'Cascadia Mono', Menlo, 'DejaVu Sans Mono', monospace",
+    fontSize: 13,
+    scrollback: 2000,
+    cursorBlink: false,
+    theme: { background: "#1b1a19", foreground: "#e8e6e3", selectionBackground: "#4f52b2" },
+    linkHandler: { activate: web },
+  });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const one = { term, fit, room, dir, id: "" };
+  term.loadAddon(new WebLinksAddon.WebLinksAddon(web));
+  const one = { id: "", term, fit, room, name, dir, ended: false };
   termShow(one);
   term.open(room);
   one.plain = termStyles(room);
   fit.fit();
   const out = new window.__TAURI__.core.Channel();
+  // drawn before its id came
   let early = 0;
   const ack = (n) => (one.id ? invoke("term_ack", { id: one.id, n }).catch(() => {}) : (early += n));
   out.onmessage = (data) => {
@@ -68,50 +84,148 @@ async function openTerm(dir) {
     if (!bytes.length) return termEnded(one);
     term.write(bytes, () => ack(bytes.length));
   };
-  one.id = await invoke("term_open", { dir, cols: term.cols, rows: term.rows, out });
+  try {
+    one.id = await start({ cols: term.cols, rows: term.rows, out });
+  } catch (e) {
+    termGone(one);
+    throw e;
+  }
   terms.set(one.id, one);
   if (early) ack(early);
-  term.onData((text) => invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e))));
+  const say = (text) => !one.ended && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
+  term.onData(say);
   term.onResize(({ cols, rows }) => invoke("term_size", { id: one.id, cols, rows }).catch(() => {}));
+  term.attachCustomKeyEventHandler((e) => termKey(one, e, say));
   // its keys are Claude's, not the app's shortcuts
   for (const k of ["keydown", "keyup", "keypress", "paste"]) room.addEventListener(k, (e) => e.stopPropagation());
-  new ResizeObserver(() => room.isConnected && fit.fit()).observe(room);
-  term.focus();
+  room.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showMenu([
+      { icon: "copy", label: t("Copy"), act: () => termCopy(term) },
+      { icon: "note", label: t("Paste"), act: () => termPaste(one, say) },
+    ], { x: e.clientX, y: e.clientY });
+  });
+  new ResizeObserver(() => room.isConnected && room.clientWidth && fit.fit()).observe(room);
+  if (termOn === one) term.focus();
+  if (side === "agents") drawAgents();
   return one;
+}
+
+function termCopy(term) {
+  if (!term.hasSelection()) return false;
+  navigator.clipboard.writeText(term.getSelection()).catch((e) => toast(String(e)));
+  term.clearSelection();
+  return true;
+}
+
+// the text, bracketed as a paste; a picture is Claude Code's to take: it
+// reads the clipboard itself at Ctrl+V
+async function termPaste(one, say) {
+  let text = null;
+  try {
+    text = WEB_INSIDE ? await invoke("paste_text") : await navigator.clipboard.readText();
+  } catch (e) {
+    console.warn("paste", e);
+  }
+  if (text) one.term.paste(text);
+  else say("\x16");
+  one.term.focus();
+}
+
+// false: not xterm.js's to handle
+function termKey(one, e, say) {
+  const key = e.key.toLowerCase();
+  // a new line, as Claude Code's own terminal setup makes it
+  if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey) {
+    if (e.type === "keydown") say("\x1b\r");
+    e.preventDefault();
+    return false;
+  }
+  if (e.type !== "keydown" || e.altKey || !(MAC ? e.metaKey : e.ctrlKey)) return true;
+  if (key === "v") {
+    e.preventDefault();
+    termPaste(one, say);
+    return false;
+  }
+  // with nothing selected Ctrl+C is Claude's (stop)
+  if (key === "c" && (termCopy(one.term) || e.shiftKey)) {
+    e.preventDefault();
+    return false;
+  }
+  return true;
 }
 
 function termShow(one) {
   if (typeof closeMail === "function") closeMail();
   closeResults();
-  closeSide();
+  if (side !== "agents") closeSide();
   if (!panel) {
     $("conv").hidden = true;
     $("empty").hidden = true;
   }
   panel = "term";
+  termOn = one;
   tellViewing();
-  const head = el("div", "res-head wk-head");
-  const shut = el("button", "icon-btn");
-  shut.title = t("Close");
-  shut.appendChild(icon("x"));
-  shut.addEventListener("click", () => termClose(one));
-  head.append(icon("sparkle"), el("span", "web-title", "Claude · " + one.dir), shut);
-  $("panel").replaceChildren(head, one.room);
+  $("panel").replaceChildren(termHead(one), one.room);
   $("panel").hidden = false;
+  if (one.id) {
+    one.fit.fit();
+    one.term.focus();
+  }
 }
 
+function termHead(one) {
+  const head = el("div", "res-head wk-head");
+  const button = (ic, title, act) => {
+    const b = el("button", "icon-btn");
+    b.title = title;
+    b.appendChild(icon(ic));
+    b.addEventListener("click", act);
+    return b;
+  };
+  const where = el("div", "wk-crumbs");
+  where.append(icon("terminal-window"), el("span", "web-title", one.name || t("New session")), el("span", "web-host", shortDir(one.dir)));
+  where.title = one.dir;
+  head.append(where);
+  if (!one.ended) head.append(button("stop", t("End this session"), () => agentEnd(one)));
+  head.append(button("x", one.ended ? t("Close") : t("Leave it running"), () => (one.ended ? termGone(one) : termLeave())));
+  return head;
+}
+
+// its name or folder is known now, or changed
+function termNamed(one, name, dir) {
+  if (one.name === name && one.dir === dir) return;
+  Object.assign(one, { name, dir });
+  if (termOn === one && one.room.isConnected) $("panel").firstChild.replaceWith(termHead(one));
+}
+
+function termLeave() {
+  termOn = null;
+  $("panel").replaceChildren();
+  closePanel();
+  if (side === "agents") drawAgents();
+}
+
+// what ran there ended: its last words stay until you close it
 function termEnded(one) {
+  if (one.ended) return;
   one.ended = true;
-  one.term.write("\r\n\x1b[2m— " + t("Ended") + " —\x1b[0m");
+  invoke("term_close", { id: one.id }).catch(() => {});
+  const onScreen = termOn === one && one.room.isConnected && !$("panel").hidden;
+  if (!onScreen) return termGone(one);
+  one.term.write("\r\n\x1b[2m— " + t("Ended") + " —\x1b[0m\x1b[?25l");
+  $("panel").firstChild.replaceWith(termHead(one));
 }
 
-function termClose(one) {
-  if (one.id) invoke("term_close", { id: one.id }).catch(() => {});
+function termGone(one) {
+  if (one.id && !one.ended) invoke("term_close", { id: one.id }).catch(() => {});
+  one.ended = true;
   terms.delete(one.id);
-  one.plain();
+  if (one.plain) one.plain();
   one.term.dispose();
-  if (one.room.isConnected) {
-    $("panel").replaceChildren();
-    closePanel();
+  if (termOn === one) {
+    if (one.room.isConnected) termLeave();
+    termOn = null;
   }
 }

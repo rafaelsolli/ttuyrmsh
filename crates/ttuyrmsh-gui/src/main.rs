@@ -12,6 +12,7 @@
 // a window, not a terminal with one, on Windows
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod agents;
 mod alerts;
 mod calls;
 mod apps;
@@ -945,7 +946,15 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .invoke_handler(only_main(tauri::generate_handler![
-            term::term_open,
+            agents::agents_watch,
+            agents::agents_quit,
+            agents::agent_start,
+            agents::agent_resume,
+            agents::agent_forget,
+            agents::agent_folder,
+            claude::claude_options,
+            claude::claude_set_options,
+            paste::paste_text,
             term::term_write,
             term::term_size,
             term::term_ack,
@@ -1188,7 +1197,17 @@ fn main() {
                 .min_inner_size(720.0, 480.0)
                 // only the app's own pages; links go out through open_url
                 .on_navigation(|u| matches!(u.scheme(), "tauri") || u.host_str() == Some("tauri.localhost"))
-                .build()?;
+                .build()?
+                .on_window_event({
+                    let h = a.handle().clone();
+                    move |e| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                            if agents::hold_close(&h) {
+                                api.prevent_close();
+                            }
+                        }
+                    }
+                });
             mark("window built", None);
             if notify_test > 0 {
                 std::thread::spawn(move || {
@@ -1347,7 +1366,7 @@ mod i18n {
     fn every_text_has_its_translations() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/");
         let read = |f: &str| std::fs::read_to_string(format!("{ui}{f}")).unwrap();
-        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
+        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js"].iter().flat_map(|f| keys(&read(f))).collect();
         assert!(texts.len() > 250, "{}", texts.len());
         for lang in ["pt", "es"] {
             let dict = read(&format!("i18n-{lang}.js"));
@@ -1378,7 +1397,7 @@ mod ui_tests {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
         let mut seen: std::collections::HashMap<String, String> = Default::default();
         let mut clashes = Vec::new();
-        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"] {
+        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js"] {
             let src = std::fs::read_to_string(format!("{ui}/{f}")).unwrap();
             for line in src.lines() {
                 let rest = ["const ", "let ", "var ", "function ", "async function ", "class "].iter().find_map(|k| line.strip_prefix(k));

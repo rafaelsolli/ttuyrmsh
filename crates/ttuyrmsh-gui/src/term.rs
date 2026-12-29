@@ -1,12 +1,12 @@
 //! Claude Code itself, in a terminal of the app (`ui/term.js`, xterm.js):
-//! each session on a pty of ours, run through your shell, so the folder's
-//! account and tools are the ones a terminal of yours would get.
+//! each session on a pty of ours. What runs there is `agents.rs`' matter.
 //!
 //! What it writes goes to the page in batches, one per screen refresh, and
 //! waits while the page is behind: a flood fills the pty, not the memory.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ struct Flow {
 }
 
 struct Term {
+    at: std::time::Instant,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -51,26 +52,27 @@ fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { rows: rows.clamp(2, 500), cols: cols.clamp(10, 1000), pixel_width: 0, pixel_height: 0 }
 }
 
-/// Starts Claude in folder `dir`; its session's id, which is the
-/// terminal's. `out` gets what it writes; an empty batch is its end.
-#[tauri::command(async)]
-pub fn term_open(dir: String, cols: u16, rows: u16, out: Channel<InvokeResponseBody>) -> Result<String, String> {
-    let id = ai::new_uuid();
-    let dir = ai::expand_home(&dir);
+/// Runs `line` in folder `dir`, as terminal `id`. `out` gets what it
+/// writes; an empty batch is its end. `config`: the Claude Code folder (the
+/// account) it must use, when it isn't your shell's to choose.
+pub fn open(id: &str, line: Vec<std::ffi::OsString>, dir: &Path, config: Option<&Path>, cols: u16, rows: u16, out: Channel<InvokeResponseBody>) -> Result<(), String> {
     if !dir.is_dir() {
         return Err(format!("no folder {}", dir.display()));
     }
-    // the prototype's measurements run something else
+    // the measurements run something else
     let line = match std::env::var("TTUYRMSH_GUI_TERM_RUN") {
         Ok(run) => vec!["sh".into(), "-c".into(), run.into()],
-        Err(_) => ai::command_line(vec!["--session-id".into(), id.clone()]),
+        Err(_) => line,
     };
     let mut cmd = CommandBuilder::from_argv(line);
-    cmd.cwd(&dir);
+    cmd.cwd(dir);
     for (k, _) in std::env::vars_os() {
         if ai::not_ours(&k.to_string_lossy()) {
             cmd.env_remove(&k);
         }
+    }
+    if let Some(config) = config {
+        cmd.env("CLAUDE_CONFIG_DIR", config);
     }
     if let Some(key) = ai::api_key() {
         cmd.env("ANTHROPIC_API_KEY", key);
@@ -130,8 +132,15 @@ pub fn term_open(dir: String, cols: u16, rows: u16, out: Channel<InvokeResponseB
         }
     }).map_err(io)?;
 
-    TERMS.lock().map_err(|_| "terminals")?.get_or_insert_default().insert(id.clone(), Term { master: pty.master, writer, child, flow });
-    Ok(id)
+    TERMS.lock().map_err(|_| "terminals")?.get_or_insert_default().insert(id.to_string(), Term { at: std::time::Instant::now(), master: pty.master, writer, child, flow });
+    Ok(())
+}
+
+/// The terminals still running: id, its process, and since when.
+pub fn running() -> Vec<(String, Option<u32>, Duration)> {
+    let Ok(terms) = TERMS.lock() else { return Vec::new() };
+    let on = |t: &Term| t.flow.0.lock().is_ok_and(|s| !s.ended);
+    terms.iter().flatten().filter(|(_, t)| on(t)).map(|(id, t)| (id.clone(), t.child.process_id(), t.at.elapsed())).collect()
 }
 
 /// What you type there.

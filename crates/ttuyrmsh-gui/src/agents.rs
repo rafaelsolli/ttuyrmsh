@@ -1,0 +1,489 @@
+//! The board of Claude Code sessions (`ui/agents.js`): the ones in the
+//! app's terminals (`term.rs`), the ones open anywhere else on this
+//! computer, and the app's own that ended, to take up again.
+//!
+//! What each is doing comes from `claude agents --json`, asked once per
+//! account (each has a Claude Code folder: ~/.claude, ~/.claude-…). It is a
+//! program to start, so it is asked only when one of the small files Claude
+//! Code keeps per session changed, and now and then.
+//!
+//! Sessions run in terminals of ours, not with `claude --bg`: those do not
+//! get the environment they are started with, and a wrapper that chooses the
+//! account by folder says so there.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, Manager};
+use ttuyrmsh_core::ai;
+use ttuyrmsh_core::cache::Cache;
+
+use crate::live::err;
+use crate::{term, App};
+
+const META: &str = "agents";
+/// sessions remembered, and for how long: Claude Code drops their
+/// conversations after 30 days
+const KEEP: usize = 60;
+const KEEP_MS: i64 = 30 * 86_400_000;
+const LOOK: Duration = Duration::from_secs(2);
+/// asked again even with no file changed: one that crashed leaves its file
+const AGAIN: Duration = Duration::from_secs(45);
+/// a terminal with no session yet by then waits for you (to trust the folder)
+const SLOW: Duration = Duration::from_secs(8);
+
+/// A session started here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    id: String,
+    dir: String,
+    /// its Claude Code folder, once seen there
+    config: String,
+    name: String,
+    at: i64,
+    /// when it ended; 0: not yet
+    ended: i64,
+}
+
+/// One line of `claude agents --json`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Live {
+    id: String,
+    pid: u32,
+    cwd: String,
+    kind: String,
+    started_at: i64,
+    session_id: String,
+    name: String,
+    status: String,
+    state: String,
+    waiting_for: String,
+    #[serde(skip)]
+    config: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Row {
+    id: String,
+    /// its terminal here, when it has one
+    term: Option<String>,
+    name: String,
+    dir: String,
+    /// "waiting" (for you), "busy", "idle" or "ended"
+    state: &'static str,
+    /// what it waits for, in Claude Code's words
+    why: String,
+    at: i64,
+    /// "here", "elsewhere" (another terminal, an editor) or "background"
+    place: &'static str,
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn kept(cache: &Cache) -> Vec<Kept> {
+    cache.meta(META).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn keep(cache: &Cache, list: &[Kept]) {
+    if let Ok(s) = serde_json::to_string(list) {
+        let _ = cache.set_meta(META, &s);
+    }
+}
+
+/// one change of what is kept at a time
+static KEEPING: Mutex<()> = Mutex::new(());
+
+/// The Claude Code folders of this computer, one per account.
+fn configs() -> Vec<PathBuf> {
+    let Some(home) = std::env::home_dir() else { return Vec::new() };
+    let mut out: Vec<PathBuf> = std::fs::read_dir(&home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n == ".claude" || n.starts_with(".claude-")))
+        .map(|e| e.path())
+        .filter(|p| p.join("sessions").is_dir())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The default folder is not named: Claude Code keeps things elsewhere when
+/// it is.
+fn named(config: &str) -> Option<&Path> {
+    let p = Path::new(config);
+    (!config.is_empty() && p.file_name().is_some_and(|n| n != ".claude")).then_some(p)
+}
+
+/// The claude program itself, not your shell's function: which account is
+/// asked about is said to it.
+fn program() -> Option<PathBuf> {
+    let home = std::env::home_dir()?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain([home.join(".local/bin"), home.join(".claude/local"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")])
+        .flat_map(|d| if cfg!(windows) { vec![d.join("claude.exe"), d.join("claude.cmd")] } else { vec![d.join("claude")] })
+        .find(|p| p.is_file())
+}
+
+/// The session files as they are: any change of a session changes it.
+fn stamp(config: &Path) -> Vec<(String, SystemTime)> {
+    let mut v: Vec<_> = std::fs::read_dir(config.join("sessions"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.file_name().to_string_lossy().into_owned(), e.metadata().ok()?.modified().ok()?)))
+        .collect();
+    v.sort();
+    v
+}
+
+fn ask(program: &Path, config: &Path) -> Option<Vec<Live>> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(["agents", "--json"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    for (k, _) in std::env::vars_os() {
+        if ai::not_ours(&k.to_string_lossy()) {
+            cmd.env_remove(&k);
+        }
+    }
+    let dir = config.display().to_string();
+    if let Some(c) = named(&dir) {
+        cmd.env("CLAUDE_CONFIG_DIR", c);
+    }
+    let out = ttuyrmsh_core::system::no_window(&mut cmd).output().ok()?;
+    let mut list = parse(&out.stdout)?;
+    for l in &mut list {
+        l.config = dir.clone();
+    }
+    Some(list)
+}
+
+fn parse(out: &[u8]) -> Option<Vec<Live>> {
+    let list: Vec<Live> = serde_json::from_slice(out).ok()?;
+    // our own `claude -p` answers are not sessions to look at
+    Some(list.into_iter().filter(|l| !l.session_id.is_empty() && matches!(l.kind.as_str(), "interactive" | "background")).collect())
+}
+
+/// `pid` and what started it, up to the first process.
+#[cfg(target_os = "linux")]
+fn ancestry(pid: u32) -> Vec<u32> {
+    let mut v = vec![pid];
+    while let Some(up) = std::fs::read_to_string(format!("/proc/{}/stat", v[v.len() - 1])).ok().and_then(|s| s.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()) {
+        if up <= 1 || v.len() > 30 {
+            break;
+        }
+        v.push(up);
+    }
+    v
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ancestry(pid: u32) -> Vec<u32> {
+    vec![pid]
+}
+
+/// Its conversation is on disk, to be taken up again.
+fn has_talk(config: &str, id: &str) -> bool {
+    let dirs = if config.is_empty() { configs() } else { vec![PathBuf::from(config)] };
+    dirs.iter().any(|c| std::fs::read_dir(c.join("projects")).into_iter().flatten().flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
+}
+
+/// The board, out of what is live, the terminals and what was kept (which
+/// it brings up to date).
+fn board(live: &[Live], terms: &[(String, Option<u32>, Duration)], list: &mut Vec<Kept>, now: i64, up: impl Fn(u32) -> Vec<u32>, talk: impl Fn(&str, &str) -> bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut seen = Vec::new(); // terminals whose session is known
+    for l in live {
+        let above = if terms.is_empty() || l.pid == 0 { Vec::new() } else { up(l.pid) };
+        let term = terms.iter().find(|(id, pid, _)| *id == l.session_id || pid.is_some_and(|p| above.contains(&p))).map(|t| t.0.clone());
+        if let Some(t) = &term {
+            seen.push(t.clone());
+            // `/clear` and `/resume` in there: another session, ours too
+            if !list.iter().any(|k| k.id == l.session_id) {
+                list.push(Kept { id: l.session_id.clone(), dir: l.cwd.clone(), at: now, ..Default::default() });
+            }
+        }
+        if let Some(k) = list.iter_mut().find(|k| k.id == l.session_id) {
+            k.config = l.config.clone();
+            k.ended = 0;
+            // in a worktree of its own it is taken up again from there
+            if !l.cwd.is_empty() {
+                k.dir = l.cwd.clone();
+            }
+            if !l.name.is_empty() {
+                k.name = l.name.clone();
+            }
+        }
+        rows.push(Row {
+            id: l.session_id.clone(),
+            place: if term.is_some() { "here" } else if l.kind == "background" { "background" } else { "elsewhere" },
+            term,
+            name: l.name.clone(),
+            dir: l.cwd.clone(),
+            state: match l.status.as_str() {
+                "waiting" => "waiting",
+                "busy" => "busy",
+                "" if l.state == "working" => "busy",
+                _ => "idle",
+            },
+            why: l.waiting_for.clone(),
+            at: l.started_at,
+        });
+    }
+    for (id, _, age) in terms.iter().filter(|t| !seen.contains(&t.0)) {
+        let (dir, at) = list.iter().find(|k| k.id == *id).map(|k| (k.dir.clone(), k.at)).unwrap_or_default();
+        let slow = *age > SLOW;
+        rows.push(Row { id: id.clone(), term: Some(id.clone()), name: String::new(), dir, state: if slow { "waiting" } else { "busy" }, why: String::new(), at, place: "here" });
+    }
+    list.retain_mut(|k| {
+        if rows.iter().any(|r| r.id == k.id) {
+            return true;
+        }
+        if k.ended == 0 {
+            k.ended = now;
+            // nothing was said in it: nothing to take up
+            if !talk(&k.config, &k.id) {
+                return false;
+            }
+        }
+        now - k.ended < KEEP_MS
+    });
+    list.sort_by_key(|k| std::cmp::Reverse(if k.ended == 0 { i64::MAX } else { k.ended }));
+    list.truncate(KEEP);
+    for k in list.iter().filter(|k| k.ended > 0) {
+        rows.push(Row { id: k.id.clone(), term: None, name: k.name.clone(), dir: k.dir.clone(), state: "ended", why: String::new(), at: k.ended, place: "here" });
+    }
+    rows
+}
+
+/// What was asked last, by Claude Code folder.
+type Asked = HashMap<PathBuf, (Vec<(String, SystemTime)>, Instant, Vec<Live>)>;
+static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
+static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+
+fn look(cache: &Cache, program: &Path) -> Vec<Row> {
+    let mut live = Vec::new();
+    if let Ok(mut asked) = ASKED.lock() {
+        let asked = asked.get_or_insert_default();
+        for c in configs() {
+            let s = stamp(&c);
+            let fresh = asked.get(&c).is_some_and(|(was, at, _)| *was == s && (s.is_empty() || at.elapsed() < AGAIN));
+            if !fresh {
+                // an answer it could not give keeps the last one
+                let got = if s.is_empty() { Some(Vec::new()) } else { ask(program, &c) };
+                let had = asked.remove(&c).map(|a| a.2).unwrap_or_default();
+                asked.insert(c.clone(), (s, Instant::now(), got.unwrap_or(had)));
+            }
+            live.extend(asked[&c].2.iter().cloned());
+        }
+    }
+    let _one = KEEPING.lock();
+    let mut list = kept(cache);
+    let was = list.clone();
+    let rows = board(&live, &term::running(), &mut list, now(), ancestry, has_talk);
+    if list != was {
+        keep(cache, &list);
+    }
+    rows
+}
+
+static WATCHING: AtomicBool = AtomicBool::new(false);
+static THREAD: AtomicBool = AtomicBool::new(false);
+
+/// Tells the page of the sessions ("agents", its rows) from now on, each
+/// time they change, or stops; whether Claude Code is on this computer.
+#[tauri::command(async)]
+pub fn agents_watch(h: AppHandle, on: bool) -> bool {
+    let Some(program) = program() else { return false };
+    WATCHING.store(on, Ordering::Relaxed);
+    if let Ok(mut r) = ROWS.lock() {
+        r.clear(); // told whole again
+    }
+    if on && !THREAD.swap(true, Ordering::Relaxed) {
+        let _ = std::thread::Builder::new().name("agents".into()).stack_size(512 << 10).spawn(move || {
+            let mut told = false;
+            loop {
+                if WATCHING.load(Ordering::Relaxed) {
+                    let rows = look(&h.state::<App>().cache, &program);
+                    let changed = ROWS.lock().is_ok_and(|mut r| {
+                        let c = *r != rows || !told;
+                        r.clone_from(&rows);
+                        c
+                    });
+                    if changed {
+                        told = h.emit_to("main", "agents", &rows).is_ok();
+                    }
+                }
+                std::thread::park_timeout(LOOK);
+            }
+        });
+    }
+    true
+}
+
+fn started(cache: &Cache, id: &str, dir: &Path, config: &str) {
+    let _one = KEEPING.lock();
+    let mut list = kept(cache);
+    match list.iter_mut().find(|k| k.id == id) {
+        Some(k) => k.ended = 0,
+        None => list.insert(0, Kept { id: id.into(), dir: dir.display().to_string(), config: config.into(), at: now(), ..Default::default() }),
+    }
+    keep(cache, &list);
+}
+
+/// A new session in folder `dir`, with a first request or none; its id,
+/// which is its terminal's.
+#[tauri::command(async)]
+pub fn agent_start(h: AppHandle, dir: String, prompt: Option<String>, cols: u16, rows: u16, out: Channel<InvokeResponseBody>) -> Result<String, String> {
+    let app = h.state::<App>();
+    let dir = ai::expand_home(dir.trim());
+    let id = ai::new_uuid();
+    let mut args = ai::options(&app.cache).sessions.session_args(&dir, true);
+    args.extend(["--session-id".into(), id.clone()]);
+    if let Some(p) = prompt.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        args.extend(["--".into(), p]);
+    }
+    term::open(&id, ai::command_line(args), &dir, None, cols, rows, out)?;
+    started(&app.cache, &id, &dir, "");
+    Ok(id)
+}
+
+/// Session `id` in a terminal here: one that ended goes on; one in the
+/// background is joined; one open elsewhere goes on in a copy (two at once
+/// would write over each other). Its terminal's id.
+#[tauri::command(async)]
+pub fn agent_resume(h: AppHandle, id: String, cols: u16, rows: u16, out: Channel<InvokeResponseBody>) -> Result<String, String> {
+    let app = h.state::<App>();
+    let live = ASKED.lock().ok().and_then(|a| a.as_ref()?.values().flat_map(|v| v.2.iter()).find(|l| l.session_id == id).cloned());
+    let (dir, config) = match &live {
+        Some(l) => (l.cwd.clone(), l.config.clone()),
+        None => kept(&app.cache).into_iter().find(|k| k.id == id).map(|k| (k.dir, k.config)).ok_or("that session is not here any more")?,
+    };
+    let dir = PathBuf::from(dir);
+    let mut args = ai::options(&app.cache).sessions.session_args(&dir, false);
+    let mut own = id.clone();
+    match &live {
+        Some(l) if l.kind == "background" => {
+            own = ai::new_uuid();
+            args = vec!["attach".into(), l.id.clone()];
+        }
+        Some(_) => {
+            own = ai::new_uuid();
+            args.extend(["--resume".into(), id.clone(), "--fork-session".into(), "--session-id".into(), own.clone()]);
+        }
+        None => args.extend(["--resume".into(), id.clone()]),
+    }
+    term::open(&own, ai::command_line(args), &dir, named(&config), cols, rows, out)?;
+    started(&app.cache, &own, &dir, &config);
+    Ok(own)
+}
+
+/// An ended session off the board; its conversation stays Claude Code's.
+#[tauri::command]
+pub fn agent_forget(h: AppHandle, id: String) {
+    let cache = &h.state::<App>().cache;
+    let _one = KEEPING.lock();
+    let mut list = kept(cache);
+    list.retain(|k| k.id != id);
+    keep(cache, &list);
+}
+
+/// A folder, from the system's chooser.
+#[tauri::command]
+pub async fn agent_folder(h: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    h.dialog().file().pick_folder(move |p| {
+        let _ = tx.send(p);
+    });
+    Ok(rx.await.map_err(err_)?.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+}
+
+fn err_(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// when a close was last held back
+static HELD: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The window is being closed with sessions at work here: the page asks
+/// first ("agents-closing", how many). Asked again within 10 s it closes,
+/// so a page that doesn't answer never keeps it open.
+pub fn hold_close(h: &AppHandle) -> bool {
+    let n = ROWS.lock().map_or(0, |r| r.iter().filter(|r| r.term.is_some() && matches!(r.state, "busy" | "waiting")).count());
+    let Ok(mut held) = HELD.lock() else { return false };
+    if n == 0 || held.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+        return false;
+    }
+    *held = Some(Instant::now());
+    h.emit_to("main", "agents-closing", n).is_ok()
+}
+
+/// You said close anyway.
+#[tauri::command]
+pub fn agents_quit(h: AppHandle) -> Result<(), String> {
+    *HELD.lock().map_err(err_)? = Some(Instant::now());
+    h.get_webview_window("main").ok_or("no window")?.close().map_err(|e| err(e.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OUT: &str = r#"[
+      {"pid": 30, "cwd": "/w/app", "kind": "interactive", "startedAt": 5, "sessionId": "a", "name": "Fix the login", "status": "waiting", "waitingFor": "permission prompt"},
+      {"pid": 41, "cwd": "/w/site", "kind": "interactive", "startedAt": 6, "sessionId": "b", "name": "Site", "status": "busy", "more": {"later": 1}},
+      {"id": "c1", "kind": "background", "startedAt": 7, "sessionId": "c", "name": "Night", "state": "working", "cwd": "/w"},
+      {"pid": 50, "kind": "print", "sessionId": "p", "cwd": "/w", "status": "busy"}
+    ]"#;
+
+    #[test]
+    fn a_board_of_every_session() {
+        let live = parse(OUT.as_bytes()).unwrap();
+        assert_eq!(live.len(), 3, "our own answers are not sessions");
+        let k = |id: &str, ended| Kept { id: id.into(), dir: "/w/old".into(), name: id.into(), ended, ..Default::default() };
+        let mut list = vec![k("a", 0), k("gone", 0), k("empty", 0), k("before", 900), k("ancient", 1)];
+        let now = KEEP_MS + 500;
+        // 30 runs under our terminal's shell (20); x has said nothing yet
+        let terms = [("a".to_string(), Some(20), Duration::from_secs(60)), ("x".to_string(), Some(70), Duration::from_secs(60))];
+        let up = |p| if p == 30 { vec![30, 25, 20] } else { vec![p] };
+        let rows = board(&live, &terms, &mut list, now, up, |_, id| id == "gone");
+        let got: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.state, r.place, r.term.is_some())).collect();
+        assert_eq!(got, [
+            ("a", "waiting", "here", true),
+            ("b", "busy", "elsewhere", false),
+            ("c", "busy", "background", false),
+            ("x", "waiting", "here", true), // it asks whether you trust the folder
+            ("gone", "ended", "here", false),
+            ("before", "ended", "here", false),
+        ]);
+        assert_eq!(rows[0].why, "permission prompt");
+        let a = list.iter().find(|k| k.id == "a").unwrap();
+        assert_eq!((a.name.as_str(), a.dir.as_str()), ("Fix the login", "/w/app"));
+        assert!(!list.iter().any(|k| k.id == "empty" || k.id == "ancient"));
+
+        // `/clear` in our terminal: the new session is ours, the old one ended
+        let mut after = live.clone();
+        after[0].session_id = "a2".into();
+        let rows = board(&after, &terms[..1], &mut list, now, up, |_, _| true);
+        assert_eq!((rows[0].id.as_str(), rows[0].term.as_deref()), ("a2", Some("a")));
+        assert!(rows.iter().any(|r| r.id == "a" && r.state == "ended"));
+    }
+
+    #[test]
+    fn the_default_account_is_not_named() {
+        assert_eq!(named("/home/ana/.claude"), None);
+        assert_eq!(named(""), None);
+        assert_eq!(named("/home/ana/.claude-work"), Some(Path::new("/home/ana/.claude-work")));
+    }
+}

@@ -35,6 +35,92 @@ pub fn set_command(cache: &Cache, line: &str) -> Result<()> {
     }
 }
 
+/// Where Settings keep how Claude is called (`Options`).
+const OPTIONS_META: &str = "claude_options";
+
+/// How Claude is called, as Settings have it: they go after the command
+/// line's own flags, so what is chosen here wins.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// what the app asks by itself: summaries, rewrites, frames
+    pub answers: How,
+    /// the sessions in the app's terminal
+    pub sessions: How,
+}
+
+/// Empty or off: as Claude Code's own settings say.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct How {
+    pub model: String,
+    pub effort: String,
+    /// sessions' only: a frame's cannot ask, so it has its own
+    pub mode: String,
+    /// without your MCP servers, each a process or two per session
+    pub no_mcp: bool,
+    /// sessions' only: each in a git worktree of its own
+    pub worktree: bool,
+    /// sessions' only: Claude in Chrome
+    pub chrome: bool,
+}
+
+impl How {
+    /// The flags both kinds take.
+    fn args(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        for (flag, value) in [("--model", &self.model), ("--effort", &self.effort)] {
+            if !value.is_empty() {
+                v.extend([flag.to_string(), value.clone()]);
+            }
+        }
+        if self.no_mcp {
+            v.push("--strict-mcp-config".into());
+        }
+        v
+    }
+
+    /// A session's, in folder `dir`; a new one or one taken up again.
+    pub fn session_args(&self, dir: &Path, new: bool) -> Vec<String> {
+        let mut v = self.args();
+        if !self.mode.is_empty() {
+            v.extend(["--permission-mode".into(), self.mode.clone()]);
+        }
+        if self.chrome {
+            v.push("--chrome".into());
+        }
+        // only where git is: elsewhere Claude Code would refuse to start
+        if self.worktree && new && dir.ancestors().any(|d| d.join(".git").exists()) {
+            v.push("--worktree".into());
+        }
+        v
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.model.starts_with('-') || self.model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            bail!("a model is one word: opus, or a model's full name");
+        }
+        if !["", "low", "medium", "high", "xhigh", "max"].contains(&self.effort.as_str()) {
+            bail!("no such effort: {}", self.effort);
+        }
+        // the one that asks nothing is not offered: it goes in the command line, on purpose
+        if !["", "manual", "acceptEdits", "auto", "plan"].contains(&self.mode.as_str()) {
+            bail!("no such permission mode: {}", self.mode);
+        }
+        Ok(())
+    }
+}
+
+pub fn options(cache: &Cache) -> Options {
+    cache.meta(OPTIONS_META).ok().flatten().and_then(|o| serde_json::from_str(&o).ok()).unwrap_or_default()
+}
+
+pub fn set_options(cache: &Cache, o: &Options) -> Result<()> {
+    o.answers.check()?;
+    o.sessions.check()?;
+    cache.set_meta(OPTIONS_META, &serde_json::to_string(o)?)
+}
+
 /// The command: `TTUYRMSH_CLAUDE` when set, else Settings' line, else
 /// `claude` on the PATH.
 fn claude() -> String {
@@ -274,13 +360,15 @@ pub fn stop(tag: &str) -> bool {
     true
 }
 
-fn args(a: &Ask) -> Vec<String> {
+fn args(a: &Ask, how: &How) -> Vec<String> {
     // a tagged ask streams what it does (see `progress`)
     let format = if a.tag.is_some() { "stream-json" } else { "json" };
     let mut v: Vec<String> = vec!["-p".into(), "--output-format".into(), format.into()];
     if a.tag.is_some() {
         v.push("--verbose".into());
     }
+    // a plain ask has no tools: your MCP servers would start for nothing
+    v.extend(How { no_mcp: how.no_mcp || a.session.is_none(), ..how.clone() }.args());
     match &a.session {
         Some((id, true)) => v.extend(["--resume".into(), id.clone()]),
         Some((id, false)) => v.extend(["--session-id".into(), id.clone()]),
@@ -303,7 +391,9 @@ fn args(a: &Ask) -> Vec<String> {
 
 /// Runs `claude -p` with `prompt` on stdin; its answer.
 pub async fn ask(prompt: &str, a: &Ask) -> Result<Answer> {
-    let (args, dir, prompt, tag) = (args(a), a.dir.clone(), prompt.to_string(), a.tag.clone());
+    // TTUYRMSH_CLAUDE runs as it is
+    let how = std::env::var_os("TTUYRMSH_CLAUDE").is_none().then(|| Cache::open_default().ok()).flatten().map(|c| options(&c).answers).unwrap_or_default();
+    let (args, dir, prompt, tag) = (args(a, &how), a.dir.clone(), prompt.to_string(), a.tag.clone());
     tokio::task::spawn_blocking(move || {
         use std::io::Write;
         let mut cmd = command(args);
@@ -723,10 +813,33 @@ mod tests {
     }
 
     #[test]
+    fn what_settings_choose_becomes_flags() {
+        let how = How { model: "opus".into(), effort: "high".into(), mode: "plan".into(), worktree: true, ..Default::default() };
+        let dir = std::env::temp_dir().join(format!("ttuyrmsh-how-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in/side")).unwrap();
+        let all = |d: &Path, new| how.session_args(d, new).join(" ");
+        assert_eq!(all(&dir.join("in/side"), true), "--model opus --effort high --permission-mode plan");
+        std::fs::create_dir_all(dir.join("in/.git")).unwrap();
+        assert!(all(&dir.join("in/side"), true).ends_with(" --worktree"));
+        assert!(!all(&dir.join("in/side"), false).contains("worktree"), "taken up again where it was");
+        let _ = std::fs::remove_dir_all(&dir);
+        // a plain ask starts no MCP server; a frame has them unless told not to
+        let frame = Ask { session: Some(("x".into(), false)), ..Default::default() };
+        assert!(args(&Ask::default(), &How::default()).contains(&"--strict-mcp-config".to_string()));
+        assert!(!args(&frame, &how).contains(&"--strict-mcp-config".to_string()));
+        assert!(!args(&frame, &how).contains(&"plan".to_string()), "a frame cannot ask");
+        // nothing chosen, nothing said
+        assert!(How::default().session_args(Path::new("/"), true).is_empty());
+        assert!(How { model: "--dangerously-skip-permissions".into(), ..Default::default() }.check().is_err());
+        assert!(How { mode: "bypassPermissions".into(), ..Default::default() }.check().is_err());
+        how.check().unwrap();
+    }
+
+    #[test]
     fn asks_and_answers() {
-        let plain = args(&Ask::default());
-        assert_eq!(plain, ["-p", "--output-format", "json", "--no-session-persistence", "--tools", ""]);
-        let turn = args(&Ask { session: Some(("u-1".into(), true)), mcp: Some("/c/m.json".into()), ..Ask::default() });
+        let plain = args(&Ask::default(), &How::default());
+        assert_eq!(plain, ["-p", "--output-format", "json", "--strict-mcp-config", "--no-session-persistence", "--tools", ""]);
+        let turn = args(&Ask { session: Some(("u-1".into(), true)), mcp: Some("/c/m.json".into()), ..Ask::default() }, &How::default());
         assert!(turn.windows(2).any(|w| w == ["--resume", "u-1"]));
         let allowed = &turn[turn.iter().position(|a| a == "--allowedTools").unwrap() + 1];
         assert!(allowed.contains("mcp__ttuyrmsh__read_chat") && !allowed.contains("send_message"));
@@ -734,7 +847,7 @@ mod tests {
 
         let mcp = steps_of(br#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","name":"Bash","input":{"command":"ls -la","description":"List   files"}},{"type":"tool_use","name":"mcp__metabase__run","input":{"limit":3,"query":"select 1"}}]}}"#);
         assert_eq!(mcp, [Step { tool: "Bash".into(), detail: "List files".into() }, Step { tool: "mcp__metabase__run".into(), detail: "select 1".into() }]);
-        assert!(args(&Ask { tag: Some("frame:1".into()), ..Ask::default() })[..4] == ["-p", "--output-format", "stream-json", "--verbose"]);
+        assert!(args(&Ask { tag: Some("frame:1".into()), ..Ask::default() }, &How::default())[..4] == ["-p", "--output-format", "stream-json", "--verbose"]);
         let a = parse(br#"{"type":"result","is_error":false,"result":" done ","session_id":"s1"}"#, b"", true).unwrap();
         assert_eq!((a.text.as_str(), a.session.as_deref()), ("done", Some("s1")));
         assert!(parse(br#"{"is_error":true,"result":"no credit"}"#, b"", true).is_err());

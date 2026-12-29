@@ -95,6 +95,9 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Ask Claude about some messages (a "frame"), only you see it | — | ✅ | ✅ | — |
 | … with a full Claude Code session in your repo  | — | ✅ | ✅ | — |
 | Claude proposes a reply; you send it            | — | ✅ | ✅ | ✅ `save_draft` |
+| Claude Code itself, in a terminal of the app    | — | — | ✅ | — |
+| Every Claude Code session on this computer: who waits for you, works, is ready | — | — | ✅ | — |
+| Claude's model, effort, permissions, chosen in Settings | — | ✅ (the GUI's) | ✅ | — |
 | Teams as tools for any agent                    | — | — | — | ✅ |
 
 ## Not here, on purpose

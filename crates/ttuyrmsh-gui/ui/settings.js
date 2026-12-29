@@ -267,6 +267,7 @@ function featureToggle(f, label, hint, after) {
     document.body.classList.toggle("no-claude", !featureOn("claude"));
     drawChats();
     if (typeof loadWork === "function") loadWork();
+    if (f === "claude") watchAgents(); // agents.js
     if (after) after(on);
   });
 }
@@ -419,6 +420,53 @@ function setClaudeCommand(now, then) {
     });
     setTimeout(() => line.focus(), 0);
   });
+}
+
+// how Claude is called: its model, effort… Nothing chosen: as Claude
+// Code's own settings (and the command's own flags) say
+const CLAUDE_MODELS = ["fable", "opus", "sonnet", "haiku"];
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+function claudeModel(card, save) {
+  card.classList.add("work-dialog");
+  card.appendChild(el("p", "hint", t("A model's full name, as /model shows it in Claude Code.")));
+  const name = tokenField(card, "claude-opus-5-6");
+  setTimeout(() => name.focus(), 0);
+  return () => save(name.value.trim());
+}
+
+function claudeHow(o, key, draw) {
+  const how = o[key];
+  const set = async (change) => {
+    Object.assign(how, change);
+    try {
+      await invoke("claude_set_options", { options: o });
+    } catch (e) {
+      toast(t("Couldn't: {0}", { 0: e }));
+    }
+    draw();
+  };
+  const word = (s) => s[0].toUpperCase() + s.slice(1);
+  const asIs = ["", t("As in Claude Code")];
+  const rows = [
+    pickRow(t("Model"), null, [asIs, ...CLAUDE_MODELS.map((m) => [m, word(m)]), ...(how.model && !CLAUDE_MODELS.includes(how.model) ? [[how.model, how.model]] : []), ["…", t("Another…")]], how.model, (v) => {
+      if (v !== "…") return set({ model: v });
+      modal(t("Another model"), (card, close) => {
+        const done = claudeModel(card, (model) => set({ model }));
+        dialogButtons(card, () => { close(); draw(); }, done);
+      });
+    }),
+    pickRow(t("Effort"), t("More effort thinks longer and spends more."), [asIs, ...CLAUDE_EFFORTS.map((x) => [x, { low: t("Low"), medium: t("Medium"), high: t("High"), xhigh: t("Very high"), max: t("Maximum") }[x]])], how.effort, (effort) => set({ effort })),
+  ];
+  const mcp = toggle(t("Without my MCP servers"), key === "answers" ? t("Answers start sooner; Claude still reads your chats.") : t("Each session takes less memory, without those tools."), how.no_mcp, (on) => set({ no_mcp: on }));
+  if (key === "answers") return [...rows, mcp];
+  return [
+    ...rows,
+    pickRow(t("Permissions"), t("What it may do without asking you."), [asIs, ["manual", t("Ask for each action")], ["acceptEdits", t("Edit files without asking")], ["auto", t("Automatic: asks only for what looks risky")], ["plan", t("Only plan, until you approve")]], how.mode, (mode) => set({ mode })),
+    toggle(t("A git worktree for each new session"), t("Two sessions in one repository don't get in each other's way."), how.worktree, (on) => set({ worktree: on })),
+    mcp,
+    toggle(t("Claude in Chrome"), t("It can use your browser, with Claude's extension."), how.chrome, (on) => set({ chrome: on })),
+  ];
 }
 
 const SECTION_BODY = {
@@ -594,11 +642,16 @@ const SECTION_BODY = {
         ? acctLine("sparkle", t("Anthropic API key"), t("set"), () => invoke("claude_set_key", { key: "" }), draw)
         : el("p", "hint", acc.found ? t("No API key: Claude runs with the claude program's own login.") : t("No API key, and the claude program isn't installed: Claude's features won't answer.")));
       const can = acc.key || acc.found;
+      const o = await invoke("claude_options").catch(() => null);
       const cmd = el("div", "acct-list");
       cmd.appendChild(acctLine("code", acc.command || "claude", acc.command ? t("your command") : t("the default"), null, draw));
       box.replaceChildren(
         group("Claude", t("Summaries, rewrites and questions about messages and e-mails."), how, addButton(t("Set an API key"), () => addClaudeKey(draw))),
         group(t("Command"), t("The command line Claude runs with, through your shell: another program (claude-pessoal…), a model, an effort. The app adds its own options after it."), cmd, addButton(t("Change the command"), () => setClaudeCommand(acc.command, draw))),
+        ...(can && o ? [
+          group(t("Sessions"), t("The ones you start in Agents. What you choose here wins over the command's own options, and counts from the next session on."), ...claudeHow(o, "sessions", draw)),
+          group(t("Quick answers"), t("Summaries, rewrites and questions about messages and e-mails. A lighter model answers sooner."), ...claudeHow(o, "answers", draw)),
+        ] : []),
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents view.")))] : []),
       );
     };
