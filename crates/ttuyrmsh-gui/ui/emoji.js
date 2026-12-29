@@ -91,8 +91,9 @@ async function customEmoji() {
 }
 const GROUP_ICONS = ["smiley", "hand", "users-three", "paw-print", "pizza", "buildings", "lightbulb", "soccer-ball", "hash"];
 
-// `pick` gets [id, glyph, name, code, tones, picture]
-async function emojiPicker(anchor, pick) {
+// `pick` gets [id, glyph, name, code, tones, picture]; `pickGif`, only for
+// the box, a GIF (gifs.js), and the picker has a tab for them
+async function emojiPicker(anchor, pick, pickGif) {
   // where it was clicked, before waiting: a message's hover bar is gone by
   // then, and a removed button is at 0,0
   const r = anchor.getBoundingClientRect();
@@ -112,6 +113,29 @@ async function emojiPicker(anchor, pick) {
   const body = el("div", "emoji-body");
   const bar = el("div", "emoji-bar");
   pop.append(head, body, bar);
+  if (pickGif) {
+    const gifs = gifPane((g) => {
+      closeMenu();
+      pickGif(g);
+    });
+    const kinds = el("div", "emoji-kinds");
+    const turnTo = (gif) => {
+      for (const part of [head, body, bar]) part.hidden = gif;
+      gifs.pane.hidden = !gif;
+      [...kinds.children].forEach((b, k) => b.classList.toggle("on", gif === (k === 1)));
+      if (gif) gifs.open();
+      else q.focus();
+    };
+    for (const [label, gif] of [[t("Emoji"), false], ["GIF", true]]) {
+      const b = el("button", gif ? "" : "on", label);
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", () => turnTo(gif));
+      kinds.appendChild(b);
+    }
+    gifs.pane.hidden = true;
+    pop.prepend(kinds);
+    pop.append(gifs.pane);
+  }
 
   let turn = 0; // answers may come late
   // a picture is asked for when its place shows (the engine's own "lazy"
@@ -208,6 +232,7 @@ async function emojiPicker(anchor, pick) {
 
   // arrows walk the grid, from the search down; Enter takes the first found
   pop.addEventListener("keydown", (e) => {
+    if (body.hidden) return; // the GIFs have their own
     const all = [...body.querySelectorAll(".emo")];
     const i = all.indexOf(document.activeElement);
     if (e.key === "Enter" && e.target === q && q.value.trim() && all[0]) {
@@ -234,10 +259,12 @@ async function emojiPicker(anchor, pick) {
 
 // at the caret, as a picture; in code, as text
 function insertEmoji(e) {
-  const sel = getSelection();
   if (upTo(codeNode(), "pre, code")) return void document.execCommand("insertText", false, e[1]);
+  insertPicture(emojiImg(e[0], e[1], e[5]));
+}
+function insertPicture(img) {
+  const sel = getSelection();
   const range = sel.rangeCount && compose.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
-  const img = emojiImg(e[0], e[1], e[5]);
   if (range) {
     range.deleteContents();
     range.insertNode(img);
@@ -256,14 +283,21 @@ document.addEventListener("selectionchange", () => {
   const sel = window.getSelection();
   if (sel.rangeCount && compose.contains(sel.anchorNode)) savedRange = sel.getRangeAt(0).cloneRange();
 });
-$("emoji-btn").addEventListener("click", (e) => emojiPicker(e.currentTarget, (picked) => {
+// the caret where it was before the picker
+function backToBox() {
   compose.focus();
   if (savedRange && compose.contains(savedRange.startContainer)) {
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(savedRange);
   }
+}
+$("emoji-btn").addEventListener("click", (e) => emojiPicker(e.currentTarget, (picked) => {
+  backToBox();
   insertEmoji(picked);
+}, mailbox.open ? null : (g) => { // GIFs are for chats, not e-mails
+  backToBox();
+  insertGif(g);
 }));
 
 // ---- ":smi" ------------------------------------------------------------------------

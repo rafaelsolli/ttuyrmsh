@@ -37,6 +37,7 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Rich text: bold, lists, code, quotes, tables, colors | ✅ | ✅ | ✅ | ✅ Markdown |
 | Mentions (kept while you trim them, and on edit) | ✅ | ✅ | ✅ | — |
 | Emoji, as Teams' own                            | ✅ | ✅ | ✅ | ✅ |
+| GIFs: search and send (Giphy, by Teams' own search) | ✅ | — | ✅ | — |
 | Reply (quote)                                   | ✅ | ✅ | ✅ | ✅ |
 | Edit, delete, edit history                      | ◐ no history | ✅ | ✅ | ✅ edit, delete |
 | Reactions (every Teams emoji), who reacted      | ✅ | ✅ | ✅ | ✅ `react` |

@@ -20,6 +20,6 @@ pub mod tomd;
 pub mod update;
 
 pub use ttuyrmsh_teams::{
-    activity, auth, browser, calendar, calls, chatsvc, code, directory, emoji, feed, group_picture, html, links, mail, media, outlook_settings, palette, photos, polls, profiles, reactions, reqwest, teams_settings,
+    activity, auth, browser, calendar, calls, chatsvc, code, directory, emoji, feed, gifs, group_picture, html, links, mail, media, outlook_settings, palette, photos, polls, profiles, reactions, reqwest, teams_settings,
     scheduled, search, session, share, signatures, sync, teams, trouter, upload,
 };

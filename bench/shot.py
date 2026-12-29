@@ -229,6 +229,15 @@ MOCK = """
       case "emoji_groups": return ["Smilies", "Hand gestures", "People", "Animals", "Food", "Travel and places", "Objects", "Activities", "Symbols"];
       case "emoji_group": return EMOJI;
       case "emoji_find": return EMOJI.filter((e) => e[3].startsWith(a.q) || e[2].toLowerCase().includes(a.q)).slice(0, a.most);
+      case "gif_find": {
+        if (window.__gifs === "off") return null;
+        if (window.__gifs === "error") throw "offline";
+        const l = [[200, 150], [200, 260], [200, 200], [200, 112], [200, 180], [200, 240], [200, 140], [200, 200]].map(([w, h], i) => {
+          const src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="hsl(${i * 47},55%,65%)"/><circle cx="100" cy="${h / 2}" r="34" fill="#fff"/></svg>`);
+          return { full: "Zw" + i, src, title: `GIF ${i + 1}`, width: w, height: h };
+        });
+        return a.q === "zzz" ? [] : a.q ? l.slice(3) : l;
+      }
       case "send": return new Promise(() => {});  // stays "Sending…" in the picture
       case "chat_info": return { pinned: [], members: [["8:orgid:1", "Ana Souza", "Ana Souza"], ["8:orgid:2", "Bibi", "Bia Rocha"], ["8:orgid:3", "Caio Lima", "Caio Lima"]], meeting: a.conv.startsWith("19:meeting"), horizons: [["8:orgid:me", 9e12], ["8:orgid:1", 9e12], ["8:orgid:2", 1]] };
       case "saved_ids": return [];
@@ -674,6 +683,9 @@ SCENES = {
 """,
     "emoji": """
 (async () => { closeMention(); $("emoji-btn").click(); await new Promise((r) => setTimeout(r, 1500)); return true; })()
+""",
+    "gifs": """
+(async () => { closeMention(); $("emoji-btn").click(); await new Promise((r) => setTimeout(r, 500)); document.querySelectorAll(".emoji-kinds button")[1].click(); await new Promise((r) => setTimeout(r, 700)); return true; })()
 """,
     "emojihint": """
 (async () => {

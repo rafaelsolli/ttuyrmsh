@@ -680,8 +680,10 @@ fn images(src: &str) -> String {
         } else if let Some(url) = url.filter(|u| u.starts_with("https://")) {
             let shown = if media::is_teams_media(&url) { media::thumbnail_url(&url).unwrap_or_else(|| url.clone()) } else { url.clone() };
             let dim = |k| attr(tag, k).and_then(|v| v.parse::<u32>().ok()).map(|v| format!(r#" {k}="{v}""#)).unwrap_or_default();
+            // a GIF's title is kept, for when the message is edited
+            let alt = attr(tag, "alt").filter(|_| tag.contains("schema.skype.com/Giphy")).unwrap_or("image");
             out.push_str(&format!(
-                r#"<img class="pic" loading="lazy" src="{}" data-full="{}"{}{} alt="image">"#,
+                r#"<img class="pic" loading="lazy" src="{}" data-full="{}"{}{} alt="{alt}">"#,
                 media_url(&shown),
                 B64.encode(&url),
                 dim("width"),
@@ -1141,6 +1143,7 @@ fn main() {
             live::emoji_groups,
             live::emoji_group,
             live::emoji_find,
+            live::gif_find,
             live::emoji_keys,
             live::custom_emoji,
             live::link_preview,
@@ -1332,7 +1335,7 @@ mod i18n {
     fn every_text_has_its_translations() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/");
         let read = |f: &str| std::fs::read_to_string(format!("{ui}{f}")).unwrap();
-        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
+        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"].iter().flat_map(|f| keys(&read(f))).collect();
         assert!(texts.len() > 250, "{}", texts.len());
         for lang in ["pt", "es"] {
             let dict = read(&format!("i18n-{lang}.js"));
@@ -1363,7 +1366,7 @@ mod ui_tests {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
         let mut seen: std::collections::HashMap<String, String> = Default::default();
         let mut clashes = Vec::new();
-        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"] {
+        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js"] {
             let src = std::fs::read_to_string(format!("{ui}/{f}")).unwrap();
             for line in src.lines() {
                 let rest = ["const ", "let ", "var ", "function ", "async function ", "class "].iter().find_map(|k| line.strip_prefix(k));
