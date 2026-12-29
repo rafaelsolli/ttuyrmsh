@@ -178,7 +178,11 @@ pub async fn profile(h: AppHandle, mri: String) -> Result<Card, String> {
 #[tauri::command]
 pub async fn create_group(h: AppHandle, members: Vec<String>, topic: Option<String>) -> Result<String, String> {
     let (b, c) = client_of(&h).await?;
-    let id = c.create_group(&members, topic.as_deref().filter(|t| !t.trim().is_empty())).await.map_err(err)?;
+    // you too: the page sends only the others
+    let me = h.state::<App>().me.clone();
+    let mut all = vec![me.clone()];
+    all.extend(members.iter().filter(|m| **m != me).cloned());
+    let id = c.create_group(&all, topic.as_deref().filter(|t| !t.trim().is_empty())).await.map_err(err)?;
     let app = h.state::<App>();
     resolve(&app, &b, members).await;
     b.wake.notify_one();

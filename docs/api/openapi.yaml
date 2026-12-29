@@ -476,7 +476,7 @@ paths:
     post:
       tags: [Group chats]
       summary: Make a group chat
-      description: Everyone an admin, as Teams does. Nobody sees it before its first message. The new id is in `Location`.
+      description: Everyone an admin, as Teams does; `members` has you too. Nobody sees it before its first message. The new id is in `Location`.
       x-ttuyrmsh: chatsvc::ChatClient::create_group
       requestBody:
         content:
