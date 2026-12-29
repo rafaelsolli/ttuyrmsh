@@ -21,6 +21,7 @@ mod find;
 mod list;
 mod mail;
 mod storage;
+mod term;
 mod updates;
 mod web;
 mod panels;
@@ -944,6 +945,11 @@ fn main() {
     tauri::Builder::default()
         .manage(app)
         .invoke_handler(only_main(tauri::generate_handler![
+            term::term_open,
+            term::term_write,
+            term::term_size,
+            term::term_ack,
+            term::term_close,
             web::web_open,
             web::web_place,
             web::web_go,
@@ -1166,6 +1172,15 @@ fn main() {
             } else {
                 format!("index.html?scroll={scroll}&send={send}&panels={panels}&agenda={agenda}#{open}")
             };
+            // an offscreen display (Broadway) says no DPI, and WebKit then draws
+            // text millions of pixels tall: for the measurements
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("TTUYRMSH_GUI_OFFSCREEN").is_some() {
+                use gtk::prelude::GtkSettingsExt;
+                if let Some(s) = gtk::Settings::default() {
+                    s.set_gtk_xft_dpi(96 << 10);
+                }
+            }
             WebviewWindowBuilder::new(a, "main", WebviewUrl::App(url.into()))
                 .title("ttuyrmsh")
                 .initialization_script(&first)

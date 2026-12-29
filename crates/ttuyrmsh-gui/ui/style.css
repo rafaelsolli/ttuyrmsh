@@ -507,8 +507,8 @@ button.react { cursor: pointer; }
 }
 .offscreen { position: fixed; left: -9999px; top: 0; }
 /* a task's own page (web.js) lies over everything drawn under its bar */
-.results:has(> .web-room):not([hidden]) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.results:has(> .web-room) .wk-head { width: 100%; max-width: none; margin: 0; padding: 6px 12px; gap: 4px; }
+.results:has(> .web-room):not([hidden]), .results:has(> .term-room):not([hidden]) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.results:has(> .web-room) .wk-head, .results:has(> .term-room) .wk-head { width: 100%; max-width: none; margin: 0; padding: 6px 12px; gap: 4px; }
 .web-room { flex: 1; min-height: 0; }
 .web-title { overflow: hidden; text-overflow: ellipsis; }
 .web-host { flex: none; margin-left: 6px; font-size: 12px; color: var(--fg3); }
@@ -2494,3 +2494,7 @@ body.call-folded .callpane { flex: none; min-height: 0; }
 body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) > .pane-grip { display: none; }
+
+/* Claude Code's terminal (term.js) */
+.term-room { flex: 1; min-height: 0; padding: 8px 0 0 10px; background: #1b1a19; overflow: hidden; }
+.term-room .xterm { height: 100%; }

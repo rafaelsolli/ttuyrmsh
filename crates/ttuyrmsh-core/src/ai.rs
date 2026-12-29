@@ -67,7 +67,9 @@ pub fn set_api_key(key: Option<String>) {
     }
 }
 
-fn command(args: Vec<String>) -> std::process::Command {
+/// The program and arguments that run Claude with `args`: through your
+/// shell, with Settings' command line.
+pub fn command_line(args: Vec<String>) -> Vec<std::ffi::OsString> {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file());
     let set = std::env::var_os("TTUYRMSH_CLAUDE").is_none().then(configured_command).flatten();
     let mut line: Vec<std::ffi::OsString> = match shell {
@@ -82,6 +84,22 @@ fn command(args: Vec<String>) -> std::process::Command {
         },
     };
     line.extend(args.into_iter().map(Into::into));
+    line
+}
+
+/// What a session or a wrapper ttuyrmsh was started from leaves in the
+/// environment, which Claude must not get from us.
+pub fn not_ours(var: &str) -> bool {
+    var.starts_with("CLAUDE") || var.starts_with("GIT_CONFIG_") || var == "GH_TOKEN"
+}
+
+/// The API key set in Settings, if any.
+pub fn api_key() -> Option<String> {
+    API_KEY.read().ok().and_then(|k| k.clone())
+}
+
+fn command(args: Vec<String>) -> std::process::Command {
+    let line = command_line(args);
     // in a session of its own: away from the terminal ttuyrmsh may run in
     // (an interactive shell would reach for it), and one process group to
     // stop with whatever it started (see `stop`)
@@ -113,11 +131,11 @@ fn command(args: Vec<String>) -> std::process::Command {
     };
     for (k, _) in std::env::vars_os() {
         let k = k.to_string_lossy();
-        if k.starts_with("CLAUDE") || k.starts_with("GIT_CONFIG_") || k == "GIT_CONFIG_COUNT" || k == "GH_TOKEN" {
+        if not_ours(&k) {
             cmd.env_remove(&*k);
         }
     }
-    if let Some(key) = API_KEY.read().ok().and_then(|k| k.clone()) {
+    if let Some(key) = api_key() {
         cmd.env("ANTHROPIC_API_KEY", key);
     }
     crate::system::no_window(&mut cmd);
