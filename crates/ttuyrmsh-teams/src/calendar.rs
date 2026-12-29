@@ -1,18 +1,18 @@
 //! Your calendar: the events of a range, answering an invitation and
 //! deleting through Outlook web's own API (owa.rs, the Outlook token), as
-//! mail; a new Teams meeting through Microsoft Graph (it makes the
-//! meeting's Teams link). Events keep Graph's JSON shape in the cache:
+//! mail; a new event through Microsoft Graph (it makes a meeting's Teams
+//! link). Events keep Graph's JSON shape in the cache:
 //! Outlook web's are written in it (`graph_shape`).
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, Utc};
 use reqwest::Client;
 use serde_json::{json, Value};
 
 use crate::owa;
 
 /// The resource of the token for reading, answering and deleting events
-/// (a new meeting wants Graph's).
+/// (a new event wants Graph's).
 pub const RESOURCE: &str = crate::mail::OUTLOOK_RESOURCE;
 
 const GRAPH: &str = "https://graph.microsoft.com/v1.0";
@@ -398,31 +398,222 @@ pub async fn respond(http: &Client, token: &str, id: &str, r: Response, comment:
     Ok(())
 }
 
-/// A new Teams meeting: the body Graph wants (times in UTC, a Teams link).
-fn meeting_body(subject: &str, start: DateTime<Utc>, minutes: i64, attendees: &[String]) -> Value {
-    let t = |d: DateTime<Utc>| json!({ "dateTime": d.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" });
-    json!({
-        "subject": subject,
-        "start": t(start),
-        "end": t(start + Duration::minutes(minutes)),
-        "attendees": attendees.iter().map(|a| json!({ "emailAddress": { "address": a }, "type": "required" })).collect::<Vec<_>>(),
-        "isOnlineMeeting": true,
-        "onlineMeetingProvider": "teamsForBusiness",
-    })
+/// A new event, as the window's form and the MCP tool fill it. Times are
+/// this computer's: `2026-12-30T14:00` (or with an offset, brought here);
+/// a day alone for whole-day events.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NewEvent {
+    pub subject: String,
+    pub start: String,
+    /// when it ends (of a whole-day event, its last day)
+    pub end: Option<String>,
+    /// or how long it takes; 30 when neither is said
+    pub minutes: Option<i64>,
+    pub all_day: bool,
+    /// addresses: they get the invitation
+    pub attendees: Vec<String>,
+    pub optional: Vec<String>,
+    pub location: String,
+    /// Markdown
+    pub description: String,
+    /// with a Teams link
+    pub teams: bool,
+    pub repeat: Option<Repeat>,
+    /// free, tentative, busy, oof, workingElsewhere; busy when not said
+    /// (free, for a whole day)
+    pub show_as: Option<String>,
+    /// minutes before; below zero, none; Outlook's own when not said
+    pub reminder: Option<i64>,
+    pub private: bool,
 }
 
-/// Makes a Teams meeting in your calendar; the attendees (e-mail
-/// addresses) get the invitation.
-pub async fn create_meeting(http: &Client, token: &str, subject: &str, start: DateTime<Utc>, minutes: i64, attendees: &[String]) -> Result<(Event, Value)> {
-    let resp = crate::graph::send(http.post(format!("{GRAPH}/me/events")).bearer_auth(token).header("Prefer", "outlook.timezone=\"UTC\"").json(&meeting_body(subject, start, minutes, attendees)))
-        .await
-        .context("making the meeting")?;
-    let status = resp.status();
-    let v: Value = resp.json().await.context("making the meeting")?;
-    if !status.is_success() {
-        bail!("making the meeting: {status} {}", v["error"]["message"].as_str().unwrap_or(""));
+/// How an event repeats.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Repeat {
+    /// day, weekday (Monday to Friday), week, month, year
+    pub every: String,
+    /// every `interval` of them; 1 when not said
+    pub interval: Option<u32>,
+    /// of a week: monday, tuesday… (the start's own when empty)
+    pub days: Vec<String>,
+    /// its last day (`2027-03-31`); for ever when not said
+    pub until: Option<String>,
+}
+
+const SHOW_AS: [&str; 5] = ["free", "tentative", "busy", "oof", "workingElsewhere"];
+const WEEK: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/// "2026-12-30T14:00", with seconds, a space for the T, or an offset
+/// (brought to this computer's time); a day alone is its midnight.
+fn local_time(s: &str) -> Result<NaiveDateTime> {
+    let s = s.trim();
+    if let Ok(t) = DateTime::parse_from_rfc3339(s) {
+        return Ok(t.with_timezone(&Local).naive_local());
     }
-    let e = Event::from_graph(&v).ok_or_else(|| anyhow!("the new meeting came back unreadable"))?;
+    for f in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"] {
+        if let Ok(t) = NaiveDateTime::parse_from_str(s, f) {
+            return Ok(t);
+        }
+    }
+    Ok(day_of(s)?.and_time(chrono::NaiveTime::MIN))
+}
+
+fn day_of(s: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| anyhow!("{s:?} is not a time: like 2026-12-30T14:00, or 2026-12-30 for a day"))
+}
+
+impl NewEvent {
+    /// The body Graph wants; `zone`: this computer's time zone (IANA). The
+    /// times go in it, not in UTC: a series repeats on the weekday and at
+    /// the hour of here, and a whole day is a day of here.
+    fn body(&self, zone: &str) -> Result<Value> {
+        let subject = self.subject.trim();
+        if subject.is_empty() {
+            bail!("the event needs a title");
+        }
+        let mut start = local_time(&self.start)?;
+        let mut end = match (&self.end, self.minutes) {
+            (Some(e), _) => local_time(e)?,
+            (None, Some(m)) if (1..=60 * 24 * 60).contains(&m) => start + Duration::minutes(m),
+            (None, Some(_)) => bail!("minutes: from 1 to 60 days"),
+            (None, None) if self.all_day => start,
+            (None, None) => start + Duration::minutes(30),
+        };
+        if self.all_day {
+            // Graph's end is the midnight after the last day
+            start = start.date().and_time(chrono::NaiveTime::MIN);
+            end = end.date().and_time(chrono::NaiveTime::MIN) + Duration::days(1);
+        }
+        if end <= start {
+            bail!("the event has to end after it starts");
+        }
+        let show_as = match self.show_as.as_deref() {
+            Some(s) => *SHOW_AS.iter().find(|k| k.eq_ignore_ascii_case(s)).ok_or_else(|| anyhow!("show_as is one of {}", SHOW_AS.join(", ")))?,
+            None if self.all_day => "free",
+            None => "busy",
+        };
+        let t = |d: NaiveDateTime| json!({ "dateTime": d.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": zone });
+        let mut people = Vec::new();
+        for (list, kind) in [(&self.attendees, "required"), (&self.optional, "optional")] {
+            for a in list {
+                if !a.contains('@') {
+                    bail!("{a:?} is not an e-mail address");
+                }
+                people.push(json!({ "emailAddress": { "address": a.trim() }, "type": kind }));
+            }
+        }
+        let mut b = json!({
+            "subject": subject,
+            "start": t(start),
+            "end": t(end),
+            "isAllDay": self.all_day,
+            "attendees": people,
+            "showAs": show_as,
+            "sensitivity": if self.private { "private" } else { "normal" },
+        });
+        if !self.location.trim().is_empty() {
+            b["location"] = json!({ "displayName": self.location.trim() });
+        }
+        if !self.description.trim().is_empty() {
+            b["body"] = json!({ "contentType": "html", "content": crate::html::from_markdown(self.description.trim()) });
+        }
+        if self.teams {
+            b["isOnlineMeeting"] = json!(true);
+            b["onlineMeetingProvider"] = json!("teamsForBusiness");
+        }
+        if let Some(m) = self.reminder {
+            b["isReminderOn"] = json!(m >= 0);
+            if m >= 0 {
+                b["reminderMinutesBeforeStart"] = json!(m);
+            }
+        }
+        if let Some(r) = &self.repeat {
+            b["recurrence"] = r.body(start.date(), zone)?;
+        }
+        Ok(b)
+    }
+}
+
+impl Repeat {
+    fn body(&self, start: NaiveDate, zone: &str) -> Result<Value> {
+        let interval = self.interval.unwrap_or(1).clamp(1, 99);
+        if !self.days.is_empty() && self.every != "week" {
+            bail!("days go with every: week");
+        }
+        let mut pattern = match self.every.as_str() {
+            "day" => json!({ "type": "daily" }),
+            "weekday" if interval > 1 => bail!("weekday takes no interval"),
+            "weekday" => json!({ "type": "weekly", "daysOfWeek": WEEK[..5] }),
+            "week" => {
+                let mut days = Vec::new();
+                for d in &self.days {
+                    days.push(*WEEK.iter().find(|w| w.eq_ignore_ascii_case(d)).ok_or_else(|| anyhow!("{d:?} is not a day: {}", WEEK.join(", ")))?);
+                }
+                if days.is_empty() {
+                    days.push(WEEK[start.weekday().num_days_from_monday() as usize]);
+                }
+                json!({ "type": "weekly", "daysOfWeek": days })
+            }
+            "month" => json!({ "type": "absoluteMonthly", "dayOfMonth": start.day() }),
+            "year" => json!({ "type": "absoluteYearly", "dayOfMonth": start.day(), "month": start.month() }),
+            other => bail!("repeat every {other:?}: day, weekday, week, month or year"),
+        };
+        pattern["interval"] = json!(interval);
+        let mut range = json!({ "type": "noEnd", "startDate": start.to_string(), "recurrenceTimeZone": zone });
+        if let Some(u) = &self.until {
+            let until = day_of(u)?;
+            if until < start {
+                bail!("the series ends before it starts");
+            }
+            range["type"] = json!("endDate");
+            range["endDate"] = json!(until.to_string());
+        }
+        Ok(json!({ "pattern": pattern, "range": range }))
+    }
+}
+
+/// An id Graph gave, as the rest of ttuyrmsh writes ids. Graph's `-` is
+/// base64's `/` and its `_` is `+`; ours (`mail::graph_id`, kept in the
+/// caches) are the other way round, so an event just made could not be
+/// found again (to delete it) when its id had one of them.
+fn our_id(graph: &str) -> String {
+    crate::mail::graph_id(&graph.replace('-', "/").replace('_', "+"))
+}
+
+/// Graph gives a new event back in the time zone it was written in (this
+/// computer's), whatever "Prefer" asks: its times brought to UTC, as every
+/// other event's. A whole day keeps its date.
+fn in_utc(v: &mut Value) {
+    if v["isAllDay"].as_bool() == Some(true) {
+        return;
+    }
+    for k in ["start", "end"] {
+        if v[k]["timeZone"] == "UTC" {
+            continue;
+        }
+        let here = v[k]["dateTime"].as_str().and_then(|t| local_time(t.split('.').next()?).ok()).and_then(|t| t.and_local_timezone(Local).earliest());
+        if let Some(t) = here {
+            v[k] = json!({ "dateTime": t.with_timezone(&Utc).format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" });
+        }
+    }
+}
+
+/// Makes an event in your calendar; the people in it get the invitation.
+/// Through Graph: only it makes the Teams link.
+pub async fn create(http: &Client, token: &str, new: &NewEvent) -> Result<(Event, Value)> {
+    let zone = iana_time_zone::get_timezone().context("this computer's time zone")?;
+    let body = new.body(&zone)?;
+    let resp = crate::graph::send(http.post(format!("{GRAPH}/me/events")).bearer_auth(token).header("Prefer", "outlook.timezone=\"UTC\"").json(&body)).await.context("making the event")?;
+    let status = resp.status();
+    let mut v: Value = resp.json().await.context("making the event")?;
+    if !status.is_success() {
+        bail!("making the event: {status} {}", v["error"]["message"].as_str().unwrap_or(""));
+    }
+    in_utc(&mut v);
+    v["id"] = json!(our_id(v["id"].as_str().unwrap_or("")));
+    let e = Event::from_graph(&v).ok_or_else(|| anyhow!("the new event came back unreadable"))?;
     Ok((e, v))
 }
 
@@ -484,13 +675,80 @@ mod tests {
         assert!(!Event::from_graph(&v).unwrap().counts());
     }
 
+    const ZONE: &str = "America/Sao_Paulo";
+
+    fn new_event(v: Value) -> Result<Value> {
+        serde_json::from_value::<NewEvent>(v)?.body(ZONE)
+    }
+
     #[test]
-    fn new_meetings_as_graph_wants_them() {
-        let start = DateTime::parse_from_rfc3339("2026-12-15T13:00:00Z").unwrap().with_timezone(&Utc);
-        let b = meeting_body("Review", start, 30, &["bia@example.com".into()]);
-        assert_eq!(b["end"], json!({ "dateTime": "2026-12-15T13:30:00", "timeZone": "UTC" }));
-        assert_eq!(b["attendees"][0]["emailAddress"]["address"], "bia@example.com");
+    fn new_events_as_graph_wants_them() {
+        let b = new_event(json!({ "subject": " Review ", "start": "2026-12-15T13:00", "teams": true, "attendees": ["bia@example.com"], "optional": ["caio@example.com"],
+            "location": "Sala 3", "description": "**pauta**", "reminder": 5, "private": true, "show_as": "OOF" })).unwrap();
+        assert_eq!((b["subject"].as_str(), &b["end"]), (Some("Review"), &json!({ "dateTime": "2026-12-15T13:30:00", "timeZone": ZONE })));
+        assert_eq!((b["attendees"][0]["type"].as_str(), b["attendees"][1]["emailAddress"]["address"].as_str(), b["attendees"][1]["type"].as_str()), (Some("required"), Some("caio@example.com"), Some("optional")));
         assert_eq!((b["isOnlineMeeting"].as_bool(), b["onlineMeetingProvider"].as_str()), (Some(true), Some("teamsForBusiness")));
+        assert_eq!((b["showAs"].as_str(), b["sensitivity"].as_str(), b["reminderMinutesBeforeStart"].as_i64()), (Some("oof"), Some("private"), Some(5)));
+        assert!(b["body"]["content"].as_str().unwrap().contains("<strong>pauta</strong>") || b["body"]["content"].as_str().unwrap().contains("<b>pauta</b>"), "{b}");
+        // a plain one asks for no Teams link, and leaves the reminder to Outlook
+        let b = new_event(json!({ "subject": "x", "start": "2026-12-15 13:00", "end": "2026-12-15T14:00" })).unwrap();
+        assert!(b.get("isOnlineMeeting").is_none() && b.get("isReminderOn").is_none() && b.get("recurrence").is_none());
+        assert_eq!(new_event(json!({ "subject": "x", "start": "2026-12-15T13:00", "reminder": -1 })).unwrap()["isReminderOn"], false);
+    }
+
+    #[test]
+    fn whole_days_end_at_the_midnight_after() {
+        let b = new_event(json!({ "subject": "Férias", "start": "2026-12-30", "end": "2027-01-02", "all_day": true })).unwrap();
+        assert_eq!((b["start"]["dateTime"].as_str(), b["end"]["dateTime"].as_str(), b["showAs"].as_str()), (Some("2026-12-30T00:00:00"), Some("2027-01-03T00:00:00"), Some("free")));
+        let b = new_event(json!({ "subject": "Folga", "start": "2026-12-30", "all_day": true })).unwrap();
+        assert_eq!(b["end"]["dateTime"], "2026-12-31T00:00:00");
+    }
+
+    #[test]
+    fn series_repeat_on_the_days_of_here() {
+        let r = |rep: Value| new_event(json!({ "subject": "x", "start": "2026-12-29T22:30", "repeat": rep })).map(|b| b["recurrence"].clone());
+        let w = r(json!({ "every": "week", "interval": 2, "until": "2027-03-31" })).unwrap();
+        // a Tuesday here, Wednesday already in UTC
+        assert_eq!(w["pattern"], json!({ "type": "weekly", "interval": 2, "daysOfWeek": ["tuesday"] }));
+        assert_eq!(w["range"], json!({ "type": "endDate", "startDate": "2026-12-29", "endDate": "2027-03-31", "recurrenceTimeZone": ZONE }));
+        assert_eq!(r(json!({ "every": "weekday" })).unwrap()["pattern"]["daysOfWeek"].as_array().unwrap().len(), 5);
+        assert_eq!(r(json!({ "every": "month" })).unwrap()["pattern"], json!({ "type": "absoluteMonthly", "interval": 1, "dayOfMonth": 29 }));
+        assert_eq!(r(json!({ "every": "year" })).unwrap()["pattern"]["month"], 12);
+        assert_eq!(r(json!({ "every": "day" })).unwrap()["range"]["type"], "noEnd");
+        assert!(r(json!({ "every": "fortnight" })).is_err() && r(json!({ "every": "day", "until": "2026-12-01" })).is_err() && r(json!({ "every": "week", "days": ["terça"] })).is_err());
+    }
+
+    #[test]
+    fn a_new_events_id_is_the_one_outlook_web_knows() {
+        assert_eq!(crate::mail::owa_id(&our_id("AALLKN-A_A=")), "AALLKN/A+A=");
+    }
+
+    #[test]
+    fn a_new_event_comes_back_in_utc() {
+        let here = Local::now().naive_local().date().and_hms_opt(12, 0, 0).unwrap();
+        let mut v = json!({ "start": { "dateTime": format!("{}.0000000", here.format("%Y-%m-%dT%H:%M:%S")), "timeZone": ZONE }, "end": { "dateTime": "2026-12-15T13:00:00.0000000", "timeZone": "UTC" } });
+        in_utc(&mut v);
+        let utc = here.and_local_timezone(Local).unwrap().with_timezone(&Utc);
+        assert_eq!(v["start"], json!({ "dateTime": utc.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" }));
+        assert_eq!(v["end"]["dateTime"], "2026-12-15T13:00:00.0000000");
+        let day = json!({ "isAllDay": true, "start": { "dateTime": "2026-12-30T00:00:00.0000000", "timeZone": ZONE } });
+        let mut same = day.clone();
+        in_utc(&mut same);
+        assert_eq!(same, day);
+    }
+
+    #[test]
+    fn a_bad_new_event_is_said() {
+        for v in [
+            json!({ "subject": "", "start": "2026-12-15T13:00" }),
+            json!({ "subject": "x", "start": "amanhã" }),
+            json!({ "subject": "x", "start": "2026-12-15T13:00", "end": "2026-12-15T12:00" }),
+            json!({ "subject": "x", "start": "2026-12-15T13:00", "attendees": ["Bia"] }),
+            json!({ "subject": "x", "start": "2026-12-15T13:00", "show_as": "away" }),
+            json!({ "subject": "x", "start": "2026-12-15T13:00", "color": "red" }),
+        ] {
+            assert!(new_event(v.clone()).is_err(), "{v}");
+        }
     }
 
     #[test]

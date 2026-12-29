@@ -1764,6 +1764,33 @@ button.pc-org:hover { background: var(--hover); }
 body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 /* a GitHub or Jira list's head: its service's mark */
 .sec .ico.svc { width: 14px; height: 14px; color: var(--fg3); }
+/* a new event: an icon and its line each, as Outlook's */
+.card.new-event { width: min(600px, 92vw); max-height: 90vh; }
+.ne-form { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; margin: 0 -8px; padding: 2px 8px; }
+.ne-line { display: grid; grid-template-columns: 18px 1fr; gap: 12px; align-items: start; }
+.ne-line > .ico { width: 18px; height: 18px; margin-top: 8px; color: var(--fg2); }
+.ne-cell { min-width: 0; min-height: 34px; display: flex; flex-direction: column; justify-content: center; }
+.new-event .field { margin: 0; background-color: var(--card); color: var(--fg); }
+.new-event textarea.field { resize: vertical; }
+.new-event .ne-title { font-size: 16px; font-weight: 600; }
+.ne-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ne-when .field { width: auto; }
+.ne-when .hint, .ne-until .hint, .ne-clash, .ne-error { margin: 0; }
+.ne-line select.field { width: auto; align-self: flex-start; }
+.ne-check, .ne-until { display: inline-flex; align-items: center; gap: 8px; }
+.ne-check { cursor: pointer; align-self: flex-start; }
+.ne-when .ne-check { align-self: center; }
+.ne-until[hidden] { display: none; }
+.new-event .ne-clash { margin-top: 6px; color: var(--red); }
+.new-event .ne-error { color: var(--red); }
+.ne-guests { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; cursor: text; }
+.ne-guests:focus-within { border-bottom: 2px solid var(--brand); }
+.ne-guests input { flex: 1; min-width: 160px; border: 0; outline: 0; padding: 0; font: inherit; background: none; color: inherit; }
+.ne-guests .chip { padding: 0 2px 0 8px; height: 24px; margin: 0; }
+/* in the form's own flow: a floating list would be cut by its scroll */
+.menu.ne-found { position: static; box-shadow: none; max-width: none; margin-top: 4px; }
+.menu.ne-found[hidden] { display: none; }
+
 /* your Jira and GitHub lists (work.js): at the calendar's foot, under its
    days, a line to drag between them; with little room they give way before
    the music under them does */

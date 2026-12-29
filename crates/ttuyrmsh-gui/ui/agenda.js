@@ -374,7 +374,7 @@ function drawAgenda() {
     drawAgenda();
   });
   find.classList.toggle("on", agenda.find !== null);
-  nav.append(more, find, btn("plus", t("New meeting"), () => newMeeting()));
+  nav.append(more, find, btn("plus", t("New event"), () => newMeeting()));
   const title = el("h2", null, t("Agenda"));
   head.append(foldButton("cal", title), title, nav);
   countAgenda(title);
@@ -801,38 +801,280 @@ function answerDialog(ev, a) {
   });
 }
 
+// ---- a new event ---------------------------------------------------------------
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const dayText = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const timeText = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+
+// people to invite, as chips in the line: names as you type (those you write
+// to and the organization, always with their address), or any address typed
+function guestBox(start) {
+  const picked = [...start];
+  const box = el("div", "ne-guests field");
+  const input = el("input");
+  input.placeholder = t("Invite people: a name or address");
+  const found = el("div", "menu ne-found");
+  found.hidden = true;
+  let timer, asked = 0;
+  const draw = () => {
+    box.querySelectorAll(".chip").forEach((c) => c.remove());
+    for (const p of picked) {
+      const chip = el("span", "chip");
+      chip.title = p.email || "";
+      const x = el("button", "x", "×");
+      x.type = "button";
+      x.title = t("Remove");
+      x.addEventListener("click", () => {
+        picked.splice(picked.indexOf(p), 1);
+        draw();
+      });
+      chip.append(el("span", null, p.name || p.email), x);
+      box.insertBefore(chip, input);
+    }
+  };
+  const add = (p) => {
+    if (!picked.some((x) => (x.email || "").toLowerCase() === p.email.toLowerCase())) picked.push(p);
+    clearTimeout(timer);
+    asked++;
+    input.value = "";
+    found.hidden = true;
+    draw();
+    input.focus();
+  };
+  // an address typed whole goes in as it is
+  const typed = () => {
+    const q = input.value.trim().replace(/[,;]$/, "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(q)) return false;
+    add({ name: q, email: q });
+    return true;
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const n = ++asked;
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      const list = q.length > 1 ? (await invoke("mail_people", { q }).catch(() => [])) || [] : [];
+      if (n !== asked) return;
+      const left = list.filter((p) => p.email && !picked.some((x) => (x.email || "").toLowerCase() === p.email.toLowerCase())).slice(0, 6);
+      found.replaceChildren(...left.map((p) => {
+        const b = el("button", "mi");
+        b.type = "button";
+        b.append(avatar(p.name, "one", null, p.email), el("span", null, p.name), el("span", "detail", p.email));
+        b.addEventListener("click", () => add(p));
+        return b;
+      }));
+      found.hidden = !left.length;
+    }, 200);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (["Enter", ",", ";"].includes(e.key)) {
+      if (typed()) return e.preventDefault();
+      const first = !found.hidden && found.querySelector(".mi");
+      if (e.key === "Enter" && first) {
+        e.preventDefault();
+        first.click();
+      }
+    } else if (e.key === "Backspace" && !input.value && picked.length) {
+      picked.pop();
+      draw();
+    } else if (e.key === "Escape" && !found.hidden) {
+      e.stopPropagation();
+      found.hidden = true;
+    }
+  });
+  box.append(input);
+  box.addEventListener("click", (e) => e.target === box && input.focus());
+  draw();
+  const wrap = el("div", "ne-who");
+  wrap.append(box, found);
+  return { wrap, picked, typed, rest: () => input.value.trim() };
+}
+
 // `people` ({name, email}) and a title already in, when given (an e-mail's)
 function newMeeting(people = [], subject = "") {
   if (!LIVE) return toast(t("Offline: showing the cache"));
-  pickPeople(t("New meeting"), t("Send invitation"), people, async (picked, f) => {
-    const ms = new Date(f.when.value).getTime();
-    const minutes = Number(f.minutes.value);
-    if (!f.title.value.trim()) return toast(t("A title first"));
-    if (!(ms > Date.now() - 60e3)) return toast(t("That time has passed"));
-    const emails = picked.map((p) => p.email).filter(Boolean);
-    const without = picked.filter((p) => !p.email).map((p) => p.name);
-    try {
-      await invoke("create_meeting", { subject: f.title.value, startMs: ms, minutes, attendees: emails });
-      toast(without.length ? t("Meeting made; no address for {who}", { who: without.join(", ") }) : t("Meeting made"));
-      loadAgenda(true);
-    } catch (e) {
-      toast(t("Couldn't: {e}", { e }));
-    }
-  }, (card) => {
-    const title = el("input", "field");
+  modal(t("New event"), (card, close) => {
+    card.classList.add("new-event");
+    const form = el("div", "ne-form");
+    const line = (ic, ...what) => {
+      const row = el("div", "ne-line");
+      const cell = el("div", "ne-cell");
+      cell.append(...what);
+      row.append(ic ? icon(ic) : el("span"), cell);
+      form.appendChild(row);
+      return row;
+    };
+    const field = (type, value) => {
+      const i = el("input", "field");
+      i.type = type;
+      if (value !== undefined) i.value = value;
+      return i;
+    };
+    const select = (label, items, now) => {
+      const s = el("select", "field");
+      s.title = label;
+      s.setAttribute("aria-label", label);
+      for (const [v, l] of items) s.appendChild(Object.assign(el("option", null, l), { value: v, selected: v === now }));
+      return s;
+    };
+    const check = (label, on) => {
+      const l = el("label", "ne-check");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = on;
+      l.append(box, el("span", null, label));
+      return [l, box];
+    };
+
+    const title = field("text", subject);
+    title.classList.add("ne-title");
     title.placeholder = t("Title");
-    title.value = subject;
-    const when = el("input", "field");
-    when.type = "datetime-local";
-    const d = new Date(Date.now() + 60 * 60e3);
-    d.setMinutes(0, 0, 0);
-    when.value = new Date(d - d.getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
-    const minutes = el("select", "field");
-    for (const m of [15, 30, 45, 60, 90, 120]) minutes.appendChild(Object.assign(el("option", null, t("{n} minutes", { n: m })), { value: m, selected: m === 30 }));
-    card.prepend(title, when, minutes);
+    line("pencil-simple", title);
+    const guests = guestBox(people);
+    line("users", guests.wrap);
+
+    // the next full hour, or that hour of the day the calendar is on
+    const from = new Date(Date.now() + 60 * 60e3);
+    from.setMinutes(0, 0, 0);
+    if (agenda.day > startOfDay(new Date())) from.setFullYear(agenda.day.getFullYear(), agenda.day.getMonth(), agenda.day.getDate());
+    const till = new Date(+from + 30 * 60e3);
+    const day1 = field("date", dayText(from)), hour1 = field("time", timeText(from));
+    const day2 = field("date", dayText(till)), hour2 = field("time", timeText(till));
+    for (const [f, l] of [[day1, t("Starts on")], [hour1, t("Starts at")], [day2, t("Ends on")], [hour2, t("Ends at")]]) f.setAttribute("aria-label", (f.title = l));
+    const [allDayBox, allDay] = check(t("All day"), false);
+    const clash = el("p", "hint ne-clash");
+    clash.hidden = true;
+    const when = el("div", "ne-when");
+    when.append(day1, hour1, el("span", "hint", "–"), day2, hour2, allDayBox);
+    line("clock", when, clash);
+    const starts = () => new Date(`${day1.value}T${allDay.checked ? "00:00" : hour1.value}`);
+    const ends = () => (allDay.checked ? addDays(new Date(`${day2.value}T00:00`), 1) : new Date(`${day2.value}T${hour2.value}`));
+
+    // what is already there at that time: the calendar's, or Outlook's for
+    // days it has not read
+    let looked = 0;
+    const lookClash = async () => {
+      const n = ++looked, a = +starts(), b = +ends();
+      clash.hidden = true;
+      if (!(b > a) || allDay.checked) return;
+      const d0 = +startOfDay(new Date(a)), d1 = +addDays(startOfDay(new Date(b)), 1);
+      const here = d0 >= agenda.from && d1 <= agenda.to;
+      const evs = here ? agenda.events : (await invoke("agenda", { fromMs: d0, toMs: d1 }).catch(() => [])) || [];
+      if (n !== looked) return;
+      const same = evs.filter((e) => !e.all_day && !e.cancelled && e.response !== "declined" && e.show_as !== "free" && e.start_ms < b && a < e.end_ms);
+      clash.hidden = !same.length;
+      clash.textContent = t("At the same time: {what}", { what: same.map((e) => `${e.subject} (${hm(e.start_ms)}–${hm(e.end_ms)})`).join(", ") });
+    };
+    // the start moved: the end goes with it, as long after as it was
+    let len = till - from;
+    const moved = () => {
+      const a = starts();
+      if (!isNaN(a)) {
+        const b = new Date(+a + len);
+        day2.value = dayText(allDay.checked ? addDays(b, -1) : b);
+        if (!allDay.checked) hour2.value = timeText(b);
+      }
+      lookClash();
+    };
+    const endMoved = () => {
+      if (ends() > starts()) len = ends() - starts();
+      lookClash();
+    };
+    for (const f of [day1, hour1]) f.addEventListener("change", moved);
+    for (const f of [day2, hour2]) f.addEventListener("change", endMoved);
+
+    const repeat = select(t("Repeat"), [
+      ["", t("Does not repeat")], ["day", t("Every day")], ["weekday", t("Every weekday (Mon to Fri)")], ["week", t("Every week")],
+      ["week2", t("Every two weeks")], ["month", t("Every month")], ["year", t("Every year")],
+    ], "");
+    const until = field("date");
+    until.setAttribute("aria-label", t("Until"));
+    const untilBox = el("label", "ne-until");
+    untilBox.append(el("span", "hint", t("Until (optional)")), until);
+    untilBox.hidden = true;
+    repeat.addEventListener("change", () => (untilBox.hidden = !repeat.value));
+    const again = el("div", "ne-when");
+    again.append(repeat, untilBox);
+    line("arrows-clockwise", again);
+
+    const place = field("text");
+    place.placeholder = t("Place");
+    line("map-pin", place);
+    const [teamsBox, teams] = check(t("Microsoft Teams meeting"), true);
+    line("video-camera", teamsBox);
+    const text = el("textarea", "field");
+    text.rows = 4;
+    text.placeholder = t("Description");
+    line("note", text);
+
+    const mins = (n) => t("{0} before", [n >= 1440 ? t("{0} d", [n / 1440]) : n >= 60 ? t("{0} h", [n / 60]) : t("{0} min", [n])]);
+    const remind = select(t("Reminder"), [[-1, t("No reminder")], [0, t("When it starts")], ...[5, 10, 15, 30, 60, 120, 1440].map((n) => [n, mins(n)])], 15);
+    line("bell", remind);
+    const showAs = select(t("Show as"), [["busy", t("Busy")], ["free", t("Free")], ["tentative", t("Tentative")], ["oof", t("Out of office")], ["workingElsewhere", t("Working elsewhere")]], "busy");
+    const [hiddenBox, hidden] = check(t("Private"), false);
+    const seen = el("div", "ne-when");
+    seen.append(showAs, hiddenBox);
+    line("briefcase", seen);
+    // a whole day says free and has no hours, as in Outlook
+    allDay.addEventListener("change", () => {
+      const on = allDay.checked;
+      hour1.hidden = hour2.hidden = on;
+      if (on) day2.value = day1.value;
+      else if (!(ends() > starts())) {
+        const b = new Date(+starts() + 30 * 60e3);
+        day2.value = dayText(b);
+        hour2.value = timeText(b);
+      }
+      len = ends() - starts();
+      showAs.value = on ? "free" : "busy";
+      lookClash();
+    });
+
+    const say = el("p", "hint ne-error");
+    say.hidden = true;
+    card.append(form, say);
+    // stays open till it is made: what was written is not lost to an error
+    const btns = el("div", "btns");
+    const cancel = el("button", "btn", t("Cancel"));
+    cancel.addEventListener("click", close);
+    const ok = el("button", "btn primary", t("Save"));
+    const fail = (what) => {
+      say.textContent = what;
+      say.hidden = false;
+    };
+    ok.addEventListener("click", async () => {
+      guests.typed();
+      const a = starts(), b = ends();
+      if (!title.value.trim()) return fail(t("A title first"));
+      if (guests.rest()) return fail(t("Pick someone from the list, or write a whole address: {who}", { who: guests.rest() }));
+      if (isNaN(a) || isNaN(b)) return fail(t("Fill in when it starts and ends"));
+      if (!(b > a)) return fail(t("It has to end after it starts"));
+      if (b < Date.now()) return fail(t("That time has passed"));
+      const without = guests.picked.filter((p) => !p.email).map((p) => p.name);
+      const at = (d, h) => (allDay.checked ? d.value : `${d.value}T${h.value}`);
+      say.hidden = true;
+      ok.disabled = true;
+      try {
+        await invoke("create_event", { event: {
+          subject: title.value, start: at(day1, hour1), end: at(day2, hour2), all_day: allDay.checked,
+          attendees: guests.picked.map((p) => p.email).filter(Boolean), location: place.value, description: text.value, teams: teams.checked,
+          repeat: repeat.value ? { every: repeat.value.replace("2", ""), interval: repeat.value === "week2" ? 2 : 1, until: until.value || null } : null,
+          show_as: showAs.value, reminder: Number(remind.value), private: hidden.checked,
+        } });
+        close();
+        toast(without.length ? t("Event made; no address for {who}", { who: without.join(", ") }) : guests.picked.length ? t("Event made, invitations sent") : t("Event made"));
+        loadAgenda(true);
+      } catch (e) {
+        ok.disabled = false;
+        fail(t("Couldn't: {e}", { e }));
+      }
+    });
+    btns.append(cancel, ok);
+    card.appendChild(btns);
+    lookClash();
     setTimeout(() => title.focus(), 0);
-    return { title, when, minutes };
-  }, true);
+  });
 }
 
 document.body.classList.toggle("agenda-shut", !agenda.open);

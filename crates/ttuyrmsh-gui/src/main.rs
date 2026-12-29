@@ -1022,7 +1022,7 @@ fn main() {
             panels::agenda_find,
             panels::respond,
             panels::delete_event,
-            panels::create_meeting,
+            panels::create_event,
             mail::mail_folders,
             mail::outlook_settings,
             mail::outlook_set,

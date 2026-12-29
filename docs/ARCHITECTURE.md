@@ -19,7 +19,7 @@
               └──────────────────────────┬────────────────────────────────────────┘
                                          ▼
           teams.microsoft.com · {region}.ng.msg.teams.microsoft.com · trouter
-          presence · asyncgw (images) · substrate (search) · owa (mail, calendar) · graph (files, new meetings)
+          presence · asyncgw (images) · substrate (search) · owa (mail, calendar) · graph (files, new events)
 ```
 
 ## The crates

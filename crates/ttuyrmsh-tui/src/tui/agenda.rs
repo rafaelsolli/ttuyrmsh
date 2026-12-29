@@ -509,7 +509,8 @@ impl App {
                 }
                 let token = s.token_for(&b.http, ttuyrmsh_core::share::GRAPH_RESOURCE).await?;
                 drop(s);
-                calendar::create_meeting(&b.http, &token, title.trim(), start.with_timezone(&Utc), minutes, &emails).await
+                let new = calendar::NewEvent { subject: title, start: start.format("%Y-%m-%dT%H:%M").to_string(), minutes: Some(minutes), attendees: emails, teams: true, ..Default::default() };
+                calendar::create(&b.http, &token, &new).await
             }
             .await;
             let _ = tx.send(Msg::Status(match res {

@@ -399,18 +399,11 @@ pub async fn respond(h: AppHandle, id: String, answer: String, comment: Option<S
     calendar::respond(&b.http, &token, &id, r, comment.as_deref().filter(|c| !c.trim().is_empty())).await.map_err(err)
 }
 
-/// A Teams meeting in your calendar; the attendees (addresses) are invited.
+/// An event in your calendar; the people in it are invited.
 #[tauri::command]
-pub async fn create_meeting(h: AppHandle, subject: String, start_ms: i64, minutes: i64, attendees: Vec<String>) -> Result<(), String> {
-    if subject.trim().is_empty() {
-        return Err("a title first".into());
-    }
-    if !(5..=24 * 60).contains(&minutes) {
-        return Err("from 5 minutes to a day".into());
-    }
-    let start = DateTime::<Utc>::from_timestamp_millis(start_ms).ok_or("a bad time")?;
+pub async fn create_event(h: AppHandle, event: calendar::NewEvent) -> Result<(), String> {
     let (b, token) = graph_token(&h).await?;
-    calendar::create_meeting(&b.http, &token, subject.trim(), start, minutes, &attendees).await.map_err(err)?;
+    calendar::create(&b.http, &token, &event).await.map_err(err)?;
     Ok(())
 }
 

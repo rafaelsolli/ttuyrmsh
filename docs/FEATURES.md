@@ -71,7 +71,8 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Your status and status message                  | ✅ | ✅ | ✅ | — |
 | Agenda, the meeting on now, Join                | ✅ | ✅ | ✅ | ✅ `agenda` |
 | "Meeting started" bar, Join                     | ✅ | — | ✅ | — |
-| Answer invitations, new Teams meeting           | ✅ | ✅ | ✅ | — |
+| Answer invitations, delete an event             | ✅ | ✅ | ✅ | ✅ `event_action` |
+| New event: people, Teams link, place, description, whole day, repeat, reminder, show as, private | ✅ | ◐ a Teams meeting: title, when, people | ✅ | ✅ `create_event` |
 | A meeting's e-mail: when it is and what changed | — Outlook | ✅ | ✅ | — |
 | @mention someone in an e-mail (Outlook's mention; adds them to To) | — Outlook | — | ✅ | — |
 | Call history                                    | ✅ | ✅ | ✅ | — |

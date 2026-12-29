@@ -4,6 +4,8 @@
 //! the disk cache (WAL: many readers) and `session.json` (renewed by one
 //! process at a time).
 
+#![recursion_limit = "256"] // the tools' json! is long
+
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, ConversationKind, Message, NOTES_ID};
@@ -160,6 +162,25 @@ impl Server {
                 self.download(&chat, id, s("name")).await
             }
             "agenda" => self.agenda(args["days"].as_i64().unwrap_or(1).clamp(1, 31)).await,
+            "create_event" => self.create_event(args).await,
+            "event_action" => {
+                let id = s("event_id").ok_or_else(|| anyhow!("event_id is required"))?;
+                let action = s("action").ok_or_else(|| anyhow!("action is required"))?;
+                let answer = match action {
+                    "accept" => Some(calendar::Response::Accepted),
+                    "tentative" => Some(calendar::Response::Tentative),
+                    "decline" => Some(calendar::Response::Declined),
+                    "delete" => None,
+                    other => bail!("unknown action {other:?}"),
+                };
+                let t = self.outlook().await?;
+                match answer {
+                    Some(r) => calendar::respond(&self.http, &t, id, r, s("comment")).await?,
+                    None if s("comment").is_some() => bail!("delete takes no comment"),
+                    None => calendar::delete(&self.http, &t, id).await?,
+                }
+                Ok(json!({ "event_id": id, "done": action }))
+            }
             "list_mail" => self.list_mail(s("folder"), args["unread_only"].as_bool().unwrap_or(false), n("limit", 20, 100) as usize).await,
             "read_mail" => self.read_mail(s("conversation").ok_or_else(|| anyhow!("conversation is required"))?).await,
             "search_mail" => {
@@ -636,17 +657,52 @@ impl Server {
         let found = calendar::events(&self.http, &token, now - chrono::Duration::hours(12), now + chrono::Duration::days(days)).await?;
         let list: Vec<Value> = found
             .iter()
-            .map(|(e, _)| e)
-            .filter(|e| e.end > now && !e.cancelled)
-            .map(|e| {
+            .filter(|(e, _)| e.end > now && !e.cancelled)
+            .map(|(e, raw)| {
                 json!({
-                    "subject": e.subject, "start": e.start.to_rfc3339(), "end": e.end.to_rfc3339(), "all_day": e.all_day,
-                    "response": e.response.as_str(), "organizer": e.organizer, "location": e.location,
+                    "event_id": e.id, "series_id": raw["seriesMasterId"], "subject": e.subject, "start": e.start.to_rfc3339(), "end": e.end.to_rfc3339(), "all_day": e.all_day,
+                    "response": e.response.as_str(), "organizer": e.organizer, "location": e.location, "recurring": e.recurring,
+                    "attendees": e.guests.iter().map(|g| json!({ "name": g.name, "email": g.email, "response": g.response })).collect::<Vec<_>>(),
                     "join_url": e.join_url, "chat": e.chat,
                 })
             })
             .collect();
         Ok(json!(list))
+    }
+
+    /// A new event; people may be named, when only one person has the name.
+    async fn create_event(&mut self, args: &Value) -> Result<Value> {
+        let mut new: calendar::NewEvent = serde_json::from_value(args.clone()).context("the event")?;
+        for list in [&mut new.attendees, &mut new.optional] {
+            for who in list.iter_mut().filter(|w| !w.contains('@')) {
+                *who = self.address_of(who).await?;
+            }
+        }
+        self.session.ensure_fresh(&self.http).await?;
+        let token = self.session.token_for(&self.http, share::GRAPH_RESOURCE).await?;
+        let (e, _) = calendar::create(&self.http, &token, &new).await?;
+        Ok(json!({
+            "event_id": e.id, "subject": e.subject, "start": e.start.to_rfc3339(), "end": e.end.to_rfc3339(), "all_day": e.all_day, "recurring": e.recurring,
+            "invited": e.guests.iter().map(|g| g.email.as_str()).collect::<Vec<_>>(), "location": e.location, "join_url": e.join_url, "chat": e.chat, "web_link": e.web_link,
+        }))
+    }
+
+    /// The address of the one person with this name; never a guess, since
+    /// an invitation goes to it.
+    async fn address_of(&mut self, name: &str) -> Result<String> {
+        let t = self.outlook().await?;
+        let want = fold(name.trim());
+        let found = mail::people(&self.http, &t, name.trim()).await?;
+        let mut all: Vec<&mail::Address> = found.iter().filter(|a| fold(&a.name).contains(&want)).collect();
+        if all.iter().any(|a| fold(&a.name) == want) {
+            all.retain(|a| fold(&a.name) == want);
+        }
+        all.dedup_by(|a, b| a.email.eq_ignore_ascii_case(&b.email));
+        match all.as_slice() {
+            [a] => Ok(a.email.clone()),
+            [] => bail!("no one called \"{name}\" found: give the e-mail address"),
+            many => bail!("\"{name}\" may be {}: give the address", many.iter().map(|a| format!("{} <{}>", a.name, a.email)).collect::<Vec<_>>().join(", ")),
+        }
     }
 }
 
@@ -728,8 +784,30 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "chat": chat, "text": { "type": "string" } }, "required": ["chat", "text"] } },
         { "name": "download_file", "description": "Download a file attached to a message into the Downloads folder; answers its path, to read it from disk.",
           "inputSchema": { "type": "object", "properties": { "chat": chat, "message_id": { "type": "string" }, "name": { "type": "string", "description": "which file, when the message has several" } }, "required": ["chat", "message_id"] } },
-        { "name": "agenda", "description": "Your calendar from now on: meetings with their join links and chat ids.",
+        { "name": "agenda", "description": "Your calendar from now on: each event's id, times, people and their answers, join link and chat id.",
           "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "default": 1 } } } },
+        { "name": "create_event", "description": "Make an event in the user's Outlook calendar: a time of their own, or a meeting (its people get the invitation by e-mail at once). Can have a Teams link, a place, a description, a reminder, and repeat.",
+          "inputSchema": { "type": "object", "properties": {
+            "subject": { "type": "string" },
+            "start": { "type": "string", "description": "the user's local time, 2026-12-30T14:00 (or with an offset); a day alone, 2026-12-30, when all_day" },
+            "end": { "type": "string", "description": "as start; when all_day, its last day" },
+            "minutes": { "type": "integer", "description": "instead of end: how long it takes (30 when neither is given)" },
+            "all_day": { "type": "boolean", "default": false },
+            "attendees": { "type": "array", "items": { "type": "string" }, "description": "e-mail addresses, or a name only one person has" },
+            "optional": { "type": "array", "items": { "type": "string" }, "description": "people invited as optional" },
+            "teams": { "type": "boolean", "default": false, "description": "a Teams meeting, with its link" },
+            "location": { "type": "string" },
+            "description": { "type": "string", "description": "Markdown" },
+            "repeat": { "type": "object", "properties": {
+              "every": { "type": "string", "enum": ["day", "weekday", "week", "month", "year"], "description": "weekday: Monday to Friday" },
+              "interval": { "type": "integer", "default": 1, "description": "2 with week: every other week" },
+              "days": { "type": "array", "items": { "type": "string", "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] }, "description": "with week: on which days (the start's when left out)" },
+              "until": { "type": "string", "description": "the last day, 2027-03-31; for ever when left out" } }, "required": ["every"] },
+            "show_as": { "type": "string", "enum": ["free", "tentative", "busy", "oof", "workingElsewhere"], "description": "busy when left out (free when all_day)" },
+            "reminder": { "type": "integer", "description": "minutes before; -1 for none; Outlook's own when left out" },
+            "private": { "type": "boolean", "default": false } }, "required": ["subject", "start"] } },
+        { "name": "event_action", "description": "Answer an invitation (accept, tentative, decline: the organizer is told, with the comment if any), or delete an event: a meeting the user organizes is cancelled for everyone in it. An event_id of agenda is one day of a series; its series_id (or the id create_event gives) is the whole series.",
+          "inputSchema": { "type": "object", "properties": { "event_id": { "type": "string", "description": "agenda's event_id, or series_id for the whole series" }, "action": { "type": "string", "enum": ["accept", "tentative", "decline", "delete"] }, "comment": { "type": "string", "description": "to the organizer, with an answer" } }, "required": ["event_id", "action"] } },
         { "name": "list_mail", "description": "Your Outlook mail: a folder's newest conversations (the inbox when none is said), with who wrote, how many unread and the last message.",
           "inputSchema": { "type": "object", "properties": { "folder": { "type": "string", "description": "a folder's name, or inbox, archive, sentitems, junkemail, deleteditems" }, "unread_only": { "type": "boolean", "default": false }, "limit": { "type": "integer", "default": 20 } } } },
         { "name": "read_mail", "description": "A mail conversation's messages, oldest first, as Markdown (only what each added; the quoted history left out). Does not mark them read.",
@@ -773,7 +851,7 @@ mod tests {
         let names: Vec<&str> = t.as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "signatures", "signature_action", "settings", "change_setting", "call_status", "whoami"]
+            ["list_chats", "read_chat", "search_messages", "send_message", "react", "summarize_chat", "save_draft", "download_file", "agenda", "create_event", "event_action", "list_mail", "read_mail", "search_mail", "mail_action", "list_tasks", "read_task", "task_action", "signatures", "signature_action", "settings", "change_setting", "call_status", "whoami"]
         );
         assert!(t.as_array().unwrap().iter().all(|x| x["inputSchema"]["type"] == "object"));
         assert_eq!(fold("Reunião Ação"), "reuniao acao");
