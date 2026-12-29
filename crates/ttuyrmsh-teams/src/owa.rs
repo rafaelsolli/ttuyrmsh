@@ -19,11 +19,12 @@ const SEARCH: &str = "https://outlook.office.com/search/api/v2/query";
 /// A few requests at once, as Outlook web makes them.
 static GATE: Semaphore = Semaphore::const_new(4);
 
-fn header() -> Value {
+/// `zone`: a Windows time zone id, for the times Outlook writes as text.
+fn header(zone: &str) -> Value {
     json!({
         "__type": "JsonRequestHeaders:#Exchange",
         "RequestServerVersion": "V2018_01_08",
-        "TimeZoneContext": { "__type": "TimeZoneContext:#Exchange", "TimeZoneDefinition": { "__type": "TimeZoneDefinitionType:#Exchange", "Id": "UTC" } }
+        "TimeZoneContext": { "__type": "TimeZoneContext:#Exchange", "TimeZoneDefinition": { "__type": "TimeZoneDefinitionType:#Exchange", "Id": zone } }
     })
 }
 
@@ -56,7 +57,30 @@ async fn post(http: &Client, token: &str, url: &str, action: Option<&str>, body:
 /// One action of `service.svc`: `body` is its request's Body (with its
 /// `__type`). Returns the response's Body.
 pub async fn call(http: &Client, token: &str, action: &str, body: Value) -> Result<Value> {
-    let req = json!({ "__type": format!("{action}JsonRequest:#Exchange"), "Header": header(), "Body": body });
+    call_in(http, token, action, body, "UTC").await
+}
+
+/// The mailbox's time zone ("E. South America Standard Time"), as set in
+/// Outlook; read once. UTC when Outlook does not say.
+pub async fn zone(http: &Client, token: &str) -> String {
+    static ZONE: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+    let read = || async {
+        let c = ask(http, token, "GetOwaUserConfiguration", json!({})).await?;
+        c["UserOptions"]["TimeZone"].as_str().filter(|z| !z.is_empty()).map(str::to_string).context("no time zone in Outlook's settings")
+    };
+    match ZONE.get_or_try_init(read).await {
+        Ok(z) => z.clone(),
+        Err(e) => {
+            eprintln!("mail: the time zone: {e:#}");
+            "UTC".into()
+        }
+    }
+}
+
+/// [`call`] in a time zone: an answer's "Sent: 16:02" over the history is
+/// written by Outlook in the request's.
+pub async fn call_in(http: &Client, token: &str, action: &str, body: Value, zone: &str) -> Result<Value> {
+    let req = json!({ "__type": format!("{action}JsonRequest:#Exchange"), "Header": header(zone), "Body": body });
     let v = post(http, token, &format!("{SERVICE}?action={action}&app=Mail"), Some(action), &req).await?;
     Ok(v["Body"].clone())
 }
@@ -68,7 +92,7 @@ pub async fn call(http: &Client, token: &str, action: &str, body: Value) -> Resu
 /// browser's User-Agent: `http` must be [`crate::chatsvc::http_client`]'s.
 pub async fn ask(http: &Client, token: &str, action: &str, mut req: Value) -> Result<Value> {
     if req.as_object().is_some_and(|o| !o.is_empty()) {
-        req["Header"] = header();
+        req["Header"] = header("UTC");
     }
     let v = post(http, token, &format!("{SERVICE}?action={action}&app=Mail"), Some(action), &req).await?;
     if v["WasSuccessful"] == false {

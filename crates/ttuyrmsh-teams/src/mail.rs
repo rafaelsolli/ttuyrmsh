@@ -1130,14 +1130,16 @@ pub async fn send(http: &Client, token: &str, how: &Compose, html_body: &str, to
             "SavedItemFolderId": owa::target("sentitems"),
         })
     };
+    // Outlook writes the history's "Sent:" now, in this time zone
+    let zone = if matches!(how, Compose::New(_)) { "UTC".to_string() } else { owa::zone(http, token).await };
     if parts.is_empty() {
-        let body = owa::call(http, token, "CreateItem", create("SendAndSaveCopy")).await.context("sending the e-mail")?;
+        let body = owa::call_in(http, token, "CreateItem", create("SendAndSaveCopy"), &zone).await.context("sending the e-mail")?;
         owa::first(&body, "sending the e-mail")?;
         return Ok(());
     }
     let mut saved = create("SaveOnly");
     saved.as_object_mut().map(|o| o.remove("SavedItemFolderId"));
-    let body = owa::call(http, token, "CreateItem", saved).await.context("writing the e-mail")?;
+    let body = owa::call_in(http, token, "CreateItem", saved, &zone).await.context("writing the e-mail")?;
     let draft = owa::first(&body, "writing the e-mail")?["Items"][0]["ItemId"].clone();
     let draft_id = draft["Id"].as_str().context("writing the e-mail: no draft")?.to_string();
     let done = async {
