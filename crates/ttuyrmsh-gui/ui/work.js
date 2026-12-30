@@ -243,26 +243,23 @@ function workRowMenu(li, anchor) {
   ], anchor);
 }
 
-// who wrote it, its key and status, and what it asks
+// as a session's in Agents: who wrote it with its state's dot, the title,
+// and under it the status and the key
 function workRow(r, source, listId) {
-  const li = el("li", "chat work " + source);
+  const li = el("li", "chat work st-" + r.state);
   li.listId = listId;
   li.setAttribute("role", "option");
   li.work = r;
   const status = source === "github" ? t(r.status) : r.status;
   // rows kept from before the author came: GitHub's `who` is them too
   const author = r.author || (source === "github" ? r.who : "");
-  li.title = [r.key + " · " + status, r.title, author && t("Author") + ": " + author, source === "jira" && r.who && t("Assignee") + ": " + r.who].filter(Boolean).join("\n");
-  const key = el("span", "wk-key");
-  if (source === "jira") key.append(jiraType(r.kind), el("b", null, r.key));
-  else {
-    // the owner is on hover; too long, the repo is cut and never the number
-    const [repo, n] = r.key.split("#");
-    key.append(icon(r.kind === "pr" ? "code" : "warning-circle"), el("b", "wk-repo", repo.split("/").pop()), el("b", null, "#" + n));
-  }
-  const top = el("span", "wk-top");
-  top.append(key, el("span", "wk-status st-" + r.state, status), el("span", "when", r.ms ? listTime(r.ms) : ""));
-  li.append(workFace(author, 32, r.face), top, el("span", "wk-title", r.title || r.key));
+  li.title = [r.title, r.key + " · " + status, author && t("Author") + ": " + author, source === "jira" && r.who && t("Assignee") + ": " + r.who].filter(Boolean).join("\n");
+  const mark = el("span", "ag-mark");
+  mark.appendChild(workFace(author, 32, r.face));
+  const name = el("span", "name");
+  name.appendChild(el("span", "t", r.title || r.key));
+  // the repo's owner is on hover
+  li.append(mark, name, el("span", "when", r.ms ? listTime(r.ms) : ""), el("span", "prev", [status, r.key.replace(/^[^/#]+\//, "")].filter(Boolean).join(" · ")));
   return li;
 }
 
