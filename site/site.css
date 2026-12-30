@@ -72,6 +72,7 @@ kbd { background: var(--bg); border: 1px solid var(--line); border-bottom-width:
 .more { font-weight: 700; }
 .stack > * + * { margin-top: clamp(48px, 6vw, 88px); }
 
+.night + .night { padding-top: 0; }
 .night { background: var(--night); color: #f1f1fb; }
 .night p { color: #b6b6d0; }
 .night a:not(.btn) { color: #b9beff; }
