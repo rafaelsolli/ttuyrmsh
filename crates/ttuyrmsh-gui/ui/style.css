@@ -2605,9 +2605,10 @@ body.tasks-folded .tasks > :not(.pane-head, .tasks-grip), body.tasks-folded .tas
 body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
 body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
 body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
-/* the middle block folded between two open ones: they share its room, and
-   both its lines drag them; else its own line has nothing to drag */
-body.mail-folded:not(.agents-folded) .list:has(> .mail-pane:not([hidden])):has(> .agents-pane:not([hidden])) > #chats { flex: 1 1 0; }
+/* the middle block folded: the one over it has its room, down to the one
+   under it, open (both its lines drag them) or folded too (then its own
+   line has nothing to drag) */
+body.mail-folded .list:has(> .mail-pane:not([hidden])) > #chats { flex: 1 1 0; }
 body.chats-folded .mail-pane > .pane-grip,
 body.mail-folded.agents-folded .mail-pane > .pane-grip,
 body.mail-folded .mail-pane:has(~ .agents-pane[hidden]) > .pane-grip,
