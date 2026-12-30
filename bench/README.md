@@ -260,3 +260,10 @@ picture on a slow core (made-up pictures):
 |---|---:|---:|---:|
 | a shared screen, 1600x900 | 165 | 41 | 6 (640x360) |
 | a camera among nine, 360x202 | 6.7 | 1.2 | 0.4 (192x108) |
+
+Later that day: a lower priority (nice 10) was not enough with
+builds on every core. In the real window, a build at nice 15 made its two
+threads wait 0.1-0.2 s of each second. What agents run is now in the idle
+class (SCHED_IDLE, `giveway.rs`). `--builds 8` on four slow cores, two runs
+of each, middle time of a key with everything on: in the terminal from
+356-560 ms to 33-37, in the message box from 33-39 to 7-10.

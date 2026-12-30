@@ -4,13 +4,18 @@
 //! a letter in an agent's terminal (bench/busy.py, 2026-12-30).
 //!
 //! The program in the terminal's foreground, Claude Code, keeps its
-//! priority: it writes what you type. All below it gets a lower one, which
-//! what it starts inherits. Alone on the computer, it runs as fast as ever.
+//! priority: it writes what you type. All below it runs only when nothing
+//! else wants the core (SCHED_IDLE), which what it starts inherits. Alone on
+//! the computer, it runs as fast as ever. A lower priority alone (nice) was
+//! not enough: with builds on every core the window still waited 0.1-0.2 s
+//! of each second for its turn.
 //! Linux only: there a thread's priority is its own, and anyone may lower it.
 
 use std::time::Duration;
 
+/// for what doesn't know the idle class (`top`, a kernel without it)
 const NICE: i32 = 10;
+const IDLE: i32 = 5;
 const LOOK: Duration = Duration::from_secs(1);
 
 pub fn start() {
@@ -61,6 +66,8 @@ fn lower(pid: u32) {
     extern "C" {
         fn getpriority(which: i32, who: u32) -> i32;
         fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        fn sched_getscheduler(tid: i32) -> i32;
+        fn sched_setscheduler(tid: i32, policy: i32, param: *const i32) -> i32;
     }
     for t in threads(pid) {
         // SAFETY: plain system calls on a thread's number (0: PRIO_PROCESS);
@@ -68,6 +75,11 @@ fn lower(pid: u32) {
         unsafe {
             if getpriority(0, t) < NICE {
                 setpriority(0, t, NICE);
+            }
+            // 0, 3: the usual class and the one for batches, not a real-time
+            // one; the parameter is its priority there, none here
+            if matches!(sched_getscheduler(t as i32), 0 | 3) {
+                sched_setscheduler(t as i32, IDLE, &0);
             }
         }
     }
@@ -99,6 +111,9 @@ mod tests {
         assert_eq!(kids.len(), 1);
         kids.iter().copied().for_each(lower);
         assert_eq!((nice(child.id()), nice(kids[0])), (was, was.max(NICE)));
+        // the class, further on in the same line
+        let class = |p: u32| std::fs::read_to_string(format!("/proc/{p}/stat")).unwrap().rsplit_once(')').unwrap().1.split_whitespace().nth(38).unwrap().parse::<i32>().unwrap();
+        assert_eq!(class(kids[0]), IDLE);
         let _ = std::process::Command::new("kill").arg(kids[0].to_string()).status();
         let _ = child.kill();
         let _ = child.wait();

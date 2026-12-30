@@ -249,7 +249,8 @@ def main():
         env.update(PATH=f"{d}/bin:" + env["PATH"], XDG_RUNTIME_DIR=f"{d}/run", XDG_CONFIG_HOME=f"{d}/config", XDG_CACHE_HOME=f"{d}/cache", XDG_DATA_HOME=f"{d}/data", XDG_STATE_HOME=f"{d}/state",
                    TTUYRMSH_CLAUDE=f"{d}/bin/claude", TTUYRMSH_CALL_EXE=f"{d}/bin/ttuyrmsh", TTUYRMSH_GUI_OFFLINE="1", TTUYRMSH_GUI_NO_NOTIFY="1", TTUYRMSH_GUI_NO_BACKFILL="1", TTUYRMSH_GUI_NO_MAIL="1",
                    TTUYRMSH_GUI_TERM_RUN=f'exec nice -n {a.nice} "{sys.executable}" -I "{me}" --agent', BUSY_FLAG=f"{d}/builds", BUSY_BUILDS=str(a.builds),
-                   FAKECALL_CAMERAS="9", FAKECALL_SCREEN="1", FAKECALL_CROWD="30", FAKECALL_ROSTER="1", LIBGL_ALWAYS_SOFTWARE="1", HTTPS_PROXY="http://127.0.0.1:9", **dict(e.split("=", 1) for e in a.env))
+                   FAKECALL_CAMERAS="9", FAKECALL_SCREEN="1", FAKECALL_CROWD="30", FAKECALL_ROSTER="1", LIBGL_ALWAYS_SOFTWARE="1", HTTPS_PROXY="http://127.0.0.1:9")
+        env.update(e.split("=", 1) for e in a.env)
         if os.path.exists(a.demo):
             subprocess.run([a.demo, d], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         subprocess.run(["taskset", "-c", a.cpus, "dbus-run-session", "--", sys.executable, "-I", me, "--inside", d, "--ms", str(a.ms)], env=env, stderr=subprocess.DEVNULL, timeout=a.ms * 8 // 1000 + 70)
