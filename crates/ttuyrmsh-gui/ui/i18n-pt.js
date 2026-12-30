@@ -1661,6 +1661,7 @@ DICT.pt = {
   "starts at {0}": "começa às {0}",
   "On the desktop and in the bell": "Na área de trabalho e no sino",
   "Only in the bell": "Só no sino",
+  "New e-mails in {0}": "E-mails novos em {0}",
   "The ones that come to the inbox": "Os que chegam na caixa de entrada",
   "A session waiting for you": "Uma sessão esperando você",
   "It asks permission, or has a question": "Pede permissão ou tem uma pergunta",

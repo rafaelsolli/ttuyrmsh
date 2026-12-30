@@ -601,7 +601,8 @@ const SECTION_BODY = {
     const rest = el("div");
     const fill = () => {
       if (!featureOn("mail")) return rest.replaceChildren();
-      rest.replaceChildren(noticeGroup([["mail", t("New e-mails"), t("The ones that come to the inbox")]]), fromOutlook(outlookMailGroups), outlookRoom(), group(t("Kept on this computer"), t("Older e-mails leave this computer and its list; they stay in Outlook."),
+      rest.replaceChildren(noticeGroup([["mail", t("New e-mails"), t("The ones that come to the inbox")],
+        ...mailFolders().filter((s) => !s.inbox).map((s) => [mailSource(s), t("New e-mails in {0}", { 0: s.name })])]), fromOutlook(outlookMailGroups), outlookRoom(), group(t("Kept on this computer"), t("Older e-mails leave this computer and its list; they stay in Outlook."),
         storageBlock((s, draw) => [storeKind("mail", s.mail, s.keep, async (c) => (await saveKeep(s.keep, c), draw()))])));
     };
     fill();

@@ -39,7 +39,7 @@ const NOTICE_FIRST = {
   invite: () => "feed", // it comes by e-mail too
   mail: () => (PREF.get("notify", "all") === "all" ? "banner" : "feed"), // it followed the chats'
 };
-const noticeLevel = (source) => PREF.get("notice:" + source, NOTICE_FIRST[source] ? NOTICE_FIRST[source]() : "banner");
+const noticeLevel = (source) => PREF.get("notice:" + source, NOTICE_FIRST[source] ? NOTICE_FIRST[source]() : source?.startsWith("mailFolder:") ? "off" : "banner");
 const noticesOn = () => notices.filter((n) => noticeLevel(n.source) !== "off");
 
 // What you did yourself and may want again (saved, sent on, downloaded):
@@ -77,21 +77,69 @@ const noticeCard = (key, title, text) => invoke("notice_card", { key, title, tex
 
 const chatsNew = () => chats.filter((c) => c.unread && !c.muted && !c.hidden);
 
-const mailInbox = () => (typeof mailSections === "function" && mailSections().some((s) => s.inbox) ? mailbox.folders.find((f) => f.well_known === "inbox") : null);
+// The folders whose e-mails are news: the inbox, and those you chose in the
+// settings; [{ id, inbox, level }]. One hidden from the list has none
+const mailSource = (s) => (s.inbox ? "mail" : "mailFolder:" + s.key.slice(5));
+const mailFolders = () => (typeof mailSections === "function" ? mailSections().filter((s) => s.key !== "mail:saved") : []);
+const mailWatched = () => mailFolders().map((s) => ({ id: s.key.slice(5), inbox: !!s.inbox, level: noticeLevel(mailSource(s)) })).filter((f) => f.level !== "off");
+// their threads not read, each once: [{ row, folder }]
 function mailUnread() {
-  const f = mailInbox();
-  const rows = f && mailbox.threads.get(f.id);
-  return Array.isArray(rows) ? rows.filter((r) => r.unread) : [];
+  const out = new Map();
+  for (const f of mailWatched()) {
+    const rows = mailbox.threads.get(f.id);
+    if (Array.isArray(rows)) for (const row of rows) if (row.unread && !out.has(row.conversation)) out.set(row.conversation, { row, folder: f.id });
+  }
+  return [...out.values()];
 }
 // the ones the bell has
-const mailNew = () => (noticeLevel("mail") === "off" ? [] : mailUnread().filter((r) => Date.now() - r.ms < NOTICE_FOR));
-// the inbox is read even with its section folded: the bell has its e-mails
-let inboxAsked = false;
-function askInbox() {
-  const f = !inboxAsked && mailInbox();
-  if (!f) return;
-  inboxAsked = true;
-  if (!mailbox.threads.has(f.id)) setTimeout(() => loadThreads(f.id), 0);
+const mailNew = () => mailUnread().filter((m) => Date.now() - m.row.ms < NOTICE_FOR);
+
+// They are read even with their section folded. folder -> since when it is
+// watched: what came before has no card
+const mailFrom = new Map();
+function askMail() {
+  if (!mailbox.folders) return;
+  const on = mailWatched();
+  for (const id of mailFrom.keys()) if (!on.some((f) => f.id === id)) mailFrom.delete(id);
+  for (const f of on) {
+    if (mailFrom.has(f.id)) continue;
+    mailFrom.set(f.id, Date.now());
+    if (!mailbox.threads.has(f.id)) setTimeout(() => loadThreads(f.id), 0);
+  }
+}
+
+// Outlook's channel gives the inbox's e-mails (their cards are mail.rs's)
+// but only the counts of the other folders: a chosen one is read when its
+// count moves, and what came has its card
+let mailCountTimer = null;
+const mailCounted = new Set();
+function mailCountMoved(folder) {
+  if (!mailWatched().some((f) => f.id === folder && !f.inbox)) return;
+  mailCounted.add(folder);
+  clearTimeout(mailCountTimer);
+  mailCountTimer = setTimeout(() => {
+    const now = [...mailCounted];
+    mailCounted.clear();
+    now.forEach(syncMail);
+  }, 1500);
+}
+// and looked at every two minutes, should Outlook not tell a count (only
+// what changed is asked for)
+function checkMailFolders() {
+  if (!LIVE || !mailbox.folders) return;
+  for (const f of mailWatched()) if (!f.inbox && Array.isArray(mailbox.threads.get(f.id))) syncMail(f.id);
+}
+setInterval(checkMailFolders, 120e3);
+const mailTold = new Map(); // conversation -> its newest e-mail with a card
+function noticeMail(folder) {
+  const f = mailWatched().find((x) => x.id === folder);
+  if (!f || f.inbox || f.level !== "banner") return;
+  for (const r of mailbox.threads.get(folder) || []) {
+    if (!r.unread || r.mine || r.ms < mailFrom.get(folder) || mailTold.get(r.conversation) >= r.ms) continue;
+    mailTold.set(r.conversation, r.ms);
+    const looking = document.hasFocus() && !panel && mailFrameKey() === "mail:" + r.conversation;
+    if (!looking) noticeCard("mail:" + r.conversation, "✉ " + r.subject, [r.people[0], PREF.get("notifyPreview", "1") === "1" ? r.preview : ""].filter(Boolean).join(": "));
+  }
 }
 
 // what each session was doing, by its id; null: not told yet
@@ -193,7 +241,7 @@ const inNewChat = (a) => (a.kind === "mention" || a.kind === "reply") && feedUnr
 function bellItems() {
   const items = [];
   for (const c of chatsNew()) items.push({ key: c.id, at: c.ms, unread: true, counts: true, chat: c });
-  for (const r of mailNew()) items.push({ key: "mail:" + r.conversation, at: r.ms, unread: true, counts: true, mail: r });
+  for (const { row: r, folder } of mailNew()) items.push({ key: "mail:" + r.conversation, at: r.ms, unread: true, counts: true, mail: r, folder });
   for (const n of noticesOn()) items.push({ key: n.id, at: n.at, unread: !n.read, counts: !n.read, notice: n });
   for (const a of feed.items || []) {
     if (a.kind === "meeting" && noticeLevel("invite") === "off") continue;
@@ -210,7 +258,7 @@ let cardsOf = new Set(); // what a desktop card may be about, last time
 
 function countBell() {
   if (!LIVE || typeof mailbox === "undefined" || typeof feed === "undefined") return; // still loading
-  askInbox();
+  askMail();
   const items = bellItems();
   const n = items.filter((i) => i.counts).length;
   $("bell-n").hidden = !n;
@@ -218,7 +266,7 @@ function countBell() {
   if (n !== bellTold) invoke("set_unread", { n }).catch(() => {});
   bellTold = n;
   // read since: their cards go. A muted chat has one too, for an @ to you
-  const now = new Set([...chats.filter((c) => c.unread).map((c) => c.id), ...(noticeLevel("mail") === "off" ? [] : mailUnread()).map((r) => "mail:" + r.conversation), ...noticesOn().filter((x) => !x.read).map((x) => x.card)]);
+  const now = new Set([...chats.filter((c) => c.unread).map((c) => c.id), ...mailUnread().map((m) => "mail:" + m.row.conversation), ...noticesOn().filter((x) => !x.read).map((x) => x.card)]);
   for (const i of items) if (i.feed && i.counts) now.add(feedCard(i.feed));
   const gone = [...cardsOf].filter((k) => !now.has(k));
   cardsOf = now;
@@ -245,8 +293,7 @@ setInterval(() => readNotices((n) => n.kind === "event" && Date.now() > n.start_
 
 function readAllNotices() {
   for (const c of chatsNew()) chatAct(c, () => { c.unread = false; }, "mark_read", { conv: c.id });
-  const f = mailInbox();
-  for (const r of mailNew()) mailDo(r, f.id, "read");
+  for (const m of mailNew()) mailDo(m.row, m.folder, "read");
   readNotices(() => true);
   if (feed.items) feedRead(feed.items);
 }
@@ -272,7 +319,7 @@ function bellLine(i) {
     const r = i.mail, who = r.people[0] || t("You");
     const face = avatar(who, "one", null, r.emails[0]);
     face.appendChild(bellBadge("mail", "envelope-simple"));
-    return { face, name: who, say: "", prev: r.subject, where: t("E-mail") };
+    return { face, name: who, say: "", prev: r.subject, where: mailFolders().find((s) => !s.inbox && s.key === "mail:" + i.folder)?.name || t("E-mail") };
   }
   const n = i.notice;
   const face = el("div", "avatar act-mark");
@@ -300,7 +347,7 @@ async function openBellItem(i) {
   showFeed(false);
   document.querySelector(".settings-page")?.remove();
   if (i.chat) return openChat(i.chat.id);
-  if (i.mail) return openThread(i.mail, mailInbox().id);
+  if (i.mail) return openThread(i.mail, i.folder);
   const n = i.notice;
   readNotices((x) => x.id === n.id);
   if (n.kind === "event") return showEvent({ event: n.to, start_ms: n.start_ms, preview: n.name });

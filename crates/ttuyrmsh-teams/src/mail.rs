@@ -2119,4 +2119,36 @@ mod tests {
         assert!(sensitivity(r#"<body><p style="margin:5pt">Bom dia, Ana. Segue a planilha com os números de março e abril.</p></body>"#).is_none());
         assert!(sensitivity("<body><p>Oi</p></body>").is_none());
     }
+
+    /// The channel tells the counts of folders other than the inbox: waits
+    /// for one to move. Prints counts only.
+    #[tokio::test]
+    #[ignore]
+    async fn other_folders_counts_for_real() {
+        let http = crate::chatsvc::http_client();
+        let mut s = crate::session::Session::load().unwrap();
+        s.ensure_fresh(&http).await.unwrap();
+        let t = s.token_for(&http, OUTLOOK_RESOURCE).await.unwrap();
+        let all = folders(&http, &t).await.unwrap();
+        let inbox = all.iter().find(|f| f.well_known.as_deref() == Some("inbox")).unwrap().id.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ask = { let inbox = inbox.clone(); move || { let r = (t.clone(), inbox.clone()); async move { Ok(r) } } };
+        let up = tokio::spawn(keep_up(http, ask, tx));
+        let end = tokio::time::Instant::now() + Duration::from_secs(80);
+        while let Ok(Some(p)) = tokio::time::timeout_at(end, rx.recv()).await {
+            match p {
+                MailPush::Up => println!("up, {} folders", all.len()),
+                MailPush::Down(why) => println!("down: {why}"),
+                MailPush::Row(_) => println!("a message of the inbox"),
+                MailPush::Folder(id, n) => {
+                    let known = all.iter().position(|f| f.id == id);
+                    println!("folder {known:?}, the inbox: {}, unread {n}", id == inbox);
+                    if id != inbox && known.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        up.abort();
+    }
 }

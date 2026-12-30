@@ -896,7 +896,8 @@ there when the other needs it. Checked items are done in the GUI.
       it opens that thing (Linux; Windows and macOS keep the cards).
       Each block's settings say where its own show: desktop and bell, only
       the bell, or nowhere (the chats' are Teams' own); Jira and GitHub
-      have a line per kind of news. Claude's answers and summaries come
+      have a line per kind of news, and e-mail one per folder (off until
+      chosen, but for the inbox). Claude's answers and summaries come
       here when you look elsewhere, and what you may want again (saved,
       reminders, sent on, scheduled, events made, files) goes in as read,
       instead of a toast; toasts stay for errors and for what leaves

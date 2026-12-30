@@ -559,6 +559,7 @@ async function syncMail(folder) {
       const s = await invoke("mail_sync", { folder });
       if (s.changed) {
         await readThreads(folder);
+        noticeMail(folder); // notices.js
         drawChats();
       }
       if (s.done) {
@@ -907,16 +908,21 @@ function mailNews(n) {
 let mailPushed = false;
 setInterval(() => {
   if (!LIVE || mailPushed || !document.hasFocus()) return;
-  for (const s of mailSections()) if (isOpenSec(s.key, !!s.inbox)) syncMail(s.key.slice(5));
+  for (const s of mailSections()) if (isOpenSec(s.key, !!s.inbox) || mailFrom.has(s.key.slice(5))) syncMail(s.key.slice(5));
 }, 60e3);
 
 if (LIVE) {
-  listen("mail_push", ({ payload: up }) => (mailPushed = up));
+  listen("mail_push", ({ payload: up }) => {
+    mailPushed = up;
+    // what came while it was down
+    if (up) for (const f of mailWatched()) if (Array.isArray(mailbox.threads.get(f.id))) syncMail(f.id);
+  });
   listen("mail", ({ payload }) => mailNews(payload));
   listen("mail_count", ({ payload: [folder, unread] }) => {
     const f = (mailbox.folders || []).find((x) => x.id === folder);
     if (!f || f.unread === unread) return;
     f.unread = unread;
+    mailCountMoved(folder); // notices.js
     drawChats();
   });
   // after the chats are drawn

@@ -1661,6 +1661,7 @@ DICT.es = {
   "starts at {0}": "empieza a las {0}",
   "On the desktop and in the bell": "En el escritorio y en la campana",
   "Only in the bell": "Solo en la campana",
+  "New e-mails in {0}": "Correos nuevos en {0}",
   "The ones that come to the inbox": "Los que llegan a la bandeja de entrada",
   "A session waiting for you": "Una sesión que te espera",
   "It asks permission, or has a question": "Pide permiso o tiene una pregunta",
