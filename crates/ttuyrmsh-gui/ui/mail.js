@@ -452,7 +452,7 @@ for (const b of $("mail-chips").children)
   });
 // the line between the chats and e-mail drags (double click: as it was): it
 // is how far the chats go; e-mail, right under them, has the rest
-dragHeight($("mail-grip"), $("chats"), "--chats-h", "chatsHeight", true, { pane: "mail", box: $("agents-pane"), prop: "--agents-h", key: "agentsHeight" }); // panes.js
+dragHeight($("mail-grip"), $("chats"), "--chats-h", "chatsHeight", { pane: "mail", prop: "--agents-h", key: "agentsHeight" }); // panes.js
 localStorage.removeItem("mailHeight"); // e-mail's own, before
 
 // a thread dragged onto a mail section's header goes to that folder

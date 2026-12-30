@@ -1864,9 +1864,9 @@ body.no-claude .qr.ai, body.no-claude #claude-btn { display: none; }
 #work-list .rows { list-style: none; margin: 0; padding: 0 0 8px; }
 #work-list .chat.work { padding-left: 8px; }
 .gtk #work-list { overflow-y: scroll; }
-/* the left column: the chats as tall as they are, up to the line that
-   drags; e-mail right under them, to the Agents block or the foot */
-.list:has(> .mail-pane:not([hidden])) > #chats { flex: 0 999 auto; min-height: 64px; max-height: var(--chats-h, 34%); }
+/* the left column: the chats as tall as they are, up to a third, or as
+   the line that drags left them; e-mail right under them, to the Agents block or the foot */
+.list:has(> .mail-pane:not([hidden])) > #chats { flex: 0 999 auto; height: var(--chats-h, auto); min-height: 64px; max-height: var(--chats-h, 34%); }
 body.mail-folded .list:has(> .mail-pane:not([hidden])) > #chats { max-height: none; }
 .mail-pane { flex: 1 1 0; min-height: 120px; position: relative; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .mail-pane[hidden], body.list-shut .mail-pane { display: none; }
@@ -2533,7 +2533,7 @@ body.agenda-shut .call-btn .ico { width: 18px; height: 18px; }
    buttons by its title, your library under it */
 .music { flex: none; display: flex; flex-direction: column; position: relative; border-top: 1px solid var(--line); margin-top: auto; }
 .music.open { flex: 0 1 auto; height: var(--music-h, 36%); min-height: 160px; }
-.music:not(.open) > :is(.pane-grip, .filters, #mu-list), .music:not(.open) .mu-find { display: none; }
+.music:not(.open) > :is(.filters, #mu-list), .music:not(.open) .mu-find { display: none; }
 .music[hidden], .music [hidden] { display: none; }
 .mu-bar { display: flex; align-items: center; gap: 0; flex: none; margin-left: 4px; }
 .music .mu-bar .icon-btn { opacity: 1; width: 28px; }
@@ -2590,7 +2590,7 @@ body.agenda-shut :is(#mu-list, .mu-line, .mu-mix, .music > .pane-grip, .music > 
 .mu-step > .ico { width: 20px; height: 20px; }
 
 /* a block's title folds it (panes.js): the arrow before it, turned while
-   folded, and only the title stays; its line and buttons go */
+   folded, and only the title and its line stay; its buttons go */
 .fold-btn { width: 20px; height: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--fg2); }
 .fold-btn:hover { background: var(--hover); color: var(--brand); }
 .fold-btn .ico, .list-head .fold-btn .ico { width: 12px; height: 12px; transition: transform .1s; }
@@ -2600,31 +2600,23 @@ body.agenda-shut :is(#mu-list, .mu-line, .mu-mix, .music > .pane-grip, .music > 
 body:not(.agenda-shut) .ag-head:has(.fold-btn) { padding-left: 7px; gap: 2px; }
 body.chats-folded .list > :not(.list-head, .strip, .mail-pane, .agents-pane), body.chats-folded .list > .list-head > .icon-btn:not(#left-fold),
 body.mail-folded .mail-pane > :not(.pane-head, .pane-grip), body.mail-folded .mail-pane .icon-btn,
-body.agents-folded .agents-pane > :not(.pane-head), body.agents-folded .agents-pane .icon-btn,
+body.agents-folded .agents-pane > :not(.pane-head, .pane-grip), body.agents-folded .agents-pane .icon-btn,
 body.tasks-folded .tasks > :not(.pane-head, .tasks-grip), body.tasks-folded .tasks .icon-btn,
 body.cal-folded:not(.agenda-shut) #agenda-body > :not(.ag-head), body.cal-folded:not(.agenda-shut) .ag-nav,
 body.call-folded .callpane > :not(.pane-head, .call-lobby, .call-ctrls) { display: none; }
 body.mail-folded .mail-pane { flex: none; height: auto; min-height: 0; }
 /* the middle block folded: the one over it has its room, down to the one
-   under it, open (both its lines drag them) or folded too (then its own
-   line has nothing to drag) */
+   under it, open or folded too */
 body.mail-folded .list:has(> .mail-pane:not([hidden])) > #chats { flex: 1 1 0; }
-body.chats-folded .mail-pane > .pane-grip,
-body.mail-folded.agents-folded .mail-pane > .pane-grip,
-body.mail-folded .mail-pane:has(~ .agents-pane[hidden]) > .pane-grip,
-body.tasks-folded .tasks:not(:has(~ .music.open:not([hidden]))) > .tasks-grip { display: none; }
 body.agents-folded .agents-pane { flex: none; height: auto; min-height: 0; }
 /* the chats and the e-mails folded (or no e-mails): the agents fill it */
 body.chats-folded:not(.agents-folded) :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) { flex: 1; height: auto; max-height: none; }
-body.chats-folded :is(.mail-pane[hidden] ~ .agents-pane, .agents-pane:is(.mail-folded *)) > .pane-grip { display: none; }
 body.cal-folded:not(.agenda-shut) #agenda-body { flex: none; min-height: 0; }
 body.call-folded .callpane { flex: none; min-height: 0; }
 /* the right column's first block folded: the next one open fills it */
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.tasks-folded) .tasks { flex: 1; height: auto; max-height: none; }
-:is(body.cal-folded:not(.call-on), body.call-folded.call-on) .tasks > .tasks-grip { display: none; }
 body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on):not(.agenda-shut) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) { flex: 1; height: auto; max-height: none; }
-:is(body.cal-folded:not(.call-on), body.call-folded.call-on) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) > .pane-grip { display: none; }
 
 /* Claude Code's terminal (term.js) */
 .term-room { flex: 1; min-height: 0; contain: strict; background: var(--card); overflow: hidden; }

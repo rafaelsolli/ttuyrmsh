@@ -78,56 +78,142 @@
   }
 })();
 
-// A block of a side column: the line over it (`grip`) drags its height,
-// a double click makes it follow what the block holds (body.<name>-auto,
-// style.css) until the next drag. The blocks above give way down to their
-// least (style.css). Kept in localStorage, under `key`: the height, or
-// "auto". `above`: the block is the one over the line, and `prop` the most
-// it takes: it may need less.
-// `mid`: the grip is a middle block's; while that one is folded its two
-// lines move as one, so this one drags the block under it (`mid.box`...).
-function dragHeight(grip, box, prop, key, above, mid) {
-  const root = document.documentElement;
-  const own = { box, prop, key, above };
-  const line = () => (mid && foldedPanes.has(mid.pane) ? mid : own);
+// The blocks of a side column, from the top. `fill`: the first of them open
+// has what the others leave (style.css), so it has no height of its own.
+const COLUMNS = [
+  { of: ".list", fill: ["mail", "chats", "agents"], blocks: [
+    { name: "chats", id: "chats", from: ".list-head", prop: "--chats-h", key: "chatsHeight" },
+    { name: "mail", id: "mail-pane" },
+    { name: "agents", id: "agents-pane", prop: "--agents-h", key: "agentsHeight" },
+  ] },
+  { of: ".agenda", fill: ["call", "cal", "tasks", "music"], blocks: [
+    { name: "call", id: "callpane" },
+    { name: "cal", id: "agenda-body" },
+    { name: "tasks", id: "tasks", prop: "--tasks-h", key: "tasksHeight" },
+    { name: "music", id: "music", prop: "--music-h", key: "musicHeight" },
+  ] },
+];
+
+// The line at the top of a block (`grip`) drags, and nothing stops it but
+// the column's ends: the blocks it goes into shrink to their least, then
+// fold to their title, and dragged back they are as they were. Into a
+// folded one, dragged away from it, it opens. A double click makes the block
+// `prop` is of follow what it holds (body.<name>-auto, style.css) until the
+// next drag. Kept in localStorage, under `key`: the height, or "auto".
+// `mid`: the grip is a middle block's; while that one is folded a double
+// click is for the block under it (`mid.prop`...).
+function dragHeight(grip, box, prop, key, mid) {
+  const root = document.documentElement, body = document.body;
   // "--chats-h": chats-auto
-  const auto = (prop, on) => {
-    document.body.classList.toggle(prop.slice(2, -2) + "-auto", on);
-    if (on) fitBlocks();
-  };
+  const auto = (prop, on) => body.classList.toggle(prop.slice(2, -2) + "-auto", on);
   const kept = localStorage.getItem(key);
-  if (kept === "auto") auto(prop, true);
+  if (kept === "auto") auto(prop, true), fitBlocks();
   else if (kept) root.style.setProperty(prop, kept);
+
+  const setFold = (name, shut) => (name === "music" ? musicFold() : foldPane(name, shut));
+  // the column as it is, in CSS px
+  const read = (col) => {
+    const zoom = body.getBoundingClientRect().width / parseFloat(getComputedStyle(body).width) || 1;
+    const at = (n) => { const r = n.getBoundingClientRect(); return { top: r.top / zoom, bottom: r.bottom / zoom }; };
+    const side = document.querySelector("body > " + col.of);
+    const blocks = [];
+    for (const b of col.blocks) {
+      const node = document.getElementById(b.id), first = b.from ? side.querySelector(b.from) : node;
+      if (!node || !first.getClientRects().length) continue;
+      const shut = foldedPanes.has(b.name);
+      const tall = () => (node.getClientRects().length ? at(node).bottom : at(first).bottom) - at(first).top;
+      const look = (shut) => {
+        body.classList.toggle(b.name + "-folded", shut);
+        if (b.name === "music") node.classList.toggle("open", !shut);
+      };
+      const h = tall();
+      // folded for a look, or open: nothing is drawn meanwhile
+      look(true);
+      const head = tall();
+      look(false);
+      const off = b.from ? at(node).top - at(first).top : 0;
+      const least = off + (parseFloat(getComputedStyle(node).minHeight) || 0);
+      look(shut);
+      blocks.push({ ...b, node, shut, h, head, off, least, was: b.prop && root.style.getPropertyValue(b.prop) });
+    }
+    return { blocks, left: Math.max(0, at(side).bottom - at(blocks[0].from ? side.querySelector(blocks[0].from) : blocks[0].node).top - blocks.reduce((n, b) => n + b.h, 0)) };
+  };
+  const PAST = 40; // how far past its least a block folds, and into a folded one it opens
+  // the column with the line over block `n` moved by `d`
+  const moved = ({ blocks, left }, fill, n, d) => {
+    const now = blocks.map((b) => ({ ...b }));
+    const main = fill.find((f) => now.some((b) => b.name === f && !b.shut));
+    // the nearest first, but before it the one with no height of its own
+    const near = (side) => side.sort((a, b) => (b.name === main) - (a.name === main));
+    const over = near(now.slice(0, n).reverse()), under = near(now.slice(n));
+    const [grow, give] = d > 0 ? [over, under] : [under, over];
+    let to = grow.find((b) => !b.shut), want = Math.abs(d);
+    const opens = !to;
+    if (opens) {
+      if (want < PAST) return now;
+      to = grow[0];
+      want = Math.max(want, to.least - to.head);
+    }
+    let got = Math.min(want, left);
+    const open = give.filter((b) => !b.shut);
+    for (const b of open) {
+      const g = Math.min(want - got, Math.max(0, b.h - b.least));
+      b.h -= g;
+      got += g;
+    }
+    for (const b of open) {
+      if (want - got <= (opens ? 0 : PAST)) break;
+      got += b.h - b.head;
+      b.h = b.head;
+      b.shut = true;
+    }
+    if (opens) to.h = to.head;
+    if (got > 0) to.shut = false;
+    to.h += got;
+    return now;
+  };
   grip.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const { box, prop, key, above } = line();
-    const used = () => parseFloat(getComputedStyle(box).height) || 0; // CSS px, whatever the zoom
-    const y0 = e.clientY, start = used(), zoom = parseFloat(root.style.zoom) || 1;
-    let moved = false;
+    const col = COLUMNS.find((c) => grip.closest("body > " + c.of));
+    const y0 = e.clientY, zoom = parseFloat(root.style.zoom) || 1;
+    let from = null, n, last;
     const move = (ev) => {
-      if (!moved && Math.abs(ev.clientY - y0) < 3) return;
-      moved = true;
-      auto(prop, false);
-      root.style.setProperty(prop, Math.max(0, Math.round(start + ((above ? -1 : 1) * (y0 - ev.clientY)) / zoom)) + "px");
+      if (!from) {
+        if (Math.abs(ev.clientY - y0) < 3) return;
+        from = read(col);
+        n = from.blocks.findIndex((b) => b.node.contains(grip));
+        // the others stay as they are on screen
+        for (const b of from.blocks) if (b.prop) auto(b.prop, false);
+      }
+      last = moved(from, col.fill, n, (ev.clientY - y0) / zoom);
+      const main = col.fill.find((f) => last.some((b) => b.name === f && !b.shut));
+      for (const b of last) {
+        if (foldedPanes.has(b.name) !== b.shut) setFold(b.name, b.shut);
+        b.own = b.prop && !b.shut && b.name !== main;
+        if (b.own) root.style.setProperty(b.prop, Math.max(0, Math.round(b.h - b.off)) + "px");
+        else if (b.prop) root.style.setProperty(b.prop, b.was); // for when it opens
+      }
     };
     const up = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("lostpointercapture", up);
-      if (!moved) return;
-      // as it ended on screen, not where the mouse went
-      if (!above || box.scrollHeight > box.clientHeight + 1) root.style.setProperty(prop, Math.round(used()) + "px");
-      localStorage.setItem(key, root.style.getPropertyValue(prop));
+      for (const b of last || []) {
+        if (b.own) localStorage.setItem(b.key, root.style.getPropertyValue(b.prop));
+        else if (b.prop && localStorage.getItem(b.key) === "auto") auto(b.prop, true);
+      }
+      fitBlocks();
     };
     grip.addEventListener("pointermove", move);
     grip.addEventListener("lostpointercapture", up);
     grip.setPointerCapture(e.pointerId);
   });
   grip.addEventListener("dblclick", () => {
-    const { prop, key } = line();
-    root.style.removeProperty(prop);
-    auto(prop, true);
-    localStorage.setItem(key, "auto");
+    const to = mid && foldedPanes.has(mid.pane) ? mid : { prop, key };
+    root.style.removeProperty(to.prop);
+    auto(to.prop, true);
+    fitBlocks();
+    localStorage.setItem(to.key, "auto");
   });
 }
 
