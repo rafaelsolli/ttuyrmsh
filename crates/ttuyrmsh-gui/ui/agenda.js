@@ -1063,7 +1063,8 @@ function newMeeting(people = [], subject = "") {
           show_as: showAs.value, reminder: Number(remind.value), private: hidden.checked,
         } });
         close();
-        toast(without.length ? t("Event made; no address for {who}", { who: without.join(", ") }) : guests.picked.length ? t("Event made, invitations sent") : t("Event made"));
+        if (without.length) toast(t("Event made; no address for {who}", { who: without.join(", ") }));
+        noticeDone({ id: "made:" + a.getTime() + title.value.trim(), name: guests.picked.length ? t("Event made, invitations sent") : t("Event made"), prev: title.value.trim(), where: dateLabel(a.getTime()), icon: "calendar-blank", to: { event: a.getTime(), title: title.value.trim() } }); // notices.js
         loadAgenda(true);
       } catch (e) {
         ok.disabled = false;

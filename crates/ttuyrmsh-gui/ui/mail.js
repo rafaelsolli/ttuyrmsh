@@ -944,7 +944,7 @@ function mailFiles(m) {
 function openMailFile(f) {
   toast(t("Downloading {0}…", { 0: f.name }));
   invoke("mail_file", { id: f.id }).then(
-    (path) => toast(t("Saved to {0}", { 0: path })),
+    (path) => noticeDone({ id: "file:" + path, name: t("File downloaded"), prev: f.name, where: path, icon: "download-simple", to: { mailFile: { id: f.id, name: f.name } } }), // notices.js
     (e) => toast(t("Couldn't open it: {0}", { 0: e })),
   );
 }
@@ -1300,7 +1300,7 @@ async function mailFrameAsk(f, foot) {
   if (said.kind === "dir") return toast(t("✦ This chat's conversations with Claude run in {0}", { 0: said.note }));
   if (said.kind === "dirall") return toast(t("✦ Talkbacks without a folder of their own run in {0}", { 0: said.note }));
   if (said.kind === "new") return toast(t("✦ The next question starts a new conversation with Claude"));
-  const subject = (mailbox.open && mailbox.open.row.subject) || "";
+  const row = mailbox.open.row, subject = row.subject || "";
   frameBusy.add(f.id);
   frameWork.set(f.id, { start: Date.now(), steps: [] });
   mailPrivates.push(said.row);
@@ -1316,7 +1316,7 @@ async function mailFrameAsk(f, foot) {
   try {
     const rows = await invoke("mail_frame_answer", { id: f.id, text, transcript: mailTranscript(f), subject });
     if (mailFrameKey() === key) mailPrivates = rows || [];
-    else toast(t("✦ Claude answered about {0}", { 0: subject }));
+    noticeClaude(key, subject, t("answered you"), inMail(row)); // notices.js
   } catch (e) {
     toast(String(e) === "stopped" ? t("✦ Claude stopped") : `✦ ${e}`);
   }
@@ -1518,6 +1518,7 @@ function printMail() {
 async function mailMark(m, act, atMs) {
   const r = m.mail;
   const id = "mail:" + r.id;
+  const row = mailbox.open && mailbox.open.row;
   const said = { flag: t("Saved 🔖"), unflag: t("Removed from saved"), unread: t("Marked as unread"), delete: t("Deleted") }[act]
     || t("I'll remind you {0}", { 0: dateText(new Date(atMs), { weekday: "short", hour: HOUR, minute: "2-digit" }) });
   try {
@@ -1527,7 +1528,11 @@ async function mailMark(m, act, atMs) {
   } catch (e) {
     return toast(t("Couldn't save: {0}", { 0: e }));
   }
-  toast(said);
+  // saved, or with a reminder: in the bell (notices.js)
+  if ((act === "flag" || act === "remind") && row)
+    noticeDone({ id: (act === "flag" ? "saved:" : "remind:") + r.id, name: act === "flag" ? t("E-mail saved") : t("Reminder set"), say: act === "flag" ? "" : dateText(new Date(atMs), { weekday: "short", hour: HOUR, minute: "2-digit" }), prev: row.subject, where: t("E-mail"), icon: act === "flag" ? "bookmark-simple" : "alarm", to: inMail(row) });
+  else toast(said);
+  if (act === "unflag") dropNotice("saved:" + r.id);
   if (act === "flag" || act === "remind") (r.flagged = true), savedIds.add(id);
   if (act === "unflag") (r.flagged = false), (r.reminder_ms = null), savedIds.delete(id), remindIds.delete(id);
   if (act === "remind") (r.reminder_ms = atMs), remindIds.add(id);
@@ -2090,6 +2095,7 @@ function savedMailMenu(s, anchor) {
   const run = (act, atMs, done) => async () => {
     try {
       await invoke("mail_message_act", { id: s.id, act, atMs: atMs || null });
+      if (act === "unflag") dropNotice("saved:" + s.id); // notices.js
       toast(done);
     } catch (e) {
       toast(t("Couldn't: {0}", { 0: e }));

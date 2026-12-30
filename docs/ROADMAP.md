@@ -895,7 +895,12 @@ there when the other needs it. Checked items are done in the GUI.
       goes away once its thing is read, here or elsewhere, and a click on
       it opens that thing (Linux; Windows and macOS keep the cards).
       Each block's settings say where its own show: desktop and bell, only
-      the bell, or nowhere (the chats' are Teams' own). The
+      the bell, or nowhere (the chats' are Teams' own); Jira and GitHub
+      have a line per kind of news. Claude's answers and summaries come
+      here when you look elsewhere, and what you may want again (saved,
+      reminders, sent on, scheduled, events made, files) goes in as read,
+      instead of a toast; toasts stay for errors and for what leaves
+      nothing to go back to (copied, renamed…). The
       dock's count goes by our own Unity launcher signal: Tauri's names
       `ttuyrmsh.desktop`, whatever file opened the app
 - [x] The chat list and the calendar go up to the window's top (the search,

@@ -37,6 +37,7 @@ async function loadFeed() {
     feed.items = got.items;
     feed.seen = Math.max(feed.seen, got.seen_ms);
     feed.error = null;
+    noticeInvites(feed.items); // notices.js
   } catch (e) {
     feed.error = String(e);
   }

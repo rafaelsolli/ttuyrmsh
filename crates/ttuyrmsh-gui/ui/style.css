@@ -1002,6 +1002,9 @@ body.split-drag, body.split-drag * { cursor: col-resize !important; -webkit-user
 /* ---- Activity, under the bell by your picture ---- */
 .bell-btn { position: relative; }
 .bell-btn.on { color: var(--brand); }
+.bell-btn.took .ico { transform-origin: 50% 10%; animation: bell-took .7s ease; }
+@keyframes bell-took { 20% { transform: rotate(16deg); } 40% { transform: rotate(-13deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+@media (prefers-reduced-motion: reduce) { .bell-btn.took .ico { animation: none; } }
 .btn-n {
   position: absolute; left: 17px; top: -1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
   background: #c4314b; color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center;

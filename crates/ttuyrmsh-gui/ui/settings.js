@@ -625,15 +625,10 @@ const SECTION_BODY = {
           if (callOn) callSend(on ? "light on" : "light off");
         })] : [])),
     fromOutlook(outlookAgendaGroups),
-    noticeGroup([["meeting", t("Meeting reminders"), t("At the reminder time Outlook has for each meeting")]]),
+    noticeGroup([["meeting", t("Meeting reminders"), t("At the reminder time Outlook has for each meeting")],
+      ["invite", t("Invitations, changes and cancellations"), t("They come by e-mail too")]]),
   ],
-  tasks: () => [
-    ...workSettings(), // work.js
-    noticeGroup([
-      ["taskNew", t("A task new in a list")],
-      ["taskChanged", t("A task that changed status"), t("Pull requests: when the next step is yours, or they are merged or closed")],
-    ]),
-  ],
+  tasks: () => workSettings(), // work.js
   music: () => musicSettings(), // music.js
   // Claude: how it answers (an API key, or the claude program's login);
   // its features once it can
@@ -659,6 +654,7 @@ const SECTION_BODY = {
         ...(can ? [noticeGroup([
           ["agentWaits", t("A session waiting for you"), t("It asks permission, or has a question")],
           ["agentDone", t("A session that finished")],
+          ["claudeAnswer", t("An answer or a summary by Claude"), t("When you aren't looking at that chat or e-mail")],
         ])] : []),
         ...(can && actionsOn() ? [actionsGroup()] : []), // actions.js
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents block.")))] : []),
@@ -953,8 +949,8 @@ function setTeams(key, on) {
 // one kind's notifications, a choice of three; as setTeams, put back if Teams refuses
 const NOTICE_LEVELS = () => [["banner", t("On the desktop and in the bell")], ["feed", t("Only in the bell")], ["off", t("Turned off")]];
 // a block's notifications: [[what (notices.js), label, hint?]]
-function noticeGroup(rows) {
-  return group(t("Notifications"), null, ...rows.map(([source, label, hint]) => pickRow(label, hint, NOTICE_LEVELS(), noticeLevel(source), (v) => {
+function noticeGroup(rows, title = t("Notifications")) {
+  return group(title, null, ...rows.map(([source, label, hint]) => pickRow(label, hint, NOTICE_LEVELS(), noticeLevel(source), (v) => {
     PREF.set("notice:" + source, v);
     sendNotifyPrefs();
     countBell();

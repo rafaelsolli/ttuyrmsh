@@ -1692,6 +1692,7 @@ async function unsave(s, li) {
   quickRows();
   try {
     await invoke("save", { conv: s.conv, id: s.id, save: false });
+    dropNotice("saved:" + s.id);
     toast(t("Removed from saved"));
   } catch (e) {
     unsaving.delete(s.id);
@@ -2040,7 +2041,8 @@ async function summarize(c, span, label) {
   toast(t("✦ Claude is summarizing {0}…", { 0: label }));
   try {
     const p = await invoke("summarize", { conv: c.id, span });
-    if (current !== c) return toast(t("✦ The summary of {0} is ready", { 0: c.title }));
+    noticeClaude(c.id, c.title, t("finished the summary"), inChat(c)); // notices.js
+    if (current !== c) return;
     privates.push(p);
     drawPrivates();
     markClaude(c);
@@ -2397,11 +2399,11 @@ async function frameAsk(f, foot) {
   }, 700);
   try {
     const rows = await invoke("frame_answer", { id: f.id, text });
+    noticeClaude(c.id, c.title, t("answered you"), inChat(c)); // notices.js
     if (current === c) privates = rows;
     else {
       c.claude = rows.some((p) => p.role === "draft") ? 2 : 1;
       drawChats();
-      toast(t("✦ Claude answered about {0}", { 0: c.title }));
     }
   } catch (e) {
     toast(String(e) === "stopped" ? t("✦ Claude stopped") : `✦ ${e}`);
@@ -3924,15 +3926,17 @@ function messageMenu(m, anchor) {
   if (m.mail) return mailMessageMenu(m, anchor);
   // deleted: what it said, nothing else to do with it
   if (m.deleted) return showMenu([{ icon: "clock", label: t("Edit history"), act: () => historyDialog(m) }], anchor);
-  const id = String(m.id), conv = current.id;
+  const id = String(m.id), conv = current.id, at = current;
   const saved = savedIds.has(id), pinned = info.pinned.has(id);
   const items = [
     m.mine && { icon: "quotes", label: t("Reply with quote"), hint: "Q", act: () => setContext("reply", m) },
     { icon: "arrow-bend-up-right", label: t("Forward"), hint: "F", act: () => forwardDialog(m) },
     { icon: "link-simple", label: t("Copy link"), act: () => copy(msgLink(conv, id)) },
-    { icon: saved ? "bookmark-simple-fill" : "bookmark-simple", label: saved ? t("Remove from saved") : t("Save this message"), hint: "S", act: () => act(saved ? t("Removed from saved") : t("Saved 🔖"), "save", { conv, id, save: !saved }, () => {
+    { icon: saved ? "bookmark-simple-fill" : "bookmark-simple", label: saved ? t("Remove from saved") : t("Save this message"), hint: "S", act: () => act(saved ? t("Removed from saved") : null, "save", { conv, id, save: !saved }, () => {
       saved ? savedIds.delete(id) : savedIds.add(id);
       saved ? unsaving.set(id, Date.now()) : unsaving.delete(id);
+      if (saved) dropNotice("saved:" + id);
+      else noticeDone({ id: "saved:" + id, name: t("Message saved"), prev: noticeText(m), where: at.title, icon: "bookmark-simple", to: inChat(at, m) }); // notices.js
       redrawMsg(m);
       quickRows();
       if (side === "saved") loadSaved();
@@ -3982,7 +3986,9 @@ function countReminders() {
 }
 
 function remindItems(m) {
-  return remindTimes((ms) => act(t("I'll remind you {0}", { 0: dateText(new Date(ms), { weekday: "short", hour: HOUR, minute: "2-digit" }) }), "remind", { conv: current.id, id: String(m.id), atMs: ms }, () => {
+  const c = current;
+  return remindTimes((ms) => act(null, "remind", { conv: c.id, id: String(m.id), atMs: ms }, () => {
+    noticeDone({ id: "remind:" + m.id, name: t("Reminder set"), say: dateText(new Date(ms), { weekday: "short", hour: HOUR, minute: "2-digit" }), prev: noticeText(m), where: c.title, icon: "alarm", to: inChat(c, m) }); // notices.js
     remindersOpen++;
     remindIds.add(String(m.id));
     redrawMsg(m);
@@ -4006,11 +4012,12 @@ function remindTimes(set) {
 }
 
 // runs a command, says how it went
+// (`done` null: `after` says it)
 async function act(done, cmd, args, after) {
   try {
     await invoke(cmd, args);
     if (after) after();
-    toast(done);
+    if (done) toast(done);
   } catch (e) {
     toast(t("Couldn't do it: {0}", { 0: e }));
   }
@@ -4075,7 +4082,7 @@ function openFile(f) {
   if (!f.url) return toast(t("No link to this file"));
   toast(t("Downloading {0}…", { 0: f.name }));
   invoke("open_file", { url: f.url, name: f.name }).then(
-    (path) => toast(t("Saved to {0}", { 0: path })),
+    (path) => noticeDone({ id: "file:" + path, name: t("File downloaded"), prev: f.name, where: path, icon: "download-simple", to: { file: { url: f.url, name: f.name } } }), // notices.js
     (e) => toast(t("Couldn't open it: {0}", { 0: e })),
   );
 }
@@ -4539,13 +4546,15 @@ function forwardDialog(m) {
       setTimeout(() => input.focus(), 0);
       return;
     }
-    const conv = current.id;
+    const conv = current.id, from = current;
     ok = buttons(card, close, t("Forward"), async () => {
       try {
         const targets = [];
         for (const p of picked) targets.push(p.chat ? p.chat.id : (await invoke("chat_with", { mri: p.person.mri }))[0]);
         await invoke("forward", { conv, id: String(m.id), targets, comment: note.value.trim() || null });
-        toast(targets.length > 1 ? t("Forwarded to {0} chats", { 0: targets.length }) : t("Forwarded to 1 chat"));
+        // back to where it went, when that is one chat
+        const to = targets.length === 1 ? { at: targets[0], title: picked[0].chat ? picked[0].chat.title : picked[0].person.name, kind: picked[0].chat ? picked[0].chat.kind : "one" } : inChat(from, m);
+        noticeDone({ id: "forward:" + m.id, name: targets.length > 1 ? t("Forwarded to {0} chats", { 0: targets.length }) : t("Forwarded to 1 chat"), prev: noticeText(m), where: to.title, icon: "arrow-bend-up-right", to }); // notices.js
       } catch (e) {
         toast(t("Couldn't forward: {0}", { 0: e }));
       }
@@ -5979,7 +5988,7 @@ async function sendNow(atMs) {
   if (atMs) {
     try {
       await invoke("send", { conv: chat.id, html: raw, people, cmid, reply, attachments: [...images, ...files], atMs });
-      toast(t("Scheduled for {0}", { 0: dateText(new Date(atMs), { weekday: "short", hour: HOUR, minute: "2-digit" }) }));
+      noticeDone({ id: "scheduled:" + cmid, name: t("Scheduled for {0}", { 0: dateText(new Date(atMs), { weekday: "short", hour: HOUR, minute: "2-digit" }) }), prev: plainOf(raw).slice(0, 120), where: chat.title, icon: "clock", to: inChat(chat) }); // notices.js
       loadScheduled();
     } catch (e) {
       toast(t("Couldn't schedule: {0}", { 0: e }));

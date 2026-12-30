@@ -8,11 +8,11 @@
 
 const NOTICES_KEPT = 60;
 const NOTICE_FOR = 7 * 864e5; // older ones leave the list, read or not
-// [{ id, card, kind: "agent" | "event" | "task", at, name, say, prev, where, icon, to, waits, read }]
+// [{ id, card, kind: "agent" | "event" | "task" | "claude" | "done", at, name, say, prev, where, icon, to, waits, read }]
 let notices = JSON.parse(localStorage.getItem("notices") || "[]");
 
 function keepNotices() {
-  notices = notices.filter((n) => Date.now() - n.at < NOTICE_FOR).sort((a, b) => b.at - a.at).slice(0, NOTICES_KEPT);
+  notices = notices.filter((n) => Date.now() - n.at < NOTICE_FOR).sort((a, b) => b.at - a.at).filter((n, i) => i < NOTICES_KEPT || !n.read);
   localStorage.setItem("notices", JSON.stringify(notices));
 }
 
@@ -36,10 +36,40 @@ function readNotices(which) {
 // card and the bell), "feed" (only the bell) or "off". Chats have Teams' own.
 const NOTICE_FIRST = {
   meeting: () => (PREF.get("notifyMeetings", "1") === "1" ? "banner" : "off"), // the switch it was before
+  invite: () => "feed", // it comes by e-mail too
   mail: () => (PREF.get("notify", "all") === "all" ? "banner" : "feed"), // it followed the chats'
 };
 const noticeLevel = (source) => PREF.get("notice:" + source, NOTICE_FIRST[source] ? NOTICE_FIRST[source]() : "banner");
 const noticesOn = () => notices.filter((n) => noticeLevel(n.source) !== "off");
+
+// What you did yourself and may want again (saved, sent on, downloaded):
+// in the list with no count and no card; the bell moves to say it is there
+function noticeDone(n) {
+  addNotice({ kind: "done", read: true, ...n });
+  const b = $("bell");
+  b.classList.remove("took");
+  void b.offsetWidth; // the movement again, from its start
+  b.classList.add("took");
+}
+function dropNotice(id) {
+  notices = notices.filter((n) => n.id !== id);
+  keepNotices();
+  countBell();
+}
+
+// Claude answered, or finished a summary, while you looked elsewhere.
+// `at`: the chat's id, or "mail:<conversation>"
+const claudeInSight = (at) => document.hasFocus() && !panel && (at.startsWith("mail:") ? mailFrameKey() === at : !!current && current.id === at);
+function noticeClaude(at, title, say, to) {
+  if (claudeInSight(at) || noticeLevel("claudeAnswer") === "off") return;
+  addNotice({ id: "claude:" + at, kind: "claude", source: "claudeAnswer", name: "Claude", say, where: title, icon: "sparkle", to: { at, title, ...to } });
+  if (noticeLevel("claudeAnswer") === "banner") noticeCard("claude:" + at, "Claude", say + " · " + title);
+}
+// a message in a line: its text, else its file's name
+const noticeText = (m) => textOf(m).replace(/\s+/g, " ").slice(0, 120) || (m.files && m.files[0] ? m.files[0].name : "");
+// where a chat's message, or an e-mail's, is: for a line to go back to it
+const inChat = (c, m) => ({ at: c.id, title: c.title, kind: c.kind, msg: m && m.id });
+const inMail = (r) => ({ at: "mail:" + r.conversation, title: r.subject, people: r.people, emails: r.emails });
 
 const noticeCard = (key, title, text) => invoke("notice_card", { key, title, text }).catch(() => {});
 
@@ -99,6 +129,25 @@ function noticeAgents(rows) {
   }
 }
 
+// what an open pull request waits for (github.rs's words), when that is up to you
+const prAsks = (r) => {
+  if (r.kind !== "pr" || !r.yours) return null;
+  if (r.status === "your review requested") return "ghReview";
+  if (/changes requested|review comments/.test(r.status)) return "ghAsked";
+  if (/failing|conflicts/.test(r.status)) return "ghBroken";
+  return "ghReady";
+};
+// which setting a row new in its list goes by: asked to review is what brings it there
+const taskIsNew = (l, r) => (l.source === "jira" ? "jiraNew" : prAsks(r) === "ghReview" ? "ghReview" : "ghNew");
+// ...and one that changed; null: no news
+function taskNews(l, o, r) {
+  if (o.status === r.status && o.state === r.state) return null;
+  if (l.source === "jira") return "jiraChanged";
+  const over = (x) => x.state === "merged" || x.state === "closed";
+  if (over(r) || over(o)) return o.state !== r.state ? "ghDone" : null;
+  return o.status === "open" ? null : prAsks(r); // a bare "open": what it waited for could not be read
+}
+
 // a list read again (work.js): what is new in it, and what changed that asks
 // for you. `fresh`: since the last read, not since the app was last open
 function noticeWork(l, had, rows, fresh) {
@@ -108,15 +157,10 @@ function noticeWork(l, had, rows, fresh) {
   const news = [];
   for (const r of rows) {
     const o = old.get(r.key);
-    let say = "";
-    if (!o) {
-      // a full list: an old one that moved up is not new
-      if (had.length < 50) say = t("is new in the list");
-    } else if (l.source === "jira" || r.kind !== "pr" || o.state !== r.state) {
-      if (o.status !== r.status) say = t("is now: {0}", { 0: l.source === "jira" ? r.status : t(r.status) });
-    } else if (r.yours && o.status !== r.status && o.status !== "open") say = t("is now: {0}", { 0: t(r.status) }); // a bare "open": what it waits for could not be read
-    const source = o ? "taskChanged" : "taskNew";
-    if (!say || noticeLevel(source) === "off") continue;
+    // a full list: an old one that moved up is not new
+    const source = o ? taskNews(l, o, r) : had.length < 50 ? taskIsNew(l, r) : null;
+    if (!source || noticeLevel(source) === "off") continue;
+    const say = /New$/.test(source) ? t("is new in the list") : t("is now: {0}", { 0: l.source === "jira" ? r.status : t(r.status) });
     const read = document.hasFocus() && panel === "work" && !!workOpen && workOpen.row.key === r.key;
     const key = r.key.replace(/^[^/#]+\//, "");
     addNotice({ id: "task:" + r.key, card: "work:" + l.id, kind: "task", source, name: key, say, prev: r.title, where: l.name, icon: l.source === "jira" ? "kanban" : "github-logo", to: r.key, list: l.id, read });
@@ -133,6 +177,7 @@ function noticeWork(l, had, rows, fresh) {
 // what is on screen now is read (app.js's tellViewing, work.js)
 function noticesSeen() {
   if (!document.hasFocus()) return;
+  readNotices((n) => n.kind === "claude" && claudeInSight(n.to.at));
   if (panel === "work" && workOpen) readNotices((n) => n.kind === "task" && n.to === workOpen.row.key);
   if (panel !== "term" || !termOn) return;
   const r = agentRows.find((x) => x.term && x.term === termOn.id);
@@ -151,6 +196,7 @@ function bellItems() {
   for (const r of mailNew()) items.push({ key: "mail:" + r.conversation, at: r.ms, unread: true, counts: true, mail: r });
   for (const n of noticesOn()) items.push({ key: n.id, at: n.at, unread: !n.read, counts: !n.read, notice: n });
   for (const a of feed.items || []) {
+    if (a.kind === "meeting" && noticeLevel("invite") === "off") continue;
     const unread = feedUnread(a);
     // a reaction or an invitation counts until you look at the list
     items.push({ key: feedKey(a), at: a.at_ms, unread, counts: unread && a.at_ms > feed.seen && !inNewChat(a), feed: a });
@@ -173,7 +219,7 @@ function countBell() {
   bellTold = n;
   // read since: their cards go. A muted chat has one too, for an @ to you
   const now = new Set([...chats.filter((c) => c.unread).map((c) => c.id), ...(noticeLevel("mail") === "off" ? [] : mailUnread()).map((r) => "mail:" + r.conversation), ...noticesOn().filter((x) => !x.read).map((x) => x.card)]);
-  if (items.some((i) => i.feed && i.counts)) now.add(FEED_CARD);
+  for (const i of items) if (i.feed && i.counts) now.add(feedCard(i.feed));
   const gone = [...cardsOf].filter((k) => !now.has(k));
   cardsOf = now;
   if (gone.length) invoke("notice_close", { keys: gone }).catch(() => {});
@@ -181,6 +227,17 @@ function countBell() {
   if (!$("activity").hidden && drawn !== bellDrawn) drawFeed(items);
 }
 const FEED_CARD = "48:notifications"; // the reactions' card (alerts.rs)
+const feedCard = (a) => (a.kind === "meeting" ? "invite:" + a.id : FEED_CARD);
+
+// the Activity read again (activity.js): an invitation, or a change to a
+// meeting, that came since the last time has its card when you want one
+let invitesTo = null; // the newest seen; null: not read yet
+function noticeInvites(list) {
+  const from = invitesTo;
+  invitesTo = Math.max(from || 0, ...list.map((a) => a.at_ms));
+  if (from === null || noticeLevel("invite") !== "banner") return;
+  for (const a of list) if (a.kind === "meeting" && a.at_ms > from && feedUnread(a)) noticeCard(feedCard(a), a.preview, `${a.name} ${feedText(a)}`);
+}
 const bellSays = (items) => items.map((i) => i.key + i.at + i.unread).join();
 
 // the reminders of meetings under way are no longer news
@@ -251,12 +308,29 @@ async function openBellItem(i) {
     const r = agentRows.find((x) => x.id === n.to);
     return r ? agentOpen(r) : toast(t("This session is no longer open"));
   }
+  if (n.kind === "claude" || n.kind === "done") return openAgain(n.to);
   const row = ((workRows.get(n.list) || {}).rows || []).find((r) => r.key === n.to);
   return row ? openWorkItem(n.list, row) : toast(t("No longer in the list"));
 }
 
+// what a line of Claude's or yours is about: a file, an event, an e-mail or
+// a chat, at its message
+async function openAgain(to) {
+  if (to.file) return openFile(to.file);
+  if (to.mailFile) return openMailFile(to.mailFile);
+  if (to.event) return showEvent({ start_ms: to.event, preview: to.title });
+  if (to.at.startsWith("mail:")) {
+    const row = { conversation: to.at.slice(5), subject: to.title, people: to.people, emails: to.emails, unread: 0, count: 1 };
+    return openThread(row, null);
+  }
+  await openById(to.at, to.title, to.kind || "group");
+  if (to.msg) await jumpTo(Number(to.msg));
+}
+
 // a click on a desktop card: the window came forward (main.rs), on this
 async function openCard(key) {
+  const invite = (feed.items || []).find((a) => a.kind === "meeting" && feedCard(a) === key);
+  if (invite) return openActivity(invite);
   const about = bellItems().filter((i) => (i.notice ? i.unread && i.notice.card === key : !i.feed && i.key === key));
   if (about.length === 1) return openBellItem(about[0]);
   document.querySelector(".settings-page")?.remove();

@@ -479,11 +479,23 @@ function workSettings() {
     jira.replaceChildren(group(t("Jira"), t("Lists of issues from a JQL filter. One account per site and e-mail, each with an API token."),
       ...(acc.jira.length ? [jl, featureToggle("jira", t("Show Jira lists"), null, draw)] : [el("p", "hint", t("No Jira account yet."))]),
       ...(acc.jira.length && featureOn("jira") ? [addButton(t("New Jira list"), () => workListDialog("jira"))] : []),
-      addButton(t("Add a Jira account"), () => addJiraAccount(draw))));
+      addButton(t("Add a Jira account"), () => addJiraAccount(draw))),
+      ...(acc.jira.length && featureOn("jira") ? [noticeGroup([ // settings.js
+        ["jiraNew", t("An issue new in a list")],
+        ["jiraChanged", t("An issue that changed status")],
+      ], t("Jira notifications"))] : []));
     github.replaceChildren(group(t("GitHub"), t("Lists of issues and pull requests from a filter. One token per account (the company's, your own…); without one, the gh program's login, if there is one."),
       ...(acc.github.length ? [gl, featureToggle("github", t("Show GitHub lists"), null, draw)] : [el("p", "hint", t("No GitHub account yet."))]),
       ...(acc.github.length && featureOn("github") ? [addButton(t("New GitHub list"), () => workListDialog("github"))] : []),
-      addButton(t("Add a GitHub account"), () => addGithubAccount(draw))));
+      addButton(t("Add a GitHub account"), () => addGithubAccount(draw))),
+      ...(acc.github.length && featureOn("github") ? [noticeGroup([
+        ["ghReview", t("Your review is asked for")],
+        ["ghAsked", t("Changes asked for, or comments, on your pull request")],
+        ["ghBroken", t("Checks failing, or conflicts, on your pull request")],
+        ["ghReady", t("Your pull request approved, or ready to merge")],
+        ["ghDone", t("Merged, closed or reopened"), t("While the list still shows it: one of only open ones drops it")],
+        ["ghNew", t("Another issue or pull request new in a list")],
+      ], t("GitHub notifications"))] : []));
   };
   jira.appendChild(el("p", "hint", t("Loading…")));
   draw();
