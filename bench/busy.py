@@ -173,7 +173,7 @@ def memory(pid):
 
 def inside(a, d):
     """In the GNOME of its own: the app, and what it says."""
-    shell = subprocess.Popen(["gnome-shell", "--headless", "--virtual-monitor", "1500x900", "--wayland-display", "wayland-busy"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    shell = subprocess.Popen(["gnome-shell", "--headless", "--virtual-monitor", a.screen, "--wayland-display", "wayland-busy"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sock = os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-busy")
     for _ in range(100):
         if os.path.exists(sock):
@@ -186,7 +186,7 @@ def inside(a, d):
     signal.alarm(a.ms * 7 // 1000 + 45)
     at = None
     log = []
-    print(f"{'':20} {'message box ms':>18} {'terminal ms':>18} {'page':>6} {'app':>6} {'MB':>5}   (middle, 95th, worst)", flush=True)
+    print(f"{'':20} {'message box ms':>18} {'terminal ms':>18} {'page':>6} {'app':>6} {'MB':>5} {'gnome':>6}   (middle, 95th, worst)", flush=True)
     try:
         for l in p.stderr:
             log.append(l)
@@ -195,11 +195,11 @@ def inside(a, d):
                 continue
             w = m[1]
             if w.endswith(" start"):
-                at = (time.time(), *used(p.pid))
+                at = (time.time(), *used(p.pid), sum(used(shell.pid)))
             elif " end | " in w:
                 name, box, term = w.split(" | ")
                 t, page, app = time.time() - at[0], *used(p.pid)
-                print(f"{name[:-4]:20} {box:>18} {term:>18} {(page - at[1]) / t * 100:5.0f}% {(app - at[2]) / t * 100:5.0f}% {memory(p.pid):5}", flush=True)
+                print(f"{name[:-4]:20} {box:>18} {term:>18} {(page - at[1]) / t * 100:5.0f}% {(app - at[2]) / t * 100:5.0f}% {memory(p.pid):5} {(sum(used(shell.pid)) - at[3]) / t * 100:5.0f}%", flush=True)
             elif w == "builds on":
                 open(os.environ["BUSY_FLAG"], "w").close()
             elif w == "done":
@@ -228,6 +228,8 @@ def main():
     ap.add_argument("--builds", type=int, default=4, help="how many processes an agent's build has")
     ap.add_argument("--ms", type=int, default=4000, help="how long to type in each place")
     ap.add_argument("--env", action="append", default=[], help="NAME=value for the app")
+    ap.add_argument("--screen", default="1500x900", help="the made-up screen, all of it the window's when it is another")
+    ap.add_argument("--gpu", action="store_true", help="GNOME and the app draw with the real GPU, not the processor")
     ap.add_argument("--nice", type=int, default=0, help="the agents, and what they run, give way by this much")
     ap.add_argument("--inside", help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -250,10 +252,14 @@ def main():
                    TTUYRMSH_CLAUDE=f"{d}/bin/claude", TTUYRMSH_CALL_EXE=f"{d}/bin/ttuyrmsh", TTUYRMSH_GUI_OFFLINE="1", TTUYRMSH_GUI_NO_NOTIFY="1", TTUYRMSH_GUI_NO_BACKFILL="1", TTUYRMSH_GUI_NO_MAIL="1",
                    TTUYRMSH_GUI_TERM_RUN=f'exec nice -n {a.nice} "{sys.executable}" -I "{me}" --agent', BUSY_FLAG=f"{d}/builds", BUSY_BUILDS=str(a.builds),
                    FAKECALL_CAMERAS="9", FAKECALL_SCREEN="1", FAKECALL_CROWD="30", FAKECALL_ROSTER="1", LIBGL_ALWAYS_SOFTWARE="1", HTTPS_PROXY="http://127.0.0.1:9")
+        if a.screen != ap.get_default("screen"):
+            env["TTUYRMSH_GUI_SIZE"] = a.screen
+        if a.gpu:
+            del env["LIBGL_ALWAYS_SOFTWARE"]
         env.update(e.split("=", 1) for e in a.env)
         if os.path.exists(a.demo):
             subprocess.run([a.demo, d], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-        subprocess.run(["taskset", "-c", a.cpus, "dbus-run-session", "--", sys.executable, "-I", me, "--inside", d, "--ms", str(a.ms)], env=env, stderr=subprocess.DEVNULL, timeout=a.ms * 8 // 1000 + 70)
+        subprocess.run(["taskset", "-c", a.cpus, "dbus-run-session", "--", sys.executable, "-I", me, "--inside", d, "--ms", str(a.ms), "--screen", a.screen], env=env, stderr=subprocess.DEVNULL, timeout=a.ms * 8 // 1000 + 70)
     finally:
         # the portal mounts a folder of its own there
         subprocess.run(["fusermount3", "-uz", f"{d}/run/doc"], stderr=subprocess.DEVNULL)

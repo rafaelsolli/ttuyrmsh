@@ -1309,10 +1309,12 @@ body.compact .chat .avatar { width: 28px; height: 28px; }
 /* who is typing: three dots */
 .typing { display: flex; align-items: center; gap: 6px; }
 .typing .dots { display: inline-flex; gap: 2px; }
-.typing .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--fg2); animation: bob 1.2s infinite ease-in-out; }
-.typing .dots i:nth-child(2) { animation-delay: .15s; }
-.typing .dots i:nth-child(3) { animation-delay: .3s; }
-@keyframes bob { 0%, 60%, 100% { transform: translateY(0); opacity: .5; } 30% { transform: translateY(-3px); opacity: 1; } }
+.typing .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--fg2); animation: bob 1.2s infinite steps(4); }
+.typing .dots i:nth-child(2) { animation-delay: -.9s; }
+.typing .dots i:nth-child(3) { animation-delay: -.6s; }
+/* what moves without end moves in steps: a smooth one, however small, has the
+   window drawn 60 times a second (bench/README.md); the dots on one beat */
+@keyframes bob { from { transform: translateY(-3px); opacity: 1; } to { transform: translateY(0); opacity: .5; } }
 
 /* the people button with how many */
 .people-btn { display: inline-flex; align-items: center; gap: 4px; width: auto; padding: 0 8px; font-size: 13px; }
@@ -1440,9 +1442,9 @@ body.frame-drag, body.frame-drag * { cursor: ns-resize !important; -webkit-user-
 .fw-tool { flex: none; font-weight: 600; }
 .fw-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: monospace; font-size: 11.5px; }
 .fl.wait .dots { display: inline-flex; gap: 2px; }
-.fl.wait .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--ai); animation: bob 1.2s infinite ease-in-out; }
-.fl.wait .dots i:nth-child(2) { animation-delay: .15s; }
-.fl.wait .dots i:nth-child(3) { animation-delay: .3s; }
+.fl.wait .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--ai); animation: bob 1.2s infinite steps(4); }
+.fl.wait .dots i:nth-child(2) { animation-delay: -.9s; }
+.fl.wait .dots i:nth-child(3) { animation-delay: -.6s; }
 .ff-box { display: flex; align-items: flex-end; gap: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px 2px 12px; }
 .ff-box:focus-within { border-color: var(--ai); }
 .ff-box textarea { flex: 1; border: 0; outline: 0; resize: none; font: inherit; line-height: 20px; padding: 6px 0; background: none; color: var(--fg); max-height: 140px; }
@@ -2084,9 +2086,9 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 /* Tasks' refresh: a ring that empties until the next read; turning while one runs */
 #tasks-refresh { position: relative; }
 #tasks-refresh .ring { position: absolute; inset: 2px; width: 28px; height: 28px; transform: rotate(-90deg); pointer-events: none; }
-#tasks-refresh .ring circle { fill: none; stroke: var(--brand, #7f85f5); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 87.97; stroke-dashoffset: calc(87.97 * (1 - var(--left, 0))); transition: stroke-dashoffset 1s linear; }
+#tasks-refresh .ring circle { fill: none; stroke: var(--brand, #7f85f5); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 87.97; stroke-dashoffset: calc(87.97 * (1 - var(--left, 0))); }
 #tasks-refresh.by-hand .ring { display: none; }
-#tasks-refresh.busy .ico { animation: work-turn 1s linear infinite; }
+#tasks-refresh.busy .ico { animation: work-turn 1s steps(8) infinite; }
 @keyframes work-turn { to { transform: rotate(360deg); } }
 
 /* ---- an issue or pull request, in the conversation's place ---- */

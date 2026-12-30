@@ -267,3 +267,15 @@ threads wait 0.1-0.2 s of each second. What agents run is now in the idle
 class (SCHED_IDLE, `giveway.rs`). `--builds 8` on four slow cores, two runs
 of each, middle time of a key with everything on: in the terminal from
 356-560 ms to 33-37, in the message box from 33-39 to 7-10.
+
+What moves without end (same day, `--gpu --screen 2560x1080`: GNOME and the
+app on the real GPU, the window as wide as a wide screen). A smooth CSS
+animation of a few pixels has the window drawn 60 times a second: 7-12% of a
+core in the page, 4-6% in the app, some more in GNOME. The ring around Tasks'
+refresh did it always: a 1 s transition, set again each second. In steps, or
+with no transition: 1-2%, 1%. A page's own `<style>` is refused here (CSP):
+`insertRule` on a sheet that is there, and read the computed style back.
+
+WebKit's GPU compositing stays off: at that size, two runs of each, typing and
+the page's processor came out alike with it, the app's higher in a call
+(17% against 11%), and 60-75 MB more.

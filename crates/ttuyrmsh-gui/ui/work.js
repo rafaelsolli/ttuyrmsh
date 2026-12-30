@@ -175,7 +175,7 @@ function drawWorkRing() {
   const b = $("tasks-refresh");
   const soon = workSoonest();
   const left = soon ? Math.max(0, soon.next - Date.now()) / soon.every : 0;
-  b.style.setProperty("--left", left.toFixed(4));
+  b.style.setProperty("--left", left.toFixed(2)); // a pixel of it
   b.classList.toggle("busy", [...workRows.values()].some((v) => v.busy));
   b.classList.toggle("by-hand", !soon);
   b.title = soon ? t("Refresh now (next in {0})", { 0: Math.max(1, Math.ceil((soon.next - Date.now()) / 60e3)) + " min" }) : t("Refresh now");

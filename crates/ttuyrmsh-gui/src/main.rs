@@ -1217,10 +1217,13 @@ fn main() {
                     s.set_gtk_xft_dpi(96 << 10);
                 }
             }
+            // "2560x1080": for the measurements (bench/busy.py)
+            let size = std::env::var("TTUYRMSH_GUI_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))));
+            let (wide, high) = size.unwrap_or((1280.0, 820.0));
             WebviewWindowBuilder::new(a, "main", WebviewUrl::App(url.into()))
                 .title("ttuyrmsh")
                 .initialization_script(&first)
-                .inner_size(1280.0, 820.0)
+                .inner_size(wide, high)
                 .min_inner_size(720.0, 480.0)
                 // only the app's own pages; links go out through open_url
                 .on_navigation(|u| matches!(u.scheme(), "tauri") || u.host_str() == Some("tauri.localhost"))
