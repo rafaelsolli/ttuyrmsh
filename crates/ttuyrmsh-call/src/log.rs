@@ -115,7 +115,8 @@ fn shape(v: &Value, depth: usize) -> String {
     }
 }
 
-/// Each media line: kind, port 0 or not, direction, codecs. No addresses.
+/// Each media line: kind, port 0 or not, direction, codecs, and what Teams
+/// has it for (its label). No addresses.
 fn sdp_lines(sdp: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for line in sdp.lines().map(str::trim_end) {
@@ -131,6 +132,8 @@ fn sdp_lines(sdp: &str) -> String {
                         last.push_str(&format!(" {codec}"));
                     } else if a.starts_with("candidate:") {
                         last.push_str(" +candidate");
+                    } else if let Some(label) = a.strip_prefix("label:").filter(|l| plain(l)) {
+                        last.push_str(&format!(" [{label}]"));
                     }
                 }
                 None => {}
@@ -174,7 +177,7 @@ mod tests {
 
     #[test]
     fn an_sdp_keeps_lines_and_codecs_only() {
-        let s = sdp_lines("v=0\r\no=- 1 2 IN IP4 10.0.0.7\r\nm=audio 9 X 111\r\nc=IN IP4 10.0.0.7\r\na=rtpmap:111 opus/48000/2\r\na=sendrecv\r\na=candidate:1 1 udp 1 10.0.0.7 5 typ host\r\nm=video 0 X 102\r\na=inactive\r\n");
-        assert_eq!(s, "audio opus/48000/2 sendrecv +candidate | video off inactive");
+        let s = sdp_lines("v=0\r\no=- 1 2 IN IP4 10.0.0.7\r\nm=audio 9 X 111\r\nc=IN IP4 10.0.0.7\r\na=rtpmap:111 opus/48000/2\r\na=sendrecv\r\na=candidate:1 1 udp 1 10.0.0.7 5 typ host\r\nm=video 0 X 102\r\na=inactive\r\na=label:main-video\r\n");
+        assert_eq!(s, "audio opus/48000/2 sendrecv +candidate | video off inactive [main-video]");
     }
 }

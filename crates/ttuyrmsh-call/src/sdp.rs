@@ -949,6 +949,42 @@ fn with_h264_send_quality(fmtp: &str) -> String {
     with_fmtp_parameters(&with_full_hd_level(fmtp), &H264_SEND_START)
 }
 
+const SHARE_RECEIVE: [(&str, &str); 3] = [
+    ("max-fs", "8160"),
+    ("max-mbps", "135000"),
+    ("max-fps", "1500"),
+];
+
+/// The shared screens that come in, taken up to 1080p at 15 a second: with
+/// libwebrtc's own words Teams on a computer sends 720p at most. (As a later
+/// rusty-teams does.) An answer changes the level only where the two sides may
+/// differ (RFC 6184, 8.2.2).
+pub fn with_full_hd_screens(teams_sdp: &str, answer: bool) -> Result<String> {
+    let mut sdp = parse(teams_sdp)?;
+    for line in &mut sdp.media {
+        let screen = line.value("label") == Some(LineRole::ScreenShare.label());
+        if !screen || line.port == "0" || line.direction() != Some("recvonly") {
+            continue;
+        }
+        for attribute in line.attributes.iter_mut().filter(|a| a.name == "fmtp") {
+            let Some(value) = attribute
+                .value
+                .as_mut()
+                .filter(|v| v.contains(H264_PROFILE_LEVEL_ID))
+            else {
+                continue;
+            };
+            let limits = with_fmtp_parameters(value, &SHARE_RECEIVE);
+            *value = if answer && !value.contains("level-asymmetry-allowed=1") {
+                limits
+            } else {
+                with_full_hd_level(&limits)
+            };
+        }
+    }
+    Ok(write(&sdp))
+}
+
 /// Teams answers a level below the frame size its own `max-fs` and `max-mbps` allow, and the
 /// encoder stalls on every layer larger than that level. The explicit limits are what the peer
 /// can really receive. The level is never lowered, and an answer without both limits stays as it is.
@@ -1424,7 +1460,26 @@ fn folded_mids(carrier: &str, count: usize, taken: &[String]) -> Vec<String> {
 }
 
 pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
+    from_teams_offer_after(teams_sdp, None, &[])
+}
+
+/// The same, for an offer during a call. Teams writes a line it refuses with no
+/// mid and often no label: it is the one in that place in `before` (what was
+/// agreed last), and a shared screen's when `share_mids` has it.
+pub fn from_teams_offer_after(
+    teams_sdp: &str,
+    before: Option<&str>,
+    share_mids: &[String],
+) -> Result<RemoteOffer> {
     let teams = parse(teams_sdp)?;
+    let places: Vec<String> = match before {
+        Some(sdp) => parse(sdp)?
+            .media
+            .iter()
+            .map(|line| line.mid().unwrap_or_default().to_owned())
+            .collect(),
+        None => Vec::new(),
+    };
     let mut media = Vec::new();
     let mut lines = Vec::new();
     let mut taken: Vec<String> = teams
@@ -1433,8 +1488,22 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         .filter_map(|line| line.mid().map(str::to_owned))
         .collect();
     for source in &teams.media {
-        let role = role_of_teams_line(source);
-        let carrier = source.mid().unwrap_or_default().to_owned();
+        let carrier = match source.mid().filter(|mid| !mid.is_empty()) {
+            Some(mid) => mid.to_owned(),
+            None => places
+                .get(media.len())
+                .filter(|mid| !mid.is_empty() && !taken.contains(mid))
+                .cloned()
+                .unwrap_or_else(|| format!("line-{}", media.len())),
+        };
+        let role = if source.port == "0"
+            && source.value("label").is_none()
+            && share_mids.contains(&carrier)
+        {
+            LineRole::ScreenShare
+        } else {
+            role_of_teams_line(source)
+        };
         let folded = source
             .value("x-multi-stream")
             .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
@@ -1497,6 +1566,12 @@ fn transport_from_teams(source: &Media, session: &Session) -> Vec<Attribute> {
         .collect()
 }
 
+/// A line Teams refuses (port 0) stays refused: offered to libwebrtc as a live
+/// one, with nothing in it, the whole offer fails.
+fn browser_port(source: &Media) -> String {
+    if source.port == "0" { "0" } else { BROWSER_PORT }.to_owned()
+}
+
 fn browser_data_from_teams(source: &Media, mid: &str, session: &Session) -> Media {
     let mut attributes = transport_from_teams(source, session);
     attributes.push(Attribute::new("mid", mid));
@@ -1504,7 +1579,7 @@ fn browser_data_from_teams(source: &Media, mid: &str, session: &Session) -> Medi
     attributes.push(Attribute::new("max-message-size", SCTP_MAX_MESSAGE_SIZE));
     Media {
         kind: "application".to_owned(),
-        port: BROWSER_PORT.to_owned(),
+        port: browser_port(source),
         proto: BROWSER_DATA_PROTO.to_owned(),
         formats: vec![BROWSER_DATA_FORMAT.to_owned()],
         connection: Some(BROWSER_CONNECTION.to_owned()),
@@ -1580,7 +1655,11 @@ fn browser_rtp_from_teams(
     attributes.extend(expanded_feedback);
     attributes.extend(transport_from_teams(source, session));
     attributes.push(Attribute::new("mid", mid));
-    if signals_ssrc {
+    if source.port == "0" {
+        if source.direction().is_none() {
+            attributes.push(Attribute::flag("inactive"));
+        }
+    } else if signals_ssrc {
         attributes.extend(ssrc_groups);
     } else if !folded {
         attributes.extend(stream_ssrc_attributes(source, 0, role));
@@ -1588,11 +1667,7 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::flag("rtcp-mux"));
     Media {
         kind: source.kind.clone(),
-        port: if role == LineRole::ScreenShare && source.port == "0" {
-            source.port.clone()
-        } else {
-            BROWSER_PORT.to_owned()
-        },
+        port: browser_port(source),
         proto: BROWSER_PROTO.to_owned(),
         formats: source.formats.clone(),
         connection: Some(BROWSER_CONNECTION.to_owned()),
@@ -1928,6 +2003,41 @@ mod tests {
             remote.lines.last().unwrap().browser_mids,
             vec!["3-0".to_owned(), "3".to_owned()]
         );
+    }
+
+    #[test]
+    fn a_screen_that_comes_in_is_taken_whole() {
+        let line = |direction: &str, fmtp: &str| format!("v=0\r\ns=-\r\nm=video 1234 RTP/SAVP 102\r\na={direction}\r\na=fmtp:102 {fmtp}\r\na=label:applicationsharing-video\r\n");
+        let both = "level-asymmetry-allowed=1;profile-level-id=42e01f";
+        let whole = "level-asymmetry-allowed=1;profile-level-id=42e028;max-fs=8160;max-mbps=135000;max-fps=1500";
+        assert!(with_full_hd_screens(&line("recvonly", both), true).unwrap().contains(whole));
+        // a level both sides must share: an offer may say another, an answer may not
+        let same = "profile-level-id=42e01f";
+        assert!(with_full_hd_screens(&line("recvonly", same), true).unwrap().contains("42e01f;max-fs=8160"));
+        assert!(with_full_hd_screens(&line("recvonly", same), false).unwrap().contains("42e028;max-fs=8160"));
+        assert!(!with_full_hd_screens(&line("inactive", both), true).unwrap().contains("max-fs"));
+    }
+
+    #[test]
+    fn a_refused_line_with_no_name_is_the_one_in_its_place() {
+        let bare = ONE_TO_ONE_VIDEO_OFFER.split("m=video").next().unwrap().to_owned() + "m=video 0 RTP/SAVP 34\r\nm=video 0 RTP/SAVP 34\r\n";
+        let remote = from_teams_offer_after(&bare, Some(ONE_TO_ONE_VIDEO_OFFER), &["2".to_owned()]).unwrap();
+        let lines: Vec<_> = remote.lines.iter().map(|l| (l.browser_mids[0].as_str(), l.role)).collect();
+        assert_eq!(lines, [("0", LineRole::MainAudio), ("1", LineRole::MainVideo), ("2", LineRole::ScreenShare)]);
+        // nothing known before: a name of its own, never an empty one
+        let remote = from_teams_offer(&bare).unwrap();
+        assert_eq!((remote.lines[1].browser_mids[0].as_str(), remote.lines[2].browser_mids[0].as_str()), ("line-1", "line-2"));
+    }
+
+    #[test]
+    fn a_line_teams_refuses_stays_refused() {
+        let bare = ONE_TO_ONE_VIDEO_OFFER.split("m=video").next().unwrap().to_owned()
+            + "m=video 0 RTP/SAVP 34\r\na=mid:1\r\na=label:main-video\r\nm=x-data 0 RTP/SAVP 127\r\na=mid:2\r\na=label:data\r\n";
+        let remote = parse(&from_teams_offer(&bare).unwrap().browser_sdp).unwrap();
+        let ports: Vec<&str> = remote.media.iter().map(|m| m.port.as_str()).collect();
+        assert_eq!(ports, ["9", "0", "0"]);
+        assert_eq!(remote.media[1].direction(), Some("inactive"));
+        assert_eq!(remote.session.attributes.iter().find(|a| a.name == "group").and_then(|a| a.value.as_deref()), Some("BUNDLE 0"));
     }
 
     #[test]

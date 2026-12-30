@@ -275,11 +275,18 @@ pub fn muted_body(from: &Participant, muted: bool, sequence: u32) -> Value {
     })
 }
 
-/// A new offer of ours during a 1:1 call: our camera on or off.
-pub fn renegotiation_body(from: &Participant, callbacks: &CallbackLinks, offer_sdp: &str, media_leg_id: &str, camera: bool) -> Value {
+/// What a 1:1 carries, from our side: our camera, and the screen of theirs
+/// we see. (ScreenViewer is said only while there is one.)
+pub fn direct_modalities(camera: bool, screen: bool) -> Vec<&'static str> {
+    [("Audio", true), ("Video", camera), ("ScreenViewer", screen)].into_iter().filter(|(_, on)| *on).map(|(name, _)| name).collect()
+}
+
+/// A new offer of ours during a 1:1 call: our camera on or off, while we see
+/// their screen or not.
+pub fn renegotiation_body(from: &Participant, callbacks: &CallbackLinks, offer_sdp: &str, media_leg_id: &str, camera: bool, screen: bool) -> Value {
     json!({
         "mediaNegotiation": {
-            "callModalities": if camera { vec!["Audio", "Video"] } else { vec!["Audio"] },
+            "callModalities": direct_modalities(camera, screen),
             "sender": from.wire(),
             "links": { "mediaAnswer": callbacks.call("mediaAnswer"), "rejection": callbacks.call("rejection") },
             "mediaContent": {
@@ -294,11 +301,12 @@ pub fn renegotiation_body(from: &Participant, callbacks: &CallbackLinks, offer_s
     })
 }
 
-/// Our answer to an offer Teams made during the call.
-pub fn media_answer_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str, video: bool) -> Value {
+/// Our answer to an offer Teams made during the call; `carries`, as Teams
+/// names it.
+pub fn media_answer_body(from: &Participant, callbacks: &CallbackLinks, answer_sdp: &str, media_leg_id: &str, carries: &[&str]) -> Value {
     json!({
         "mediaAnswer": {
-            "callModalities": modalities(video),
+            "callModalities": carries,
             "sender": from.wire(),
             "links": { "mediaAcknowledgement": callbacks.call("mediaAcknowledgement") },
             "clientContentForMediaController": {
