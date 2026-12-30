@@ -2433,7 +2433,9 @@ body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 /* the big one: as big as the pane shows, in 16:9; the others below it,
    reached by scrolling (as many people as there are) */
 .call-stage { padding: 4px 12px; display: flex; justify-content: center; }
-.call-stage .call-tile { width: min(100cqw - 24px, (100cqh - 8px) * 16 / 9); aspect-ratio: 16 / 9; flex: none; }
+/* its height said too: from aspect-ratio, WebKit may keep the one it had
+   before the pane was made smaller */
+.call-stage .call-tile { width: min(100cqw - 24px, (100cqh - 8px) * 16 / 9); height: min((100cqw - 24px) * 9 / 16, 100cqh - 8px); aspect-ratio: auto; flex: none; }
 .call-stage[hidden] { display: none; }
 /* the others' cameras, nine at most: call.js picks the columns (fitCams) */
 .call-cams { display: grid; gap: 6px; padding: 6px 12px 0; justify-content: center; }
