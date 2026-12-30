@@ -273,7 +273,8 @@ app on the real GPU, the window as wide as a wide screen). A smooth CSS
 animation of a few pixels has the window drawn 60 times a second: 7-12% of a
 core in the page, 4-6% in the app, some more in GNOME. The ring around Tasks'
 refresh did it always: a 1 s transition, set again each second. In steps, or
-with no transition: 1-2%, 1%. A page's own `<style>` is refused here (CSP):
+with no transition: the ring 1%, the turning icon 2-3%, the typing dots 4-5%,
+all three on one beat (7% each on its own). A page's own `<style>` is refused here (CSP):
 `insertRule` on a sheet that is there, and read the computed style back.
 
 WebKit's GPU compositing stays off: at that size, two runs of each, typing and
