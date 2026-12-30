@@ -306,6 +306,9 @@ body.previews .chat .prev { display: block; }
 .body { line-height: 1.43; }
 .body p { margin: 0; }
 .body p + p { margin-top: 6px; }
+/* a list as the message box shows it: the browser's own margins added to
+   the blank lines written around it. Not an e-mail's page */
+.bubble:not(.paper) .body ul, .bubble:not(.paper) .body ol { margin: 2px 0; padding-left: 28px; }
 .body a { color: var(--brand); }
 .body blockquote {
   margin: 6px 0 8px; padding: 6px 12px 8px; border: 1px solid var(--line); border-left: 3px solid var(--fg3);
