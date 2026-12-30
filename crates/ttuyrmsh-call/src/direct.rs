@@ -1,6 +1,6 @@
-//! The camera of a 1:1 call. No mixer stands in between: turning a camera
-//! on or off is a new offer on the same connection, which the other
-//! computer answers (as rusty-teams found it, MIT: `call/peer_sdp.rs`,
+//! The cameras of a 1:1 call, and the screen they share. No mixer stands in
+//! between: turning one on or off is a new offer on the same connection,
+//! which the other computer answers (as rusty-teams found it, MIT: `call/peer_sdp.rs`,
 //! `call/followed_streams.rs`, `hold.rs`).
 
 use anyhow::{anyhow, bail, Result};
@@ -47,8 +47,29 @@ pub(super) fn with_directions(sdp: &str, pick: impl Fn(&str) -> Option<&'static 
 
 /// The line their camera (and so ours) goes on, in an offer of theirs.
 fn camera_mid(remote: &RemoteOffer) -> Option<String> {
-    let main: Vec<&String> = remote.lines.iter().filter(|l| l.role == LineRole::MainVideo).filter_map(|l| l.browser_mids.first()).collect();
+    let refused = refused_mids(&remote.browser_sdp);
+    let main: Vec<&String> = remote.lines.iter().filter(|l| l.role == LineRole::MainVideo).filter_map(|l| l.browser_mids.first()).filter(|m| !refused.contains(m)).collect();
     main.iter().find(|m| receives(direction_of(&remote.browser_sdp, m).as_deref())).or(main.first()).map(|m| m.to_string())
+}
+
+fn refused_mids(sdp: &str) -> Vec<String> {
+    let lines = sdp::parse(sdp).map(|s| s.media).unwrap_or_default();
+    lines.iter().filter(|l| l.port == "0").filter_map(|l| l.mid().map(str::to_string)).collect()
+}
+
+/// `sdp` with those lines refused (port 0).
+fn refusing(sdp: &str, mids: &[String]) -> Result<String> {
+    let mut sdp = sdp::parse(sdp).map_err(|e| anyhow!("{e}"))?;
+    for line in sdp.media.iter_mut().filter(|l| l.mid().is_some_and(|m| mids.iter().any(|k| k == m))) {
+        line.port = "0".into();
+    }
+    Ok(sdp::write(&sdp))
+}
+
+/// A screen is shared on a line offered sending only. An idle one may say
+/// `sendrecv` (Teams on a computer does): nothing comes on it.
+fn shares(direction: Option<&str>) -> bool {
+    direction == Some("sendonly")
 }
 
 fn stopped(line: &RtpTransceiver) -> bool {
@@ -93,6 +114,36 @@ impl Media {
         (sends(direction_of(&theirs, &mid).as_deref()) && receives(direction_of(&ours, &mid).as_deref())).then_some(mid)
     }
 
+    /// The line their shared screen comes on, while they share it.
+    pub fn their_screen(&self) -> Option<String> {
+        if !self.direct || self.video.is_none() {
+            return None;
+        }
+        let theirs = text(self.peer.current_remote_description())?;
+        let ours = text(self.peer.current_local_description())?;
+        self.share_mids.iter().find(|m| shares(direction_of(&theirs, m).as_deref()) && receives(direction_of(&ours, m).as_deref())).cloned()
+    }
+
+    /// What we answer on a shared screen's line, as they offer it.
+    pub(super) fn screen_direction(&self, theirs: Option<&str>) -> &'static str {
+        if shares(theirs) {
+            "recvonly"
+        } else if self.sharing() && receives(theirs) {
+            "sendonly"
+        } else {
+            "inactive"
+        }
+    }
+
+    /// Lines that ended (refused by either side) are forgotten: one that
+    /// comes back by the same name is another, and its pictures are read anew.
+    pub(super) fn forget_ended_lines(&self) {
+        if let Some(received) = &self.video {
+            let live: Vec<String> = self.peer.transceivers().iter().filter(|t| !stopped(t)).filter_map(|t| t.mid()).collect();
+            received.keep(&live);
+        }
+    }
+
     /// An offer of ours waits for its answer.
     pub fn offering(&self) -> bool {
         self.again.is_some()
@@ -119,7 +170,9 @@ impl Media {
         }
         let known: Vec<String> = self.peer.transceivers().iter().filter_map(|t| t.mid()).collect();
         let camera = line.mid();
-        let theirs = camera.as_ref().and_then(|m| direction_of(&text(self.peer.current_remote_description())?, m));
+        let remote = text(self.peer.current_remote_description()).unwrap_or_default();
+        let theirs = camera.as_ref().and_then(|m| direction_of(&remote, m));
+        let screen = self.their_screen();
         let offer = self
             .peer
             .create_offer(OfferOptions { offer_to_receive_audio: true, offer_to_receive_video: true, ..OfferOptions::default() })
@@ -131,16 +184,27 @@ impl Media {
             Some(match (ours, on, sends(theirs.as_deref())) {
                 (true, true, _) => "sendrecv",
                 (true, false, true) => "recvonly",
+                _ if screen.as_deref() == Some(mid) => "recvonly",
                 _ => "inactive",
             })
         });
+        // Teams on a computer takes no idle line for a screen (415): it is
+        // refused, and theirs to offer again
+        let idle: Vec<String> = self.share_mids.iter().filter(|m| screen.as_ref() != Some(m)).cloned().collect();
+        self.say_offer(browser, &idle).await
+    }
+
+    /// `browser` as our offer under way, and as Teams needs it. The lines of
+    /// `refused` are so in Teams' alone: ours end with the answer, and are
+    /// still there if the offer is taken back.
+    async fn say_offer(&mut self, browser: String, refused: &[String]) -> Result<String> {
         let desc = SessionDescription::parse(&browser, SdpType::Offer).map_err(|e| anyhow!("our new offer: {e:?}"))?;
         self.peer.set_local_description(desc).await.map_err(|e| anyhow!("our new offer: {e}"))?;
         let made = async {
             let mut numbers = rand::random::<u32>;
             let plan = OfferPlan { screen_share_mids: self.share_mids.clone(), ..OfferPlan::default() };
-            let mut signaled = sdp::to_teams_offer(&browser, &plan, &mut numbers).map_err(|e| anyhow!("{e}"))?;
-            signaled.sdp = self.reachable(&signaled.sdp, SdpKind::Offer).await?;
+            let mut signaled = sdp::to_teams_offer(&refusing(&browser, refused)?, &plan, &mut numbers).map_err(|e| anyhow!("{e}"))?;
+            signaled.sdp = self.reachable(&sdp::with_full_hd_screens(&signaled.sdp, false).map_err(|e| anyhow!("{e}"))?, SdpKind::Offer).await?;
             // who leads the encryption stays as it was agreed
             if let Some(role) = negotiated_setup(text(self.peer.current_local_description()).as_deref(), text(self.peer.current_remote_description()).as_deref()) {
                 signaled.sdp = signaled.sdp.replace("a=setup:actpass", &format!("a=setup:{role}"));
@@ -164,6 +228,7 @@ impl Media {
     /// Their answer to it.
     pub async fn answered_again(&mut self, teams_sdp: &str) -> Result<()> {
         let Some(offer) = self.again.take() else { bail!("an answer to no offer of ours") };
+        self.forget_ended_lines();
         let done = async {
             let answer = sdp::to_browser_answer(teams_sdp, &offer.signaled, &offer.browser).map_err(|e| anyhow!("{e}"))?;
             let desc = SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| anyhow!("{e:?}"))?;
@@ -192,7 +257,7 @@ impl Media {
     }
 
     /// Their offer is set: our camera's line in it, sending when it is on.
-    /// The others (a shared screen) are refused.
+    /// A shared screen's stays too; the others are refused.
     pub(super) fn meet_camera(&mut self, remote: &RemoteOffer) -> Result<Option<String>> {
         let mid = camera_mid(remote);
         self.share_mids = remote.plan().screen_share_mids;
@@ -203,7 +268,7 @@ impl Media {
             }
             if mid.is_some() && t.mid() == mid {
                 found = Some(t);
-            } else {
+            } else if !t.mid().is_some_and(|m| self.share_mids.contains(&m)) {
                 let _ = t.stop();
             }
         }
@@ -216,21 +281,23 @@ impl Media {
         Ok(mid)
     }
 
-    /// Their camera is on and its pictures don't come out here: put right on
-    /// our side alone, with nothing said to them. What was done, if any.
+    /// Their camera is on, or their screen shared, and its pictures don't
+    /// come out here: put right on our side alone, with nothing said to them.
+    /// What was done, if any.
     ///
     /// Teams on a computer names one stream for its camera and may send
     /// another of the same range; libwebrtc shows only the one named. And
     /// packets that come before the description is in place can leave the
     /// stream with no outlet (libwebrtc's "not connected to a VideoSink"):
     /// it is read, and shown nowhere.
-    pub async fn follow_camera(&self) -> Result<Option<&'static str>> {
+    pub async fn follow_pictures(&self) -> Result<Option<&'static str>> {
         let Some(received) = self.video.as_ref() else { return Ok(None) };
-        let mid = self.their_camera().filter(|_| !self.offering() && self.peer.signaling_state() == SignalingState::Stable);
-        let Some(mid) = mid else {
-            *received.looked.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let settled = !self.offering() && self.peer.signaling_state() == SignalingState::Stable;
+        let mids: Vec<String> = [self.their_camera(), self.their_screen()].into_iter().flatten().filter(|_| settled).collect();
+        if mids.is_empty() {
+            received.looked.lock().unwrap_or_else(|e| e.into_inner()).clear();
             return Ok(None);
-        };
+        }
         let inbound: Vec<Inbound> = self
             .peer
             .get_stats()
@@ -248,18 +315,23 @@ impl Media {
         let moves = moved(&remote, &inbound);
         if !moves.is_empty() {
             self.describe_alone(&renamed(&remote, &local, &moves)?, &local).await?;
-            return Ok(Some("their camera comes on another stream; followed"));
+            return Ok(Some("their pictures come on another stream; followed"));
         }
-        let now = inbound.iter().filter(|s| s.mid == mid).max_by(|a, b| a.last_ms.total_cmp(&b.last_ms)).map(|s| (s.ssrc, s.pictures, received.on(&mid)));
-        let before = std::mem::replace(&mut *received.looked.lock().unwrap_or_else(|e| e.into_inner()), now);
-        if !stuck(before, now) {
-            return Ok(None);
-        }
-        self.take_any_stream(&mid, &remote, &local).await?;
-        Ok(Some("their camera had no outlet here; now any stream on its line has"))
+        let now: std::collections::HashMap<String, (u32, u32, u64)> = mids
+            .iter()
+            .filter_map(|mid| {
+                let newest = inbound.iter().filter(|s| s.mid == *mid).max_by(|a, b| a.last_ms.total_cmp(&b.last_ms))?;
+                Some((mid.clone(), (newest.ssrc, newest.pictures, received.on(mid))))
+            })
+            .collect();
+        let before = std::mem::replace(&mut *received.looked.lock().unwrap_or_else(|e| e.into_inner()), now.clone());
+        // one at a time: the other, at the next look
+        let Some(mid) = mids.iter().find(|m| stuck(before.get(*m).copied(), now.get(*m).copied())) else { return Ok(None) };
+        self.take_any_stream(mid, &remote, &local).await?;
+        Ok(Some("their pictures had no outlet here; now any stream on their line has"))
     }
 
-    /// Their camera's line no longer names its stream: what comes on it goes
+    /// Their line no longer names its stream: what comes on it goes
     /// to our outlet, whatever its number. (To stop the line and start it
     /// would not do: what comes meanwhile takes the outlet away again.)
     async fn take_any_stream(&self, mid: &str, remote: &str, local: &str) -> Result<()> {
@@ -297,6 +369,50 @@ impl Media {
     pub async fn put_right(&self) {
         let (remote, local) = (text(self.peer.current_remote_description()).unwrap(), text(self.peer.current_local_description()).unwrap());
         self.take_any_stream(&self.their_camera().unwrap(), &remote, &local).await.unwrap();
+    }
+
+    /// A screen (a test picture) shared as Teams on a computer does: its line
+    /// offered sending only. The app does not share ours in a 1:1 yet.
+    pub async fn offer_screen(&mut self) -> String {
+        use libwebrtc::{peer_connection_factory::native::PeerConnectionFactoryExt, video_source::{native::NativeVideoSource, VideoResolution}, MediaType};
+        use std::sync::{atomic::AtomicBool, Arc};
+        let kept = self.peer.transceivers().into_iter().find(|t| !stopped(t) && t.mid().is_some_and(|m| self.share_mids.contains(&m)));
+        let line = kept.unwrap_or_else(|| {
+            let init = libwebrtc::rtp_transceiver::RtpTransceiverInit { direction: RtpTransceiverDirection::SendOnly, stream_ids: vec!["screen".into()], send_encodings: Vec::new() };
+            let t = self.peer.add_transceiver_for_media(MediaType::Video, init).unwrap();
+            t.set_codec_preferences(self.h264().0).unwrap();
+            t
+        });
+        let source = NativeVideoSource::new(VideoResolution { width: 640, height: 360 }, true);
+        let track = self.factory.create_video_track("screen", source.clone());
+        let running = Arc::new(AtomicBool::new(true));
+        tokio::spawn(super::video::pattern(source, 640, 360, running.clone(), None));
+        line.sender().set_track(Some(MediaStreamTrack::Video(track.clone()))).unwrap();
+        line.set_direction(RtpTransceiverDirection::SendOnly).unwrap();
+        self.screen = Some((track, running, Default::default()));
+        let known: Vec<String> = self.peer.transceivers().iter().filter_map(|t| t.mid()).collect();
+        let now = text(self.peer.current_local_description()).unwrap();
+        let offer = self.peer.create_offer(OfferOptions { offer_to_receive_audio: true, offer_to_receive_video: true, ..OfferOptions::default() }).await.unwrap().to_string();
+        let mid = line.mid().unwrap_or_else(|| sdp::parse(&offer).unwrap().media.iter().filter_map(|m| m.mid()).find(|m| !known.iter().any(|k| k == m)).unwrap().to_string());
+        self.share_mids = vec![mid.clone()];
+        let browser = with_directions(&sdp::with_teams_red_payload(&offer), |m| Some(match direction_of(&now, m).as_deref() {
+            _ if m == mid => "sendonly",
+            Some("sendrecv") => "sendrecv",
+            Some("recvonly") => "recvonly",
+            _ => "inactive",
+        }));
+        self.say_offer(browser, &[]).await.unwrap()
+    }
+
+    pub fn share_mid_now(&self) -> String {
+        self.share_mids[0].clone()
+    }
+
+    /// The screen is no longer shared: the next offer refuses its line.
+    pub fn unshare(&mut self) {
+        if let Some((_, running, _)) = self.screen.take() {
+            running.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 

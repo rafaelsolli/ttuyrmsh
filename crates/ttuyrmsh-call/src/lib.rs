@@ -695,6 +695,8 @@ async fn run(
     let (refused_tx, mut refused_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     // their camera's line, while it is on (a 1:1's: no roster tells)
     let their_line: std::sync::Mutex<Option<String>> = Default::default();
+    // and the one their screen comes on, while they share it
+    let their_screen: std::sync::Mutex<Option<String>> = Default::default();
     // clips of ours: each one's number, so an old one's end stops no new one
     let (clip_tx, mut clip_rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
     let (mut clips, mut shown, mut played): (u32, u32, u32) = (0, 0, 0);
@@ -761,7 +763,8 @@ async fn run(
     let mut share_slot: Option<(String, u32)> = None;
     let mut share_asked: Option<u32> = None;
     let share_shown = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &Option<u32>| -> Option<(String, String)> {
-        let shown = slot.as_ref().zip(*asked).and_then(|((mid, _), src)| shares.iter().find(|(_, s)| **s == src).map(|(m, _)| (m.clone(), mid.clone())));
+        let direct = person.and_then(|who| Some((who.0.clone(), their_screen.lock().unwrap_or_else(|e| e.into_inner()).clone()?)));
+        let shown = direct.or_else(|| slot.as_ref().zip(*asked).and_then(|((mid, _), src)| shares.iter().find(|(_, s)| **s == src).map(|(m, _)| (m.clone(), mid.clone()))));
         if let Some(p) = &pictures {
             p.screen_of(shown.as_ref());
         }
@@ -822,7 +825,7 @@ async fn run(
         people.entry(who.0.clone()).or_insert_with(|| who.1.clone());
         tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &None);
     }
-    macro_rules! see_their_camera {
+    macro_rules! see_their_pictures {
         () => {{
             let line = media.their_camera();
             let new = {
@@ -833,6 +836,21 @@ async fn run(
             };
             if new {
                 log.line(if line.is_some() { "video: their camera is on" } else { "video: their camera is off" });
+            }
+            let screen = media.their_screen();
+            let new_screen = {
+                let mut had = their_screen.lock().unwrap_or_else(|e| e.into_inner());
+                let new = *had != screen;
+                *had = screen.clone();
+                new
+            };
+            if new_screen {
+                log.line(if screen.is_some() { "video: they share their screen" } else { "video: they no longer share their screen" });
+                if let (Some(line), Some(p)) = (&screen, media.pictures()) {
+                    p.big(line);
+                }
+            }
+            if new || new_screen {
                 let shown = share_shown(&shares, &share_slot, &share_asked);
                 tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown);
             }
@@ -855,7 +873,7 @@ async fn run(
             tell(Update::Step(format!("the camera: {}", $why)));
         }};
     }
-    see_their_camera!();
+    see_their_pictures!();
     loop {
         // a 1:1: what goes out of our camera, and what both sides agreed on
         if media.direct() && media.takes_video() && connected_at.is_some() {
@@ -870,7 +888,7 @@ async fn run(
                         log.sdp(if on { "our offer, with our camera" } else { "our offer, without our camera" }, &sdp);
                         offered = Some((Instant::now(), on));
                         let (signaling, refused) = (signaling.clone(), refused_tx.clone());
-                        let body = signal::renegotiation_body(from, callbacks, &sdp, media_leg_id, on);
+                        let body = signal::renegotiation_body(from, callbacks, &sdp, media_leg_id, on, media.their_screen().is_some());
                         tokio::spawn(async move {
                             if let Err(e) = signaling.post("offering our camera", &url, Some(&body)).await {
                                 let _ = refused.send(format!("{e:#}"));
@@ -1013,7 +1031,7 @@ async fn run(
                 }
                 Command::Look(who) => {
                     look = who;
-                    see_their_camera!();
+                    see_their_pictures!();
                     if !media.direct() {
                         ask_cameras(&cameras, &slots, look.as_deref(), &mut asked, &ask_at);
                     }
@@ -1221,10 +1239,10 @@ async fn run(
                         tell(Update::Step(said));
                     }
                     media.settle();
-                    match media.follow_camera().await {
+                    match media.follow_pictures().await {
                         Ok(Some(done)) => log.line(&format!("video: {done}")),
                         Ok(None) => {}
-                        Err(e) => log.line(&format!("video: could not follow their camera: {e:#}")),
+                        Err(e) => log.line(&format!("video: could not follow their pictures: {e:#}")),
                     }
                     media.apply_silence();
                     broken = if media.failed() { broken.or(Some(Instant::now())) } else { None };
@@ -1341,10 +1359,11 @@ async fn run(
                         let (what, link, body) = match media.answer(&offer.sdp, offer.new_peer).await {
                             Ok(sdp) => {
                                 log.sdp("our answer", &sdp);
-                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, media.takes_video() && !was_direct))
+                                let carries = if was_direct { signal::direct_modalities(false, media.their_screen().is_some()) } else { signal::modalities(media.takes_video()) };
+                                ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, &carries))
                             }
                             Err(e) => {
-                                log.line("could not answer Teams' offer");
+                                log.why("could not answer Teams' offer", &format!("{e:#}"));
                                 tell(Update::Step(format!("could not answer Teams' new offer: {e:#}")));
                                 ("refusing Teams' offer", "rejection", signal::media_failure_body(from, &callbacks.call_id))
                             }
@@ -1361,7 +1380,7 @@ async fn run(
                         if was_direct && !media.direct() && media.picture_wanted() {
                             no_camera!("the call changed, and no longer takes it");
                         }
-                        see_their_camera!();
+                        see_their_pictures!();
                     }
                     ("call", "mediaAnswer") if connected_at.is_some() => {
                         push.reply(&req, 200, "").await?;
@@ -1386,7 +1405,7 @@ async fn run(
                                 no_camera!(format!("{e:#}"));
                             }
                         }
-                        see_their_camera!();
+                        see_their_pictures!();
                     }
                     ("call", "rejection") if connected_at.is_some() => {
                         push.reply(&req, 200, "").await?;
@@ -1655,7 +1674,7 @@ mod tests {
                 moment().await;
                 // as the call does, once a second
                 if n % 10 == 9 {
-                    if let Some(done) = m.follow_camera().await.unwrap() {
+                    if let Some(done) = m.follow_pictures().await.unwrap() {
                         println!("HEALED {done}");
                     }
                 }
@@ -1883,6 +1902,160 @@ mod tests {
         press(0);
         settles([(true, false), (false, true)]).await;
         println!("{} crossed", clashes.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// A refused line as Teams writes it: its kind, port 0 and nothing else.
+    fn bare(sdp: &str) -> String {
+        let (head, lines) = sdp.split_at(sdp.find("m=").unwrap());
+        let lines = lines.split("\r\nm=").map(|l| {
+            let l = l.trim_start_matches("m=").trim_end();
+            if l.starts_with("video 0 ") { "m=video 0 RTP/SAVP 34\r\n".to_string() } else { format!("m={l}\r\n") }
+        });
+        head.to_string() + &lines.collect::<String>()
+    }
+
+    /// Someone on Teams shares their screen in a 1:1, as they do: the line
+    /// offered sending only, refused (port 0) once it ends, and the same one
+    /// again. Our camera goes on and off all the while.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screen_shared_in_a_one_to_one() {
+        use super::{media::Media, *};
+        use serde_json::json;
+        use std::sync::{Arc, Mutex};
+        type Posts = tokio::sync::mpsc::UnboundedReceiver<(String, serde_json::Value)>;
+        #[derive(Default)]
+        struct Seen {
+            screen: Option<String>,
+            pictures: Vec<String>,
+            steps: Vec<String>,
+        }
+        /// what we post next: an answer, an offer, a refusal
+        async fn posted(posts: &mut Posts, end: &str) -> serde_json::Value {
+            loop {
+                let (url, body) = tokio::time::timeout(Duration::from_secs(8), posts.recv()).await.unwrap_or_else(|_| panic!("no {end}")).unwrap();
+                assert!(!url.ends_with("/no"), "an offer of theirs was refused");
+                if url.ends_with(end) {
+                    return body;
+                }
+            }
+        }
+        let relay = Relay { username: "t".into(), password: "t".into() };
+        let (mut us, mut ana) = (Media::new(&relay, Source::Tone).unwrap(), Media::new(&relay, Source::Tone).unwrap());
+        let seen: Arc<Mutex<Seen>> = Default::default();
+        let sink = seen.clone();
+        us.receive_video(None, Some(Arc::new(move |line: &str, _: &[u8]| sink.lock().unwrap().pictures.push(line.to_string()))));
+        ana.receive_video(None, None);
+        let offer = us.offer_direct().await.unwrap();
+        let answer = ana.take(&offer, false).await.unwrap();
+        us.answered(&answer).await.unwrap();
+
+        let (posts_tx, mut posts) = tokio::sync::mpsc::unbounded_channel();
+        let (push_tx, push_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (words, mut word_rx) = tokio::sync::mpsc::unbounded_channel();
+        let side = seen.clone();
+        tokio::spawn(async move {
+            let mut signaling = Signaling::new(reqwest::Client::new(), String::new(), Log::default());
+            signaling.made_up = Some(posts_tx);
+            let from = Participant { mri: "8:us".into(), display_name: "us".into(), endpoint_id: String::new(), participant_id: String::new() };
+            let who = ("8:ana".to_string(), "Ana".to_string());
+            let links = [("mediaRenegotiation".to_string(), "https://t/us/offer".to_string())].into_iter().collect();
+            let tell = |u: Update| {
+                let mut s = side.lock().unwrap();
+                match u {
+                    Update::People(p) => s.screen = p.iter().find_map(|p| p.screen.clone()),
+                    Update::Step(t) => s.steps.push(t),
+                    _ => {}
+                }
+            };
+            let _ = run(&mut Pushed(push_rx), &signaling, &Conversation::default(), &from, &CallbackLinks::new("https://p", "us"), &mut us, Some(VideoOut::Pattern), OnAnswer::Talk { who: &who, taken: Some(&links) }, Duration::from_secs(600), &mut word_rx, &Log::default(), "leg", &tell, &mut Live::default()).await;
+        });
+        let push = |event: &str, body: serde_json::Value| {
+            push_tx.send(trouter::Request { id: json!(1), url: format!("/p/callAgent/us/t/call/{event}/"), headers: json!({}), body: body.to_string() }).unwrap();
+        };
+        let theirs = |sdp: &str| push("mediaRenegotiation", json!({ "mediaNegotiation": { "mediaContent": { "blob": sdp, "newOffer": false }, "links": { "mediaAnswer": "https://t/us/answer", "rejection": "https://t/us/no" } } }));
+        // whether we see the screen, and its pictures come
+        let sees = |want: bool, when: &'static str| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().pictures.clear();
+                for _ in 0..80 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let s = seen.lock().unwrap();
+                    let come = s.screen.as_ref().map_or(0, |l| s.pictures.iter().filter(|p| *p == l).count());
+                    if if want { come > 3 } else { s.screen.is_none() } {
+                        return;
+                    }
+                }
+                let s = seen.lock().unwrap();
+                panic!("{when}: screen {:?}, pictures of {:?}, {:?}", s.screen, s.pictures.iter().collect::<std::collections::BTreeSet<_>>(), s.steps);
+            }
+        };
+        let mut line = None;
+        for _ in 0..2 {
+            // the first time on the line of our own offer, the second on the
+            // one refused meanwhile, by the same name
+            let mut offer = ana.offer_screen().await;
+            let mid = ana.share_mid_now();
+            let name = line.get_or_insert_with(|| mid.clone()).clone();
+            if name != mid {
+                offer = offer.replace(&format!("a=mid:{mid}\r\n"), &format!("a=mid:{name}\r\n"));
+                let bundle = offer.lines().find(|l| l.starts_with("a=group:BUNDLE")).unwrap().to_string();
+                let renamed = bundle.split(' ').map(|m| if m == mid { name.as_str() } else { m }).collect::<Vec<_>>().join(" ");
+                offer = offer.replace(&bundle, &renamed);
+                // (its packets would still say the other name)
+                offer = offer.lines().filter(|l| !l.contains("sdes:mid")).map(|l| format!("{l}\r\n")).collect();
+            }
+            assert!(offer.contains("a=sendonly"), "{offer}");
+            theirs(&offer);
+            let body = posted(&mut posts, "/answer").await;
+            assert_eq!(body["mediaAnswer"]["callModalities"], json!(["Audio", "ScreenViewer"]));
+            ana.answered_again(body["mediaAnswer"]["mediaContent"]["blob"].as_str().unwrap()).await.unwrap();
+            sees(true, "shared").await;
+            assert_eq!(seen.lock().unwrap().screen.as_ref(), Some(&name));
+            // our camera on and off: the screen stays
+            for on in [true, false] {
+                if name != mid {
+                    break;
+                }
+                words.send(Command::ToggleCamera).unwrap();
+                let body = posted(&mut posts, "/offer").await;
+                let n = &body["mediaNegotiation"];
+                assert_eq!(n["callModalities"], if on { json!(["Audio", "Video", "ScreenViewer"]) } else { json!(["Audio", "ScreenViewer"]) });
+                let answer = ana.answer(n["mediaContent"]["blob"].as_str().unwrap(), false).await.unwrap();
+                push("mediaAnswer", json!({ "mediaAnswer": { "mediaContent": { "blob": answer } } }));
+                sees(true, if on { "with our camera" } else { "with our camera off again" }).await;
+                assert_eq!(ana.their_camera().is_some(), on);
+            }
+            // over: they refuse the line, and say so with nothing else in it
+            ana.unshare();
+            let offer = bare(&ana.offer_again().await.unwrap());
+            assert!(offer.contains("m=video 0 RTP/SAVP 34\r\n"), "{offer}");
+            theirs(&offer);
+            let body = posted(&mut posts, "/answer").await;
+            assert_eq!(body["mediaAnswer"]["callModalities"], json!(["Audio"]));
+            ana.answered_again(body["mediaAnswer"]["mediaContent"]["blob"].as_str().unwrap()).await.unwrap();
+            sees(false, "over").await;
+            if name != mid {
+                // (Ana here would not know our offer's name for it)
+                break;
+            }
+            // our camera with no screen there: its line is refused, not idle
+            // (Teams answers 415 to an idle one)
+            words.send(Command::ToggleCamera).unwrap();
+            let body = posted(&mut posts, "/offer").await;
+            let ours = body["mediaNegotiation"]["mediaContent"]["blob"].as_str().unwrap().to_string();
+            assert!(ours.contains("m=video 0 "), "{ours}");
+            let answer = bare(&ana.answer(&ours, false).await.unwrap());
+            push("mediaAnswer", json!({ "mediaAnswer": { "mediaContent": { "blob": answer } } }));
+            for _ in 0..30 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            words.send(Command::ToggleCamera).unwrap();
+            let body = posted(&mut posts, "/offer").await;
+            let answer = bare(&ana.answer(body["mediaNegotiation"]["mediaContent"]["blob"].as_str().unwrap(), false).await.unwrap());
+            push("mediaAnswer", json!({ "mediaAnswer": { "mediaContent": { "blob": answer } } }));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
     }
 
     /// Someone whose program takes no camera (ttuyrmsh up to 0.2.2): the

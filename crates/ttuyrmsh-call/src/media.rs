@@ -231,13 +231,15 @@ impl Media {
                     return;
                 }
                 received.tracks.fetch_add(1, Ordering::Relaxed);
-                runtime.spawn(async move {
+                let (line, reader) = (mid.clone(), received.clone());
+                let reading = runtime.spawn(async move {
                     use futures_util::StreamExt;
                     let mut frames = NativeVideoStream::new(track);
                     while let Some(frame) = frames.next().await {
-                        received.frame(&mid, frame);
+                        reader.frame(&mid, frame);
                     }
                 });
+                received.read_by(&line, reading.abort_handle());
             }
         })));
         self.video = Some(received);
@@ -496,7 +498,7 @@ impl Media {
         let (w, h) = self.camera_size();
         let (by, fps) = self.camera_ask.fit(w, h);
         // in a 1:1 nothing goes before they agreed: what comes too early can
-        // leave them with a dark picture (`follow_camera`)
+        // leave them with a dark picture (`follow_pictures`)
         let agreed = !self.direct || self.picture_agreed();
         let mut p = line.sender().parameters();
         for e in &mut p.encodings {
@@ -657,12 +659,23 @@ impl Media {
             self.camera_line = None;
         }
         let _ = self.fit_camera();
-        if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
+        self.reachable_answer(sdp).await
+    }
+
+    async fn reachable_answer(&self, sdp: String) -> Result<String> {
+        if !self.direct {
+            return Ok(sdp);
+        }
+        self.reachable(&sdp::with_full_hd_screens(&sdp, true).map_err(|e| anyhow!("call: {e}"))?, SdpKind::Answer).await
     }
 
     /// `first`: this connection has no sound of ours yet.
     async fn answer_on(&mut self, teams_offer: &str, new_peer: bool, first: bool) -> Result<String> {
-        let remote = sdp::from_teams_offer(teams_offer).map_err(|e| anyhow!("call: {e}"))?;
+        let before = if new_peer { None } else { self.peer.current_remote_description().or_else(|| self.peer.current_local_description()).map(|d| d.to_string()) };
+        let remote = sdp::from_teams_offer_after(teams_offer, before.as_deref(), &self.share_mids).map_err(|e| anyhow!("call: {e}"))?;
+        if !new_peer {
+            self.forget_ended_lines();
+        }
         let fail = |what: &str, e: String| anyhow!("call: {what}: {e}");
         let desc = SessionDescription::parse(&remote.browser_sdp, SdpType::Offer).map_err(|e| fail("Teams' offer", format!("{e:?}")))?;
         let peer = if new_peer { self.factory.create_peer_connection(self.config.clone()).map_err(|e| fail("audio", e.to_string()))? } else { self.peer.clone() };
@@ -688,6 +701,9 @@ impl Media {
                     Some("sendrecv" | "recvonly") => "recvonly",
                     _ => "inactive",
                 }));
+            }
+            if self.direct && !new_peer {
+                answer = direct::with_directions(&answer, |m| self.share_mids.iter().any(|s| s == m).then(|| self.screen_direction(direct::direction_of(&remote.browser_sdp, m).as_deref())));
             }
             let desc = SessionDescription::parse(&answer, SdpType::Answer).map_err(|e| fail("our answer", format!("{e:?}")))?;
             peer.set_local_description(desc).await.map_err(|e| fail("our answer", e.to_string()))?;
@@ -718,7 +734,7 @@ impl Media {
         self.direct = !from_mixer;
         let sdp = self.answer_on(offer, false, true).await?;
         let _ = self.fit_camera();
-        if self.direct { self.reachable(&sdp, SdpKind::Answer).await } else { Ok(sdp) }
+        self.reachable_answer(sdp).await
     }
 
     /// Closes the connection the current one replaced, once it can.
@@ -1179,15 +1195,33 @@ pub mod video {
         last_shot: Mutex<Option<Instant>>,
         /// the lines whose pictures are read, and how many came on each
         lines: Mutex<std::collections::HashMap<String, u64>>,
-        /// at the last look: the stream of their camera, the pictures it
-        /// had, and those that came out here (a 1:1)
-        pub(super) looked: Mutex<Option<(u32, u32, u64)>>,
+        /// who reads each line
+        readers: Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>,
+        /// at the last look, by line: the stream on it, the pictures it had,
+        /// and those that came out here (a 1:1)
+        pub(super) looked: Mutex<std::collections::HashMap<String, (u32, u32, u64)>>,
         pub pictures: Option<std::sync::Arc<Pictures>>,
     }
 
     impl Received {
         pub fn new(shot: Option<PathBuf>, pictures: Option<std::sync::Arc<Pictures>>) -> Self {
-            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None), lines: Default::default(), looked: Default::default(), pictures }
+            Received { frames: AtomicU64::new(0), tracks: AtomicU64::new(0), shot, last_shot: Mutex::new(None), lines: Default::default(), readers: Default::default(), looked: Default::default(), pictures }
+        }
+
+        pub(super) fn read_by(&self, mid: &str, reader: tokio::task::AbortHandle) {
+            self.readers.lock().unwrap_or_else(|e| e.into_inner()).insert(mid.to_string(), reader);
+        }
+
+        /// Only these lines are still there: the others are no longer read.
+        pub(super) fn keep(&self, live: &[String]) {
+            self.lines.lock().unwrap_or_else(|e| e.into_inner()).retain(|mid, _| live.contains(mid));
+            self.readers.lock().unwrap_or_else(|e| e.into_inner()).retain(|mid, reader| {
+                let stays = live.contains(mid);
+                if !stays {
+                    reader.abort();
+                }
+                stays
+            });
         }
 
         /// A line seen for the first time.
