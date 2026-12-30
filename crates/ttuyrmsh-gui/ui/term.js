@@ -124,6 +124,12 @@ async function openTerm(name, dir, start, again) {
         one.quiet = false;
         one.tellTheme(); // changed since, maybe
         if (room.isConnected && room.clientWidth) fit.fit();
+        // what is kept of a long session may lack what Claude Code drew long
+        // ago and never again (its box's lines, its foot): a new size, and
+        // back, and it draws all of it
+        const size = (less) => invoke("term_size", { id: one.id, cols: term.cols, rows: term.rows - less }).catch(() => {});
+        size(1);
+        setTimeout(() => size(0), 150);
       }
     });
     const rest = bytes.subarray(old.length);
