@@ -86,9 +86,9 @@ pub struct Item {
     pub yours: bool,
     /// who has it (Jira's assignee) or opened it (GitHub)
     pub who: String,
-    /// who wrote it (Jira's reporter, GitHub's opener), and their picture's
-    /// address
+    /// who wrote it (Jira's reporter, GitHub's opener)
     pub author: String,
+    /// the picture's address of who the row shows: Jira's assignee, GitHub's opener
     pub face: String,
     pub updated: DateTime<Utc>,
     /// Jira's issue type ("Bug") or "pr", "issue"

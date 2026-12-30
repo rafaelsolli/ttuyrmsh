@@ -67,7 +67,7 @@ pub struct ItemRow {
     yours: bool,
     who: String,
     author: String,
-    /// their picture, through the app; empty: none
+    /// `who`'s picture, through the app; empty: none
     face: String,
     ms: i64,
     kind: String,

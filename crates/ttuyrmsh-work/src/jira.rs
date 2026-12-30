@@ -82,7 +82,7 @@ fn item(i: &Value, site: &str) -> Option<Item> {
         yours: false,
         who: f["assignee"]["displayName"].as_str().unwrap_or("").to_string(),
         author: author["displayName"].as_str().unwrap_or("").to_string(),
-        face: author["avatarUrls"]["48x48"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("").to_string(),
+        face: f["assignee"]["avatarUrls"]["48x48"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("").to_string(),
         updated,
         kind: f["issuetype"]["name"].as_str().unwrap_or("").to_string(),
         key,
@@ -306,10 +306,13 @@ mod tests {
 
     #[test]
     fn an_item_as_jira_has_it() {
-        let j = json!({ "key": "ABC-7", "fields": { "summary": "Corrigir login", "status": { "name": "Em andamento", "statusCategory": { "key": "indeterminate" } }, "assignee": { "displayName": "Ana Souza" }, "reporter": { "displayName": "Bia Rocha", "avatarUrls": { "48x48": "https://example.com/bia.png" } }, "updated": "2026-01-02T10:00:00.000-0300", "issuetype": { "name": "Bug" } } });
+        let j = json!({ "key": "ABC-7", "fields": { "summary": "Corrigir login", "status": { "name": "Em andamento", "statusCategory": { "key": "indeterminate" } }, "assignee": { "displayName": "Ana Souza", "avatarUrls": { "48x48": "https://example.com/ana.png" } }, "reporter": { "displayName": "Bia Rocha", "avatarUrls": { "48x48": "https://example.com/bia.png" } }, "updated": "2026-01-02T10:00:00.000-0300", "issuetype": { "name": "Bug" } } });
         let i = item(&j, "https://acme.atlassian.net").unwrap();
-        assert_eq!((i.who.as_str(), i.author.as_str(), i.face.as_str()), ("Ana Souza", "Bia Rocha", "https://example.com/bia.png"));
+        assert_eq!((i.who.as_str(), i.author.as_str(), i.face.as_str()), ("Ana Souza", "Bia Rocha", "https://example.com/ana.png"));
         assert_eq!((i.url.as_str(), i.state.as_str(), i.updated.to_rfc3339().as_str()), ("https://acme.atlassian.net/browse/ABC-7", "doing", "2026-01-02T13:00:00+00:00"));
+        let nobody = json!({ "key": "ABC-8", "fields": { "assignee": null, "reporter": { "displayName": "Bia Rocha", "avatarUrls": { "48x48": "https://example.com/bia.png" } } } });
+        let i = item(&nobody, "https://acme.atlassian.net").unwrap();
+        assert_eq!((i.who.as_str(), i.face.as_str()), ("", ""));
     }
 
     #[test]
