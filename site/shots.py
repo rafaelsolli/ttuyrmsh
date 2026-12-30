@@ -15,8 +15,14 @@ BENCH = os.path.join(HERE, "..", "bench")
 CLEAN = """(async () => { closeMention(); $("compose").innerHTML = ""; $("compose").dispatchEvent(new Event("input")); $("context-x").click(); $("fmt-toggle").click(); document.activeElement.blur(); await new Promise((r) => setTimeout(r, 150)); %s; return true; })()"""
 END = '$("messages").scrollTop = 1e9'
 WRITE = """(async () => { closeMention(); setContext(null); setEditor('%s'); await new Promise((r) => setTimeout(r, 200)); return true; })()"""
-# name: (scene, script after it, clip, theme)
+# the task open, with your actions on it
+ACTIONS = """(async () => { closeMention(); agentsHere = true; document.querySelector("#work-list .chat.work").click(); await new Promise((r) => setTimeout(r, 600)); [...document.querySelectorAll("#panel .icon-btn")].find((b) => b.title === t("Claude Code")).click(); await new Promise((r) => setTimeout(r, 300)); return true; })()"""
+# name: (scene, script after it, clip, theme[, the window's height])
 GUI = {
+    "desk": ("agents", None, None, "light", 900),
+    "desk-dark": ("agents", None, None, "dark", 900),
+    "music": ("agents", None, "1160,614,1500,800", "light", 900),
+    "actions": (None, ACTIONS, "360,0,1160,560", "light"),
     "app": ("call", CLEAN % END, None, "light"),
     "app-dark": ("call", CLEAN % END, None, "dark"),
     "chat": (None, CLEAN % '$("messages").scrollTop = 1130', "360,48,1160,700", "light"),
@@ -52,9 +58,10 @@ def run(cmd, out, env=None):
 
 
 def gui(name, lang):
-    scene, js, clip, theme = GUI[name]
+    scene, js, clip, theme, *height = GUI[name]
     cmd = [f"{BENCH}/shot.py", "--lang", lang, "--theme", theme, "--scale", "1.6"]
     cmd += ["--scene", scene] if scene else []
+    cmd += ["--height", str(height[0])] if height else []
     js = js[lang] if isinstance(js, dict) else js
     cmd += ["--js", js] if js else []
     cmd += ["--clip", clip] if clip else []

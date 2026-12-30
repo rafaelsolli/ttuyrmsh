@@ -1,9 +1,9 @@
 <h1 align="center"><img src="crates/ttuyrmsh-gui/icons/icon.svg" width="72" alt=""><br>ttuyrmsh</h1>
 
 <p align="center">
-  <b>Your Teams chats, without the weight of Teams.</b><br>
-  Chats, meetings, e-mail, calendar and tasks in a light window, in your terminal,<br>
-  and as tools for your agents. In Rust, speaking Teams' own protocol.
+  <b>One light workstation for all your projects.</b><br>
+  Chat, e-mail, agents, calendar, tasks and music in one window,<br>
+  for people who run several projects at once and work with AI on all of them.
 </p>
 
 <p align="center">
@@ -22,13 +22,26 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/img/app-dark-en.webp">
-  <img src="site/img/app-en.webp" alt="The window: chats and e-mail on the left, a group chat with a private Claude summary, a meeting with nine cameras and the task list on the right; made-up people" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="site/img/desk-dark-en.webp">
+  <img src="site/img/desk-en.webp" alt="The window: chats, e-mail and agents on the left, a Claude Code session in the middle, the calendar, tasks and music on the right; all made up" width="100%">
 </picture>
 
-Teams is a whole browser that stays open all day to show you text.
-ttuyrmsh talks to the same service directly, keeps your chats on disk and
-gives the rest of the machine back:
+It began as a light client for Microsoft Teams and grew into the place where
+the whole day happens:
+
+- **Chat**: your Teams chats and meetings.
+- **E-mail**: Outlook, with threads that read like chats.
+- **Agents**: every Claude Code session on your computer, by project, and which
+  ones wait for you.
+- **Calendar**: the day, invitations, Join.
+- **Tasks**: Jira and GitHub, from all your projects.
+- **Music**: your Spotify.
+
+They work together: open a Jira issue, choose *Develop*, and an agent starts in
+that project's folder with the issue at hand, while you go on with your chats.
+
+And it is light. Teams is a whole browser that stays open all day; ttuyrmsh, in
+Rust, talks to the same services directly and keeps your chats on disk:
 
 |  | memory | opens in | CPU at rest |
 |---|---:|---:|---:|
@@ -37,7 +50,7 @@ gives the rest of the machine back:
 | **ttuyrmsh, the terminal app** | **33 MB** | **0.03 s** | **0.15%** |
 | **ttuyrmsh, the MCP server** | **8 MB** | **0.003 s** | **0%** |
 
-<sub>Same laptop, same account. [How it was measured](#numbers).</sub>
+<sub>Same laptop, same account. [How it was measured](#numbers). Each Claude Code session takes 100 MB or more of its own, here or in any terminal.</sub>
 
 ## Install
 
@@ -61,13 +74,16 @@ tells you. It installs when you say so: the button at the top of the window,
 
 ### The window
 
-It looks like Teams, on the system's webview instead of a bundled browser,
+Chats, e-mail and agents on the left, the day, the tasks and the music on the
+right, what you are working on in the middle. It runs on the system's webview instead of a bundled browser,
 in English, Portuguese and Spanish.
 
 - **Chats**: rich text both ways, reactions, replies, forwards, pins, polls,
   scheduled send, drafts per chat, edit history, nicknames and tags.
 - **E-mail** as conversations, **your calendar** with Join, and **lists from
   Jira and GitHub** you can comment on, move and approve.
+- **Music**: Spotify's buttons and your playlists, with Premium and
+  [a key of your own](https://rafaelsolli.github.io/ttuyrmsh/app.html#music).
 - **Search** as you type, offline, accents or not; Teams' own search below.
 
 <table>
@@ -83,11 +99,29 @@ in English, Portuguese and Spanish.
 
 [The app, part by part](https://rafaelsolli.github.io/ttuyrmsh/app.html)
 
+### Agents
+
+Claude Code runs in a terminal inside the window. The Agents block lists the
+sessions on this computer by folder, the ones from other terminals too:
+working, ready, or waiting for you. On Linux and Mac they go on while the
+window is closed.
+
+**Actions** are requests you write once, such as "Develop {key}" or "Review
+{url}", and start from a Jira issue, a pull request, a chat, an e-mail or an
+event. Each project remembers its folder.
+
+<p align="center">
+  <img src="site/img/actions-en.webp" alt="A Jira issue open, with the actions menu: Develop, New session about this, New action" width="80%">
+</p>
+
+[Agents, part by part](https://rafaelsolli.github.io/ttuyrmsh/ai.html#agents)
+
 ### Calls
 
 Meetings run in the side column: sound, up to nine cameras, shared screens,
 your camera and your screen. Call someone from your chat with them, or answer when
-they call (sound only, and new). The media stack loads only while a call
+they call, with sound and cameras (the cameras are new, and not yet tried with
+someone on the official Teams). The media stack loads only while a call
 runs. [How calls work](https://rafaelsolli.github.io/ttuyrmsh/calls.html)
 
 ### The terminal app
@@ -112,7 +146,7 @@ ttuyrmsh watch                       # new messages, live
 
 [Keys and commands](https://rafaelsolli.github.io/ttuyrmsh/terminal.html)
 
-### Claude, and your agents
+### Claude in your chats, and Teams for your agents
 
 Frame a few messages and ask Claude about them, in a private Claude Code
 session that can also read your repository. Get a summary of the last day, or
@@ -220,11 +254,11 @@ operation pointing at the Rust that calls it. Open it in
 - **There is no server of ours.** Tokens and the cache stay on your machine,
   in files only you can read. It talks to Microsoft; to GitHub, for updates
   (you can turn that off) and your lists there; to Jira and to Spotify, if you add them; and to
-  Claude, about what you ask.
+  Claude, about what you ask and in the sessions you start.
 - **It can break.** The APIs are undocumented and change now and then; the fix
   comes as an update.
-- **Not here:** teams and channels, several accounts at once, video in 1:1
-  calls, calls on a Mac, Intel Macs.
+- **Not here:** teams and channels, several accounts at once, sharing your
+  screen in 1:1 calls, calls on a Mac, Intel Macs.
 
 [More questions and what to do about problems](https://rafaelsolli.github.io/ttuyrmsh/help.html)
 

@@ -441,6 +441,49 @@ SCENES = {
   return true;
 })()
 """,
+    # the whole desk: Claude Code sessions by folder on the left, one of them in
+    # the middle (what it says is made up too), the day, the tasks and the music on the right
+    "agents": """
+(async () => {
+  closeMention();
+  setContext(null);
+  $("compose").innerHTML = "";
+  $("compose").dispatchEvent(new Event("input"));
+  window.__MUSIC = true;
+  agentsHere = true;
+  await loadMusic();
+  const at = (min) => Date.now() - min * 60e3;
+  const row = (id, state, name, dir, min, kw) => ({ id, state, name, dir: "/home/mia/" + dir, at: at(min), why: "", place: "here", term: id, from: null, ...kw });
+  window.__emit("agents", [
+    row("t1", "busy", "Desenvolver · LUME-42", "app", 1, { from: { kind: "jira", key: "LUME-42", title: "Tela de login some no tema escuro" } }),
+    row("t2", "waiting", "Revisar · acme/app#34", "app", 4, { why: "permission prompt", from: { kind: "pr", key: "acme/app#34", title: "Nova tela de agenda" } }),
+    row("t3", "idle", "Exportar orçamento em PDF", "web", 22),
+    row("t4", "busy", "Textos do site novo", "site", 9),
+  ]);
+  const say = [
+    "\\x1b[48;5;237m\\x1b[1m > \\x1b[22mDesenvolva LUME-42: leia o que pede, faça a mudança e teste. \\x1b[0m", "",
+    "\\x1b[37m●\\x1b[0m O formulário de login usa uma cor fixa. Vou trocar pela do tema.", "",
+    "\\x1b[32m●\\x1b[0m \\x1b[1mRead\\x1b[0m(src/login/form.css)", "  \\x1b[2m⎿  Read 64 lines\\x1b[0m", "",
+    "\\x1b[32m●\\x1b[0m \\x1b[1mUpdate\\x1b[0m(src/login/form.css)", "  \\x1b[2m⎿  Added 2 lines, removed 2 lines\\x1b[0m",
+    "     \\x1b[2m12\\x1b[0m    .login-form {",
+    "     \\x1b[2m13\\x1b[0m \\x1b[48;5;52m-    color: #000;                      \\x1b[0m", "     \\x1b[2m14\\x1b[0m \\x1b[48;5;52m-    background: #000;                 \\x1b[0m",
+    "     \\x1b[2m13\\x1b[0m \\x1b[48;5;22m+    color: var(--ink);                \\x1b[0m", "     \\x1b[2m14\\x1b[0m \\x1b[48;5;22m+    background: var(--card);          \\x1b[0m",
+    "     \\x1b[2m15\\x1b[0m    }", "",
+    "\\x1b[32m●\\x1b[0m \\x1b[1mBash\\x1b[0m(npm test -- login)", "  \\x1b[2m⎿  24 passed\\x1b[0m", "",
+    "\\x1b[37m●\\x1b[0m Os testes passam. Falta conferir nos dois temas.", "",
+    "\\x1b[38;5;173m✻ Conferindo o tema escuro…\\x1b[0m \\x1b[2m(48s · esc to interrupt)\\x1b[0m",
+  ];
+  window.__TAURI__.core.Channel ||= class {};
+  const one = await openTerm("Desenvolver · LUME-42", "/home/mia/app", async () => "t1");
+  one.term.write(say.join("\\r\\n") + "\\x1b[?25l");
+  one.term.options.fontSize = 16;
+  one.fit.fit();
+  for (const [k, v] of [["agents", 325], ["chats", 262], ["tasks", 270], ["music", 200]]) document.documentElement.style.setProperty(`--${k}-h`, v + "px");
+  toggleSec("agents:/home/mia/site", true);
+  await new Promise((r) => setTimeout(r, 400));
+  return true;
+})()
+""",
     # the bot's poll, before voting (--js 'pollVote()' to vote too)
     "poll": """
 (async () => {

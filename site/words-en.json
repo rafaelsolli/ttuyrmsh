@@ -80,5 +80,19 @@
 "Semana de 5 ou 7 dias": "Weeks of 5 or 7 days", "Arrastar para mudar o horário": "Drag to change the time",
 "Testei no Windows, tudo certo.": "Tried it on Windows, all good.", "Falta o fuso horário no cabeçalho.": "The header needs the time zone.",
 "Agenda em semana: 5 ou 7 dias": "Week view: 5 or 7 days", "Agenda não mostra o fuso": "Calendar hides the time zone", "agenda-nova": "new-calendar",
-"value = \"memória\"": "value = \"memory\""
+"value = \"memória\"": "value = \"memory\"",
+"Desenvolver · LUME-42": "Develop · LUME-42",
+"Revisar · acme/app#34": "Review · acme/app#34",
+"Textos do site novo": "Copy for the new site",
+"Desenvolva LUME-42: leia o que pede, faça a mudança e teste. ": "Develop LUME-42: read what it asks for, make the change and test it. ",
+"O formulário de login usa uma cor fixa. Vou trocar pela do tema.": "The login form uses a fixed colour. I'll switch it to the theme's.",
+"Os testes passam. Falta conferir nos dois temas.": "The tests pass. Next, a look at both themes.",
+"Conferindo o tema escuro…": "Checking the dark theme…",
+"Manhã de segunda": "Monday morning",
+"Ana e os Outros": "Ana and the Others",
+"\"Foco\"": "\"Focus\"",
+"Pra correr": "For running",
+"Festa da firma": "Office party",
+"Café frio": "Cold coffee",
+"Deploy na sexta": "Friday deploy"
 }

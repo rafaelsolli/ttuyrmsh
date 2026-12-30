@@ -71,7 +71,7 @@ def page(name, lang, src):
 <meta name="description" content="{html.escape(desc, quote=True)}">
 <meta property="og:title" content="{html.escape(title, quote=True)}">
 <meta property="og:description" content="{html.escape(desc, quote=True)}">
-<meta property="og:image" content="{SITE}img/app-{lang}.webp">
+<meta property="og:image" content="{SITE}img/desk-{lang}.webp">
 <link rel="canonical" href="{SITE}{'pt/' if lang == 'pt' else ''}{here}">
 <link rel="alternate" hreflang="en" href="{SITE}{here}">
 <link rel="alternate" hreflang="pt" href="{SITE}pt/{here}">
