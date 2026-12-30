@@ -1359,7 +1359,7 @@ async fn run(
                         let (what, link, body) = match media.answer(&offer.sdp, offer.new_peer).await {
                             Ok(sdp) => {
                                 log.sdp("our answer", &sdp);
-                                let carries = if was_direct { signal::direct_modalities(false, media.their_screen().is_some()) } else { signal::modalities(media.takes_video()) };
+                                let carries = if was_direct { signal::direct_modalities(media.picture_agreed(), media.their_screen().is_some()) } else { signal::modalities(media.takes_video()) };
                                 ("answering Teams' offer", "mediaAnswer", signal::media_answer_body(from, callbacks, &sdp, media_leg_id, &carries))
                             }
                             Err(e) => {
@@ -1993,7 +1993,7 @@ mod tests {
         let mut line = None;
         for _ in 0..2 {
             // the first time on the line of our own offer, the second on the
-            // one refused meanwhile, by the same name
+            // one refused meanwhile, by the same name, with our camera on
             let mut offer = ana.offer_screen().await;
             let mid = ana.share_mid_now();
             let name = line.get_or_insert_with(|| mid.clone()).clone();
@@ -2008,10 +2008,11 @@ mod tests {
             assert!(offer.contains("a=sendonly"), "{offer}");
             theirs(&offer);
             let body = posted(&mut posts, "/answer").await;
-            assert_eq!(body["mediaAnswer"]["callModalities"], json!(["Audio", "ScreenViewer"]));
+            assert_eq!(body["mediaAnswer"]["callModalities"], if name == mid { json!(["Audio", "ScreenViewer"]) } else { json!(["Audio", "Video", "ScreenViewer"]) });
             ana.answered_again(body["mediaAnswer"]["mediaContent"]["blob"].as_str().unwrap()).await.unwrap();
             sees(true, "shared").await;
             assert_eq!(seen.lock().unwrap().screen.as_ref(), Some(&name));
+            assert_eq!(ana.their_camera().is_some(), name != mid);
             // our camera on and off: the screen stays
             for on in [true, false] {
                 if name != mid {
@@ -2032,9 +2033,10 @@ mod tests {
             assert!(offer.contains("m=video 0 RTP/SAVP 34\r\n"), "{offer}");
             theirs(&offer);
             let body = posted(&mut posts, "/answer").await;
-            assert_eq!(body["mediaAnswer"]["callModalities"], json!(["Audio"]));
+            assert_eq!(body["mediaAnswer"]["callModalities"], if name == mid { json!(["Audio"]) } else { json!(["Audio", "Video"]) });
             ana.answered_again(body["mediaAnswer"]["mediaContent"]["blob"].as_str().unwrap()).await.unwrap();
             sees(false, "over").await;
+            assert_eq!(ana.their_camera().is_some(), name != mid);
             if name != mid {
                 // (Ana here would not know our offer's name for it)
                 break;
@@ -2047,13 +2049,7 @@ mod tests {
             assert!(ours.contains("m=video 0 "), "{ours}");
             let answer = bare(&ana.answer(&ours, false).await.unwrap());
             push("mediaAnswer", json!({ "mediaAnswer": { "mediaContent": { "blob": answer } } }));
-            for _ in 0..30 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            words.send(Command::ToggleCamera).unwrap();
-            let body = posted(&mut posts, "/offer").await;
-            let answer = bare(&ana.answer(body["mediaNegotiation"]["mediaContent"]["blob"].as_str().unwrap(), false).await.unwrap());
-            push("mediaAnswer", json!({ "mediaAnswer": { "mediaContent": { "blob": answer } } }));
+            // it stays on: the screen comes after it
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     }
