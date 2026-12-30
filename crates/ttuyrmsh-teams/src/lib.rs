@@ -22,6 +22,7 @@
 //! receives what the service sends.
 
 pub mod activity;
+pub mod app_cards;
 pub mod auth;
 pub mod browser;
 pub mod calendar;

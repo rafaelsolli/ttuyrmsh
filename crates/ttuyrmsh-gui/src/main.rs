@@ -129,6 +129,9 @@ pub(crate) struct MessageRow {
     /// a bot's card answered here (a poll): its view for you is asked for
     /// when it shows (`card_view`); what its cards are, to tell an edit
     card_ask: Option<String>,
+    /// the cards apps gave the message's links (a Jira issue, a pull
+    /// request), drawn as Teams does
+    app_cards: Vec<ttuyrmsh_core::app_cards::AppCard>,
     /// a thread or call event: the line to show instead of a bubble
     event: Option<String>,
     /// the same in parts, for the page to say in its language: an English
@@ -403,7 +406,8 @@ pub(crate) fn row(app: &App, m: &Message) -> Option<MessageRow> {
     };
     let mri = m.sender_mri().unwrap_or("");
     let sender = names.get(mri).map(str::to_string).or_else(|| m.imdisplayname.clone()).unwrap_or_default();
-    let body = m.card_html().or_else(|| m.content.clone()).unwrap_or_default();
+    let app_cards = if deleted { None } else { m.app_cards() };
+    let body = if app_cards.is_some() { m.card_html_but_apps() } else { m.card_html() }.or_else(|| m.content.clone()).unwrap_or_default();
     Some(MessageRow {
         id: m.sort_key().0,
         cmid: m.clientmessageid.clone(),
@@ -441,8 +445,10 @@ pub(crate) fn row(app: &App, m: &Message) -> Option<MessageRow> {
             .collect(),
         files: if deleted { Vec::new() } else { m.files().into_iter().map(|f| FileRow { preview: file_preview(&f), name: f.name, kind: f.kind, url: f.url }).collect() },
         links: if deleted { Vec::new() } else { link_cards(ttuyrmsh_core::links::previews(m)) },
-        link_ask: if deleted { None } else { ttuyrmsh_core::links::without_preview(m).filter(|_| ttuyrmsh_core::links::previews(m).is_empty()) },
+        // an app's card is the link's: no second one, as in Teams
+        link_ask: if deleted || app_cards.is_some() { None } else { ttuyrmsh_core::links::without_preview(m).filter(|_| ttuyrmsh_core::links::previews(m).is_empty()) },
         card_ask: (!deleted && m.has_card_actions()).then(|| ttuyrmsh_core::activity::card_rev(&serde_json::Value::Array(m.bot_cards()))),
+        app_cards: app_cards.into_iter().flatten().map(|c| c.for_page(&sanitize, &media_url)).collect(),
         event,
         event_url,
         event_t: activity.as_ref().map(|a| event_text(a, &app.me, &names)),

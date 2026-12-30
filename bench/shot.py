@@ -502,6 +502,28 @@ SCENES = {
   return true;
 })()
 """,
+    # a Jira issue's card under its link, as app_cards.rs lays it out (made up)
+    "appcard": """
+(() => {
+  const piece = (kind, more) => ({ space: "default", rule: false, id: null, hidden: false, align: "left", act: null, kind, ...more });
+  const text = (html, more) => piece("text", { html: "<p>" + html + "</p>", size: "default", bold: false, subtle: false, color: "default", lines: 2, ...more });
+  const box = (width, items, more) => piece("box", { items, width, middle: "center", back: null, min_height: null, ...more });
+  const pic = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" rx="1" fill="#5b5fc7"/></svg>');
+  const button = (title, positive) => ({ title, positive, act: null });
+  const m = msgs.filter((x) => !x.mine && x.html).pop();
+  m.html = '<p>essa é com você? <a href="https://example.com/browse/LUME-12">https://example.com/browse/LUME-12</a></p>';
+  m.app_cards = [{ app: "Jira", icon: pic, body: [
+    piece("columns", { columns: [
+      box("34px", [piece("image", { src: pic, alt: "", size: "medium", width: 30, height: 30, person: false })]),
+      box("stretch", [text('<a href="https://example.com/browse/LUME-12">LUME-12: Lista de chats mais leve</a>', { bold: true }), text("Assigned to Ana Souza", { size: "small", subtle: true, space: "none" })]),
+    ] }),
+    piece("columns", { space: "small", columns: [box("auto", [text("<b>Baixa</b>", { size: "small" })]), box("auto", [text("|", { size: "small" })], { space: "small" }), box("auto", [text("<b>PENDENTE</b>", { size: "small" })], { space: "small" })] }),
+    piece("columns", { space: "medium", columns: [box("stretch", [piece("buttons", { buttons: [button("Comment", true), button("Edit", false)] })]), box("auto", [piece("buttons", { buttons: [button("Notify", false)] })])] }),
+  ] }];
+  redrawMsg(m);
+  return true;
+})()
+""",
     # the first sign-in (nobody signed in yet): the code and its QR code
     # (the real one for login.microsoft.com/device, as qr_code gives it)
     "welcome": """

@@ -3664,6 +3664,7 @@ function drawMessage(m, first) {
   if (!m.deleted && m.forwards && m.forwards.length) forwardHeads(body, m.forwards);
   if (!m.deleted) quoteTimes(body);
   b.appendChild(body);
+  for (const c of m.app_cards || []) b.appendChild(appCard(c));
   for (const c of m.links || []) b.appendChild(linkCard(c));
   // a link that came without a card: Teams' preview service, once shown
   if (LIVE && m.link_ask && !(m.links || []).length) {
@@ -4576,6 +4577,91 @@ async function historyDialog(m) {
 }
 
 // a link's card: title, site, description, picture; opens the link
+// a card an app gave a link in the message (app_cards.rs), laid out as the
+// app sent it: its name on top, then its rows, pictures and buttons
+function appCard(c) {
+  const card = el("div", "appcard");
+  if (c.app) {
+    const head = el("div", "ac-app");
+    if (c.icon) head.appendChild(appPic(c.icon));
+    head.appendChild(el("span", null, c.app));
+    card.appendChild(head);
+  }
+  const named = new Map(); // id → its piece, for the ones that show and hide
+  const run = (act) => {
+    if (act.do === "open") return invoke("open_url", { url: act.url }).catch(() => {});
+    for (const [id, on] of act.targets) {
+      const e = named.get(id);
+      if (e) e.hidden = on == null ? !e.hidden : !on;
+    }
+  };
+  const draw = (p) => {
+    const e = el("div", `ac-${p.kind} sp-${p.space}` + (p.rule ? " rule" : "") + (p.align === "left" ? "" : " al-" + p.align));
+    if (p.id) named.set(p.id, e);
+    e.hidden = p.hidden;
+    if (p.kind === "text") {
+      e.classList.add("sz-" + p.size, "co-" + p.color);
+      e.classList.toggle("bold", p.bold);
+      e.classList.toggle("subtle", p.subtle);
+      if (p.lines) {
+        e.classList.add("cut");
+        e.style.webkitLineClamp = p.lines;
+      }
+      e.innerHTML = p.html; // sanitized in Rust (ammonia)
+    } else if (p.kind === "image") {
+      const img = appPic(p.src, p.alt);
+      img.classList.add("sz-" + p.size);
+      img.classList.toggle("person", p.person);
+      if (p.width) img.style.width = p.width + "px";
+      if (p.height) img.style.height = p.height + "px";
+      e.appendChild(img);
+    } else if (p.kind === "facts") {
+      for (const [k, v] of p.facts) e.append(el("b", null, k), el("span", null, v));
+    } else if (p.kind === "columns") {
+      for (const x of p.columns) {
+        const col = draw(x);
+        if (x.width.endsWith("px")) col.style.flex = `0 0 ${x.width}`;
+        else if (x.width === "auto") col.style.flex = "0 1 auto";
+        else col.style.flex = `${x.width === "stretch" ? 1 : x.width} 1 0`;
+        e.appendChild(col);
+      }
+    } else if (p.kind === "box") {
+      if (p.middle) e.classList.add("mid-" + p.middle);
+      if (p.back) e.style.backgroundImage = `url("${p.back}")`;
+      if (p.min_height) e.style.minHeight = p.min_height + "px";
+      e.append(...p.items.map(draw));
+    } else if (p.kind === "buttons") {
+      for (const b of p.buttons) {
+        const btn = el("button", "cardbtn" + (b.positive ? " positive" : ""), b.title);
+        btn.disabled = !b.act;
+        if (!b.act) btn.title = t("Only in Teams");
+        else btn.addEventListener("click", (ev) => (ev.stopPropagation(), run(b.act)));
+        e.appendChild(btn);
+      }
+    }
+    if (p.act) {
+      e.classList.add("act");
+      e.addEventListener("click", (ev) => {
+        if (ev.target.closest("a, button")) return; // it has its own
+        ev.stopPropagation();
+        run(p.act);
+      });
+    }
+    return e;
+  };
+  card.append(...c.body.map(draw));
+  return card;
+}
+
+function appPic(src, alt) {
+  const img = el("img");
+  img.src = src;
+  img.alt = alt || "";
+  img.loading = "lazy";
+  img.addEventListener("error", (e) => (e.stopPropagation(), img.remove()));
+  return img;
+}
+
 function linkCard(c) {
   const card = el("button", "linkcard");
   card.title = c.url;
@@ -4620,7 +4706,7 @@ $("msgs").addEventListener("click", (e) => {
   invoke("open_image", { full: img.dataset.full }).catch((err) => toast(t("Couldn't open it: {0}", { 0: err })));
 });
 $("msgs").addEventListener("error", (e) => {
-  if (e.target.tagName !== "IMG" || e.target.matches(".emoji, .photo") || e.target.closest(".filepic")) return; // emoji.js, putPhoto and filePic have those
+  if (e.target.tagName !== "IMG" || e.target.matches(".emoji, .photo") || e.target.closest(".filepic, .appcard")) return; // emoji.js, putPhoto, filePic and appPic have those
   if (BENCH) invoke("ready", { what: "image failed", at: Date.now() });
   e.target.replaceWith(el("span", "imgph", t("Image unavailable")));
 }, true);

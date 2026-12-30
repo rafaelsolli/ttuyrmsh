@@ -213,8 +213,18 @@ impl Message {
     /// message's text followed by the cards it carries (`properties.cards`:
     /// link previews, apps' cards, voice messages, code snippets, Loop).
     pub fn card_html(&self) -> Option<String> {
+        self.card_html_with(true)
+    }
+
+    /// The same without the Adaptive Cards a message carries, for who draws
+    /// them from `app_cards`.
+    pub fn card_html_but_apps(&self) -> Option<String> {
+        self.card_html_with(false)
+    }
+
+    fn card_html_with(&self, adaptive: bool) -> Option<String> {
         if !self.is_card() {
-            let cards = self.attached_cards();
+            let cards = self.attached_cards(adaptive);
             if cards.is_empty() {
                 return None;
             }
@@ -270,22 +280,27 @@ impl Message {
         self.sender_mri().is_some_and(|s| s.starts_with("28:"))
     }
 
-    /// The cards in `properties.cards`, each as HTML; a link preview the
-    /// sender hid is left out.
-    fn attached_cards(&self) -> Vec<String> {
-        let cards: Vec<Value> = match self.properties.get("cards") {
+    /// The cards in `properties.cards`, but a link preview the sender hid.
+    pub(crate) fn shown_cards(&self) -> Vec<Value> {
+        let mut cards: Vec<Value> = match self.properties.get("cards") {
             Some(Value::String(s)) if s.len() > 2 => serde_json::from_str(s).unwrap_or_default(),
             Some(Value::Array(a)) => a.clone(),
             _ => return Vec::new(),
         };
+        cards.retain(|c| c["previewHidden"].as_bool() != Some(true));
         cards
+    }
+
+    /// Those cards, each as HTML; `adaptive`: the Adaptive Cards too (else
+    /// they are drawn apart, from `app_cards`).
+    fn attached_cards(&self, adaptive: bool) -> Vec<String> {
+        self.shown_cards()
             .iter()
-            .filter(|c| c["previewHidden"].as_bool() != Some(true))
             .filter_map(|c| {
                 let content = &c["content"];
                 let ty = c["contentType"].as_str().unwrap_or("");
                 let html = match ty.rsplit('.').next().unwrap_or("") {
-                    "adaptive" => parts_html(&card_view(content)),
+                    "adaptive" if adaptive => parts_html(&card_view(content)),
                     "audio" => format!("<p>🎤 Voice message{}</p>", content["duration"].as_str().and_then(iso_duration).map(|d| format!(" · {d}")).unwrap_or_default()),
                     "codesnippet" => {
                         let lang = content["language"].as_str().filter(|l| !l.is_empty() && *l != "Text").map(|l| format!(" ({l})")).unwrap_or_default();
