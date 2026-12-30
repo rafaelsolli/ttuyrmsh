@@ -243,10 +243,20 @@ function workRowMenu(li, anchor) {
   ], anchor);
 }
 
+// how far an open pull request is, as GitHub colors it: green once approved
+// (whatever is still in the way, its words say), red when stopped, yellow
+// while it waits for a review, orange when that review is yours
+function prMark(r) {
+  if (r.kind !== "pr" || r.state !== "open") return "";
+  if (/^(approved|ready)/.test(r.status)) return " pr-ok";
+  if (r.status === "your review requested") return " pr-ask";
+  return ["changes requested", "merge conflicts", "checks failing"].includes(r.status) ? " pr-bad" : " pr-wait";
+}
+
 // as a session's in Agents: who wrote it with its state's dot, the title,
 // and under it the status and the key
 function workRow(r, source, listId) {
-  const li = el("li", "chat work st-" + r.state + (r.yours ? " yours" : ""));
+  const li = el("li", "chat work st-" + r.state + prMark(r));
   li.listId = listId;
   li.setAttribute("role", "option");
   li.work = r;

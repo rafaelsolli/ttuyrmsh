@@ -2641,8 +2641,10 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 .ag-row.ended .ag-mark::after { display: none; }
 .work.st-doing .ag-mark::after { background: #4f8cf7; }
 .work:is(.st-done, .st-open) .ag-mark::after { background: #6bb700; }
-/* its next step is yours: as a session that waits for you */
-.work.yours .ag-mark::after { background: #e97548; }
+/* an open pull request (prMark, work.js) */
+.work.pr-wait .ag-mark::after { background: #e8b931; }
+.work.pr-ask .ag-mark::after { background: #e97548; }
+.work.pr-bad .ag-mark::after { background: #d9534f; }
 .work.st-merged .ag-mark::after { background: #8b6cf0; }
 .work.st-closed .ag-mark::after { background: #d9534f; }
 :is(.ag-row, .ag-talk).waiting .name { font-weight: 700; color: var(--fg); }

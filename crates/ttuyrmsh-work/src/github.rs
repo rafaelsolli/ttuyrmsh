@@ -155,15 +155,17 @@ fn waits_for(p: &Value, me: &str) -> (&'static str, bool) {
     if decision == Some("CHANGES_REQUESTED") || (decision.is_none() && has("CHANGES_REQUESTED")) {
         return ("changes requested", mine);
     }
+    // approved stays said, whatever else is in the way: it is further on
+    let approved = decision == Some("APPROVED") || (decision.is_none() && has("APPROVED"));
     if p["mergeable"].as_str() == Some("CONFLICTING") {
-        return ("merge conflicts", mine);
+        return (if approved { "approved, with conflicts" } else { "merge conflicts" }, mine);
     }
     if matches!(checks, Some("FAILURE" | "ERROR")) {
-        return ("checks failing", mine);
+        return (if approved { "approved, checks failing" } else { "checks failing" }, mine);
     }
-    if decision == Some("APPROVED") || (decision.is_none() && has("APPROVED")) {
+    if approved {
         return match (checks, p["mergeStateStatus"].as_str()) {
-            (Some("PENDING" | "EXPECTED"), _) => ("checks running", false),
+            (Some("PENDING" | "EXPECTED"), _) => ("approved, checks running", false),
             (_, Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE")) => ("ready to merge", mine),
             (_, Some("BEHIND")) => ("approved, branch out of date", mine),
             _ => ("approved", mine),
@@ -565,13 +567,15 @@ mod tests {
             assert_eq!(pr(mine, json!({ "reviewDecision": "CHANGES_REQUESTED" })), ("changes requested", mine));
             assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "CHANGES_REQUESTED", "11:00")] } })), ("changes requested", mine));
             assert_eq!(pr(mine, json!({ "mergeable": "CONFLICTING", "commits": checks("FAILURE") })), ("merge conflicts", mine));
-            assert_eq!(pr(mine, json!({ "reviewDecision": "APPROVED", "commits": checks("FAILURE") })), ("checks failing", mine));
+            assert_eq!(pr(mine, json!({ "reviewDecision": "APPROVED", "commits": checks("FAILURE") })), ("approved, checks failing", mine));
+            assert_eq!(pr(mine, json!({ "commits": checks("FAILURE") })), ("checks failing", mine));
+            assert_eq!(pr(mine, json!({ "reviewDecision": "APPROVED", "mergeable": "CONFLICTING" })), ("approved, with conflicts", mine));
             assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "APPROVED", "11:00")] } })), ("ready to merge", mine));
             assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "11:00")] } })), ("review comments", mine));
         }
         assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "mergeStateStatus": "BLOCKED" })), ("approved", true));
         assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "mergeStateStatus": "BEHIND" })), ("approved, branch out of date", true));
-        assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "commits": checks("PENDING") })), ("checks running", false));
+        assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "commits": checks("PENDING") })), ("approved, checks running", false));
         assert_eq!(pr(true, json!({ "reviewDecision": "REVIEW_REQUIRED", "latestReviews": { "nodes": [review("ana", "User", "APPROVED", "11:00")] } })), ("awaiting review", false), "one more is needed");
         // answered: by a commit after it, by the author's own words; a bot's never counts
         assert_eq!(pr(true, json!({ "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "09:00")] } })), ("awaiting review", false));
