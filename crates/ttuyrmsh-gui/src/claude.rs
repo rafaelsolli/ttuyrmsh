@@ -6,13 +6,14 @@
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use ttuyrmsh_core::ai::{self, Rewrite, Span, Talk};
 use ttuyrmsh_core::cache::{Frame, ACCOUNT};
 use ttuyrmsh_core::chatsvc::Message;
-use ttuyrmsh_core::{html, tomd};
+use ttuyrmsh_core::{html, media, tomd};
 
-use crate::live::err;
+use crate::live::{err, fresh_session, live};
 use crate::App;
 
 /// where its API key is kept, among the accounts
@@ -119,7 +120,7 @@ pub async fn summarize(h: AppHandle, conv: String, span: Option<String>) -> Resu
     }
     let (transcript, title) = {
         let names = app.names.read().map_err(|_| "names")?;
-        (transcript(msgs, &names), title(&app, &conv, &names))
+        (transcript(msgs, &names, body), title(&app, &conv, &names))
     };
     let mut what = span.label(msgs.len());
     let answer = ai::ask(&ai::summary_prompt(&title, &transcript), &ai::Ask::default()).await.map_err(err)?;
@@ -134,8 +135,9 @@ fn title(app: &App, conv: &str, names: &ttuyrmsh_core::profiles::Names) -> Strin
     app.cache.conversations(5000).ok().and_then(|cs| cs.into_iter().find(|c| c.id == conv)).map(|c| c.real_title(&app.me, names)).unwrap_or_default()
 }
 
-/// "[time] Name: text" lines of `msgs`, with people's own names.
-fn transcript(msgs: &[Message], names: &ttuyrmsh_core::profiles::Names) -> String {
+/// "[time] Name: text" lines of `msgs`, with people's own names;
+/// `body` gives a message's HTML.
+fn transcript(msgs: &[Message], names: &ttuyrmsh_core::profiles::Names, body: impl Fn(&Message) -> String) -> String {
     ai::transcript(msgs.iter().map(|m| {
         let who = m.sender_mri().and_then(|s| names.real(s)).map(str::to_string).or_else(|| m.imdisplayname.clone()).unwrap_or_default();
         let when = m
@@ -143,15 +145,79 @@ fn transcript(msgs: &[Message], names: &ttuyrmsh_core::profiles::Names) -> Strin
             .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
             .map(|t| t.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
             .unwrap_or_default();
-        let body = m.card_html().or_else(|| m.content.clone()).unwrap_or_default();
-        (when, who, html::to_plain(&body))
+        (when, who, html::to_plain(&body(m)))
     }))
 }
 
+fn body(m: &Message) -> String {
+    m.card_html().or_else(|| m.content.clone()).unwrap_or_default()
+}
+
+/// `body`, and the pictures sent as files, which are not in it.
+fn body_with_files(m: &Message) -> String {
+    let mut html = body(m);
+    for p in m.files().into_iter().filter_map(|f| f.preview) {
+        html.push_str(&format!("<p><img src=\"{}\"></p>", p.url.replace('&', "&amp;").replace('"', "&quot;")));
+    }
+    html
+}
+
+/// The most pictures that go along with a chat's text: its latest.
+const PICTURES: usize = 30;
+/// How long they may take, all together; what is late stays behind.
+const PICTURES_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The pictures of `msgs`, as they were sent, in `media::image_dir`: the
+/// file's name by the picture's address. One that can't be had is left out.
+async fn pictures(app: &App, msgs: &[Message]) -> HashMap<String, String> {
+    let mut urls: Vec<String> = Vec::new();
+    for url in msgs.iter().rev().flat_map(|m| media::pictures(&body_with_files(m))) {
+        if urls.len() < PICTURES && !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    let mut got = HashMap::new();
+    if urls.is_empty() {
+        return got;
+    }
+    let until = tokio::time::Instant::now() + PICTURES_WAIT;
+    let Ok(b) = live(app) else { return got };
+    let Ok(Ok(session)) = tokio::time::timeout_at(until, fresh_session(&b)).await else { return got };
+    let mut all = tokio::task::JoinSet::new();
+    for url in urls {
+        let (b, session) = (b.clone(), session.clone());
+        all.spawn(async move {
+            let file = media::fetch_original(&b.http, &session, &url).await;
+            (url, file)
+        });
+    }
+    while let Ok(Some(done)) = tokio::time::timeout_at(until, all.join_next()).await {
+        match done {
+            Ok((url, Ok(file))) => {
+                if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+                    got.insert(url, name.to_string());
+                }
+            }
+            Ok((_, Err(e))) => eprintln!("ttuyrmsh-gui: a picture for Claude: {e}"),
+            Err(_) => {}
+        }
+    }
+    got
+}
+
+/// A chat's messages for a session of Claude Code.
+#[derive(Serialize)]
+pub struct ChatText {
+    text: String,
+    /// the files, in `media::image_dir`, of the pictures it names
+    pictures: Vec<String>,
+}
+
 /// The chat's messages as text, for a session of Claude Code about them:
-/// from `first` to `last`, else its latest 80; with its title and id.
+/// from `first` to `last`, else its latest 80; with its title and id,
+/// and its pictures.
 #[tauri::command]
-pub fn chat_text(h: AppHandle, conv: String, first: Option<u64>, last: Option<u64>) -> Result<String, String> {
+pub async fn chat_text(h: AppHandle, conv: String, first: Option<u64>, last: Option<u64>) -> Result<ChatText, String> {
     let app = h.state::<App>();
     let mut msgs = match (first, last) {
         (Some(first), Some(last)) => {
@@ -162,8 +228,11 @@ pub fn chat_text(h: AppHandle, conv: String, first: Option<u64>, last: Option<u6
         _ => app.cache.messages_before(&conv, None, ai::SUMMARY_MESSAGES as u32).map_err(err)?,
     };
     msgs.retain(|m| m.is_chat());
+    let files = pictures(&app, &msgs).await;
+    let named = |m: &Message| media::name_pictures(&body_with_files(m), |url| format!("[image: {}]", files.get(&url).map_or("not downloaded", String::as_str)));
     let names = app.names.read().map_err(|_| "names")?;
-    Ok(format!("# {}\n\nMicrosoft Teams chat, id {conv}\n\n{}", title(&app, &conv, &names), transcript(&msgs, &names)))
+    let text = format!("# {}\n\nMicrosoft Teams chat, id {conv}\n\n{}", title(&app, &conv, &names), transcript(&msgs, &names, named));
+    Ok(ChatText { text, pictures: files.into_values().collect() })
 }
 
 /// The chat's frames: conversations with Claude about some of its messages.
@@ -258,7 +327,7 @@ pub async fn frame_answer(h: AppHandle, id: i64, text: String) -> Result<Vec<Pri
     let (system, transcript) = {
         let names = app.names.read().map_err(|_| "names")?;
         let me = names.get(&app.me).map(str::to_string).unwrap_or_else(|| "the user".into());
-        (ai::talk_system(&me, &title(&app, &frame.conv, &names), &frame.conv), transcript(&msgs, &names))
+        (ai::talk_system(&me, &title(&app, &frame.conv, &names), &frame.conv), transcript(&msgs, &names, body))
     };
     let exe = tui_exe().ok_or("Claude reads the chat through the ttuyrmsh program: put it next to ttuyrmsh-gui or on the PATH")?;
     let mcp = ai::mcp_config(&ttuyrmsh_core::session::config_dir().map_err(err)?, &exe, "talkback-mcp-gui.json").map_err(err)?;

@@ -78,6 +78,36 @@ pub async fn fetch_original(http: &Client, session: &Session, url: &str) -> Resu
     fetch_image(http, session, url).await
 }
 
+/// `html` with each picture of Teams' in it (not the emojis, nor the web's)
+/// as the text `name` gives for its address.
+pub fn name_pictures(html: &str, mut name: impl FnMut(String) -> String) -> String {
+    use crate::html::{attr, decode_entities};
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(i) = rest.find("<img") {
+        let Some(len) = rest[i..].find('>') else { break };
+        let (tag, end) = (&rest[i..i + len], i + len + 1);
+        out.push_str(&rest[..i]);
+        match attr(tag, " src").map(decode_entities) {
+            Some(url) if is_teams_media(&url) && !tag.contains("schema.skype.com/Emoji") => out.push_str(&name(url)),
+            _ => out.push_str(&rest[i..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The addresses of the pictures in `html`, in order (see [`name_pictures`]).
+pub fn pictures(html: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    name_pictures(html, |url| {
+        all.push(url);
+        String::new()
+    });
+    all
+}
+
 fn extension(content_type: Option<&str>, url: &str) -> &'static str {
     let ct = content_type.unwrap_or("").to_ascii_lowercase();
     let by_type = [
@@ -193,6 +223,23 @@ mod tests {
             Some("https://br-prod.asyncgw.teams.microsoft.com/v1/objects/0-x/views/imgpsh_fullsize_anim")
         );
         assert_eq!(original_url("https://media2.giphy.com/views/giphy.gif"), None);
+    }
+
+    #[test]
+    fn only_teams_pictures_are_named() {
+        let at = "https://br-prod.asyncgw.teams.microsoft.com/v1/objects";
+        let html = format!(
+            r#"<p>a<img alt="x" src="{at}/0-a/views/imgo?a=1&amp;b=2"> b<img itemtype="http://schema.skype.com/Emoji" src="{at}/0-e/views/imgo" alt=":cafe:"><img src="https://media2.giphy.com/x.gif"><img src="{at}/0-b/views/imgo"></p>"#
+        );
+        assert_eq!(pictures(&html), [format!("{at}/0-a/views/imgo?a=1&b=2"), format!("{at}/0-b/views/imgo")]);
+        let mut n = 0;
+        let named = name_pictures(&html, |_| {
+            n += 1;
+            format!("[image: {n}.png]")
+        });
+        assert_eq!(crate::html::to_plain(&named).matches("[image: ").count(), 2);
+        assert!(named.contains("a[image: 1.png] b<img itemtype") && named.ends_with("[image: 2.png]</p>"));
+        assert_eq!(name_pictures("a <img src=", |_| "x".into()), "a <img src=");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use ttuyrmsh_core::chatsvc::{new_client_message_id, ChatClient, Conversation, Co
 use ttuyrmsh_core::profiles::Names;
 use ttuyrmsh_core::reqwest::Client;
 use ttuyrmsh_core::session::Session;
-use ttuyrmsh_core::{calendar, html, mail, outlook_settings, reactions, search, share, signatures};
+use ttuyrmsh_core::{calendar, html, mail, media, outlook_settings, reactions, search, share, signatures};
 use ttuyrmsh_work::{self as work, lists};
 
 /// The protocol version answered when the client asks for none we know.
@@ -579,6 +579,7 @@ impl Server {
             "text": ttuyrmsh_core::tomd::to_markdown(&body).text.trim(),
             "reply_to": reply,
             "files": m.files().iter().map(|f| json!({ "name": f.name })).collect::<Vec<_>>(),
+            "images": (1..=media::pictures(&body).len()).map(image_name).collect::<Vec<_>>(),
             "edited": m.is_edited(),
         })
     }
@@ -639,6 +640,23 @@ impl Server {
     async fn download(&mut self, chat: &str, id: &str, name: Option<&str>) -> Result<Value> {
         let m = self.client().await?.message(chat, id).await?;
         let files = m.files();
+        // a picture in the text: by the name message_json gives it, or when
+        // there is nothing else
+        let content = m.card_html().or_else(|| m.content.clone()).unwrap_or_default();
+        let body = html::split_reply(&content).map_or(content, |(_, rest)| rest);
+        let pictures = media::pictures(&body);
+        let at = match name {
+            Some(n) if files.iter().any(|f| f.name == n) => None,
+            Some(n) => (0..pictures.len()).find(|i| image_name(i + 1) == n),
+            None => (files.is_empty() && !pictures.is_empty()).then_some(0),
+        };
+        if let Some(i) = at {
+            self.session.ensure_fresh(&self.http).await?;
+            let kept = media::fetch_original(&self.http, &self.session, &pictures[i]).await?;
+            let ext = kept.extension().and_then(|e| e.to_str()).unwrap_or("jpg");
+            let path = share::save(&share::downloads_dir()?, &format!("teams-{id}-{}.{ext}", i + 1), &std::fs::read(&kept)?)?;
+            return Ok(json!({ "path": path.display().to_string(), "name": image_name(i + 1) }));
+        }
         let f = match name {
             Some(n) => files.iter().find(|f| f.name == n),
             None => files.first(),
@@ -765,12 +783,17 @@ async fn call_status() -> Result<Value> {
     Ok(v)
 }
 
+/// What the `n`th picture in a message's text is called, from 1.
+fn image_name(n: usize) -> String {
+    format!("image-{n}")
+}
+
 fn tools() -> Value {
     let chat = json!({ "type": "string", "description": "a chat id, \"me\" for your own Notes chat, or part of the chat's title" });
     json!([
         { "name": "list_chats", "description": "Your Teams chats, most recent first: id, title, kind and the last message.",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string", "description": "only chats whose title has this" }, "limit": { "type": "integer", "default": 30 } } } },
-        { "name": "read_chat", "description": "The latest messages of a chat, oldest first, as Markdown (with ids, senders, replies and file names).",
+        { "name": "read_chat", "description": "The latest messages of a chat, oldest first, as Markdown (with ids, senders, replies, and the names of files and images: download_file gets them).",
           "inputSchema": { "type": "object", "properties": { "chat": chat, "limit": { "type": "integer", "default": 30 } }, "required": ["chat"] } },
         { "name": "search_messages", "description": "Find messages by their words: in the local cache (fast), or with server: true in Teams' own search (also what was never downloaded).",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string" }, "chat": chat, "limit": { "type": "integer", "default": 20 }, "server": { "type": "boolean", "default": false } }, "required": ["query"] } },
@@ -782,8 +805,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "chat": chat, "messages": { "type": "integer" }, "hours": { "type": "integer" } }, "required": ["chat"] } },
         { "name": "save_draft", "description": "Propose a reply (Markdown) in a chat without sending it: the user sees it in ttuyrmsh, only on this computer, and sends it, changes it or drops it.",
           "inputSchema": { "type": "object", "properties": { "chat": chat, "text": { "type": "string" } }, "required": ["chat", "text"] } },
-        { "name": "download_file", "description": "Download a file attached to a message into the Downloads folder; answers its path, to read it from disk.",
-          "inputSchema": { "type": "object", "properties": { "chat": chat, "message_id": { "type": "string" }, "name": { "type": "string", "description": "which file, when the message has several" } }, "required": ["chat", "message_id"] } },
+        { "name": "download_file", "description": "Download a file attached to a message, or an image in its text, into the Downloads folder; answers its path, to read it from disk.",
+          "inputSchema": { "type": "object", "properties": { "chat": chat, "message_id": { "type": "string" }, "name": { "type": "string", "description": "which of its files or images (image-1…), when the message has several" } }, "required": ["chat", "message_id"] } },
         { "name": "agenda", "description": "Your calendar from now on: each event's id, times, people and their answers, join link and chat id.",
           "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "default": 1 } } } },
         { "name": "create_event", "description": "Make an event in the user's Outlook calendar: a time of their own, or a meeting (its people get the invitation by e-mail at once). Can have a Teams link, a place, a description, a reminder, and repeat.",

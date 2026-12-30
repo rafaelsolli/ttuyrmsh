@@ -34,7 +34,7 @@ async function saveActions(change) {
 
 // ---- the menus ------------------------------------------------------------------
 
-// `item`: { kind, key, title, project, fields, context: async () => text }
+// `item`: { kind, key, title, project, fields, context: async () => text, or { text, pictures } }
 function actionItems(item) {
   const mine = myActions.actions.filter((a) => a.scopes.includes(item.kind));
   return [
@@ -73,8 +73,9 @@ function actionDir(a, item) {
 async function startAction(a, item, dir, prompt) {
   const name = [a.name, item.key && item.project ? item.key : item.title].filter(Boolean).join(" · ").slice(0, 80);
   try {
-    const context = await item.context();
-    await openTerm(name, dir, (o) => invoke("agent_start", { new: { dir, prompt: fillAction(prompt, item.fields), name, context, from: { kind: item.kind, key: item.key, title: item.title } }, ...o }));
+    const got = await item.context();
+    const { text: context, pictures = [] } = typeof got === "string" ? { text: got } : got;
+    await openTerm(name, dir, (o) => invoke("agent_start", { new: { dir, prompt: fillAction(prompt, item.fields), name, context, pictures, from: { kind: item.kind, key: item.key, title: item.title } }, ...o }));
   } catch (e) {
     toast(t("Couldn't: {0}", { 0: e }));
   }

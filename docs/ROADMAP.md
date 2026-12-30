@@ -968,6 +968,9 @@ there when the other needs it. Checked items are done in the GUI.
       may read without asking; `--add-dir` would ask to trust the folder.
       Titles and other people's text are not fields: they would speak as
       you. The file goes with the session's line on the board
+    - [x] A chat's pictures go along (2026-12-30): the latest 30, as they
+      were sent, next to that file and named in it; the MCP's `read_chat`
+      lists a message's `images` and `download_file` gets them
     - [x] A block of its own at the foot of the left column, under the
       e-mails, as Music is on the right (2026-12-29): it folds, its line
       drags its height, the narrow column has a button for it. No row in
