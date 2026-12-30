@@ -107,6 +107,8 @@ fn item(i: &Value) -> Option<Item> {
         status: state.to_string(),
         state: state.to_string(),
         who: i["user"]["login"].as_str().unwrap_or("").to_string(),
+        author: i["user"]["login"].as_str().unwrap_or("").to_string(),
+        face: i["user"]["avatar_url"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("").to_string(),
         updated: i["updated_at"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc)).unwrap_or_default(),
         kind: if pr { "pr" } else { "issue" }.into(),
     })
@@ -247,7 +249,7 @@ fn detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &Value, r
         }
         i
     })
-    .unwrap_or(Item { key: key.into(), title: String::new(), url: String::new(), status: String::new(), state: String::new(), who: String::new(), updated: Utc::now(), kind: String::new() });
+    .unwrap_or(Item { key: key.into(), title: String::new(), url: String::new(), status: String::new(), state: String::new(), who: String::new(), author: String::new(), face: String::new(), updated: Utc::now(), kind: String::new() });
     let login = |v: &Value| v["login"].as_str().unwrap_or("").to_string();
     let mut facts = vec![
         ("author".to_string(), login(&issue["user"])),
@@ -446,9 +448,10 @@ mod tests {
 
     #[test]
     fn an_item_as_github_has_it() {
-        let g = json!({ "number": 34, "title": "Nova tela", "html_url": "https://github.com/acme/app/pull/34", "state": "closed", "pull_request": { "merged_at": "2026-01-02T10:00:00Z" }, "user": { "login": "bia" }, "updated_at": "2026-01-02T10:00:00Z", "repository_url": "https://api.github.com/repos/acme/app" });
+        let g = json!({ "number": 34, "title": "Nova tela", "html_url": "https://github.com/acme/app/pull/34", "state": "closed", "pull_request": { "merged_at": "2026-01-02T10:00:00Z" }, "user": { "login": "bia", "avatar_url": "https://example.com/bia.png" }, "updated_at": "2026-01-02T10:00:00Z", "repository_url": "https://api.github.com/repos/acme/app" });
         let i = item(&g).unwrap();
         assert_eq!((i.key.as_str(), i.state.as_str(), i.kind.as_str()), ("acme/app#34", "merged", "pr"));
+        assert_eq!((i.author.as_str(), i.face.as_str()), ("bia", "https://example.com/bia.png"));
     }
 
     #[test]

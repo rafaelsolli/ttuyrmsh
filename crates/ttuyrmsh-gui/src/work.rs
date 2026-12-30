@@ -65,6 +65,9 @@ pub struct ItemRow {
     status: String,
     state: String,
     who: String,
+    author: String,
+    /// their picture, through the app; empty: none
+    face: String,
     ms: i64,
     kind: String,
 }
@@ -77,9 +80,14 @@ pub async fn work_items(h: AppHandle, id: String) -> Result<(Vec<ItemRow>, Optio
     let (items, page) = lists::items(http(), &app.cache, &id, MAX).await.map_err(err)?;
     let rows = items
         .into_iter()
-        .map(|i| ItemRow { key: i.key, title: i.title, url: i.url, status: i.status, state: i.state, who: i.who, ms: i.updated.timestamp_millis(), kind: i.kind })
+        .map(|i| ItemRow { key: i.key, title: i.title, url: i.url, status: i.status, state: i.state, who: i.who, author: i.author, face: if i.face.is_empty() { i.face } else { through_app(&i.face) }, ms: i.updated.timestamp_millis(), kind: i.kind })
         .collect();
     Ok((rows, page))
+}
+
+/// A picture's address, for the page to have it from the app.
+fn through_app(url: &str) -> String {
+    format!("media://localhost/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url.as_bytes()))
 }
 
 /// One issue or pull request of list `id` in full, its HTML cleaned:
@@ -100,7 +108,7 @@ pub async fn work_item(h: AppHandle, id: String, key: String) -> Result<Detail, 
     }
     // pictures through the app (it fetches them; the page fetches nothing)
     for (_, url) in &mut d.avatars {
-        *url = format!("media://localhost/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(url.as_bytes()));
+        *url = through_app(url);
     }
     Ok(d)
 }

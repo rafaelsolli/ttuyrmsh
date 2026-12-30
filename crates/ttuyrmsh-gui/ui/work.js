@@ -65,7 +65,7 @@ const workView = { words: "", only: { jira: false, github: false, open: false } 
 const workKeeps = (r) => {
   if (workView.only.open && ["done", "merged", "closed"].includes(r.state)) return false;
   const f = fold(workView.words.trim());
-  return !f || [r.title, r.key, r.who, r.status].some((x) => x && fold(String(x)).includes(f));
+  return !f || [r.title, r.key, r.who, r.author, r.status].some((x) => x && fold(String(x)).includes(f));
 };
 
 function workSections() {
@@ -243,22 +243,26 @@ function workRowMenu(li, anchor) {
   ], anchor);
 }
 
-// Jira's or GitHub's state, as a mark and a word
-const WORK_ICON = { todo: "note", doing: "arrows-clockwise", done: "check-circle", open: "warning-circle", draft: "pencil-simple-line", merged: "check-circle", closed: "x" };
-
+// who wrote it, its key and status, and what it asks
 function workRow(r, source, listId) {
-  const li = el("li", "chat work st-" + r.state);
+  const li = el("li", "chat work " + source);
   li.listId = listId;
   li.setAttribute("role", "option");
   li.work = r;
-  li.title = [r.key, r.status, r.who].filter(Boolean).join(" · ");
-  const mark = el("span", "wk-mark");
-  mark.appendChild(icon(r.kind === "pr" ? "code" : r.kind === "Bug" ? "bug" : WORK_ICON[r.state] || "note"));
-  const name = el("span", "name");
-  name.appendChild(el("span", "t", r.title || r.key));
   const status = source === "github" ? t(r.status) : r.status;
-  const prev = el("span", "prev", [r.key, status, r.who].filter(Boolean).join(" · "));
-  li.append(mark, name, el("span", "when", r.ms ? listTime(r.ms) : ""), prev);
+  // rows kept from before the author came: GitHub's `who` is them too
+  const author = r.author || (source === "github" ? r.who : "");
+  li.title = [r.key + " · " + status, r.title, author && t("Author") + ": " + author, source === "jira" && r.who && t("Assignee") + ": " + r.who].filter(Boolean).join("\n");
+  const key = el("span", "wk-key");
+  if (source === "jira") key.append(jiraType(r.kind), el("b", null, r.key));
+  else {
+    // the owner is on hover; too long, the repo is cut and never the number
+    const [repo, n] = r.key.split("#");
+    key.append(icon(r.kind === "pr" ? "code" : "warning-circle"), el("b", "wk-repo", repo.split("/").pop()), el("b", null, "#" + n));
+  }
+  const top = el("span", "wk-top");
+  top.append(key, el("span", "wk-status st-" + r.state, status), el("span", "when", r.ms ? listTime(r.ms) : ""));
+  li.append(workFace(author, 32, r.face), top, el("span", "wk-title", r.title || r.key));
   return li;
 }
 
@@ -354,11 +358,11 @@ function workAgo(ms) {
 // the pictures of the item open (name → address), and who you are
 let workFaces = new Map();
 const workMe = () => (typeof ME_NAME === "string" && ME_NAME) || t("You");
-function workFace(name, size) {
+function workFace(name, size, face) {
   const f = el("span", "wk-face", name ? initials(name) : "?");
   f.style.setProperty("--face", `hsl(${hash(name || "?") % 360} 45% 45%)`);
   if (size) f.style.setProperty("--size", size + "px");
-  const url = name && workFaces.get(name);
+  const url = face || (name && workFaces.get(name));
   if (url) {
     const img = el("img");
     img.src = url;
