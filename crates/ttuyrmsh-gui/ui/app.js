@@ -1385,6 +1385,7 @@ function closeResults() {
   if ($("results").hidden) return;
   $("results").hidden = true;
   $(behindResults || "empty").hidden = false;
+  chatBack();
 }
 
 function marked(text, q) {
@@ -1532,12 +1533,48 @@ function showPanel(kind) {
 function closePanel() {
   if (!panel) return;
   panel = null;
-  setTimeout(tellViewing, 0);
+  chatBack();
   $("panel").hidden = true;
   $("row-reminders").classList.remove("on");
   quickRows();
   if (current) $("conv").hidden = false;
   else $("empty").hidden = false;
+}
+
+// the open chat stays open behind what takes its place (a terminal, a task,
+// the results of a search): what comes meanwhile is not read, nor told to
+// the others as seen
+const chatInSight = () => !!current && !$("conv").hidden && document.hasFocus();
+
+// in sight again: what came meanwhile is read now, from its first message
+function chatBack() {
+  const was = current, opened = chatOpenings;
+  setTimeout(() => {
+    tellViewing();
+    // another chat, or this one again, opens in its place
+    if (!LIVE || !was || current?.id !== was.id || chatOpenings !== opened || !chatInSight()) return;
+    const c = chats.find((x) => x.id === was.id);
+    if (!c || !c.unread) return;
+    const had = newLineId;
+    newLineId = null;
+    landing = { line: true, readMs: c.read_ms, top: 0 };
+    markNewLine();
+    for (const id of new Set([had, newLineId])) {
+      const i = id == null ? -1 : msgs.findIndex((m) => m.id === id);
+      if (i > 0) redraw(i - 1); // the run before it ends there
+      if (i >= 0) redraw(i);
+    }
+    land();
+    unseen = 0;
+    drawJump();
+    readNow(c);
+  }, 0);
+}
+
+function readNow(c) {
+  c.unread = false;
+  drawChats();
+  invoke("mark_read", { conv: c.id }).catch(() => {});
 }
 
 const TITLES = { mentions: t("Mentions"), saved: t("Saved"), reminders: t("Reminders") };
@@ -4815,7 +4852,7 @@ listen("synced", ({ payload }) => {
     unseen += here.filter((m) => m.new && !m.row.mine && !m.row.event).length;
     drawJump();
   }
-  if (LIVE && document.hasFocus() && here.some((m) => m.new && !m.row.mine)) {
+  if (LIVE && chatInSight() && here.some((m) => m.new && !m.row.mine)) {
     invoke("mark_read", { conv: current.id }).catch(() => {});
   }
 });
@@ -4826,13 +4863,9 @@ listen("history", ({ payload: conv }) => {
 
 // back to the window: what came meanwhile in the open chat is read now
 window.addEventListener("focus", () => {
-  if (!LIVE || !current) return;
+  if (!LIVE || !chatInSight()) return;
   const c = chats.find((x) => x.id === current.id);
-  if (c && c.unread) {
-    c.unread = false;
-    drawChats();
-    invoke("mark_read", { conv: current.id }).catch(() => {});
-  }
+  if (c && c.unread) readNow(c);
 });
 
 // The way in: nobody signed in on this computer yet, or the login is over
