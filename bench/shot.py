@@ -186,6 +186,7 @@ MOCK = """
       case "music_search": return [{"uri": "spotify:track:1", "kind": "track", "name": "Manhã de segunda", "by": "Ana e os Outros", "cover": null, "url": "https://example.com/s", "ms": 201000}, {"uri": "spotify:track:2", "kind": "track", "name": "Café frio", "by": "Bia Rocha", "cover": null, "url": "https://example.com/s", "ms": 184000}, {"uri": "spotify:track:3", "kind": "track", "name": "Deploy na sexta", "by": "Caio Lima, Ana Souza", "cover": null, "url": "https://example.com/s", "ms": 233000}, {"uri": "spotify:playlist:1", "kind": "playlist", "name": "Foco", "by": "Mia Prado", "cover": null, "url": "https://example.com/s", "ms": 0}, {"uri": "spotify:album:1", "kind": "album", "name": "Lado B", "by": "Bia Rocha", "cover": null, "url": "https://example.com/s", "ms": 0}, {"uri": "spotify:artist:1", "kind": "artist", "name": "Bia Rocha", "by": "", "cover": null, "url": "https://example.com/s", "ms": 0}];
       case "music_devices": return [{ id: "d1", name: "Notebook", kind: "computer", active: true, volume: 60 }, { id: "d2", name: "Sala", kind: "speaker", active: false, volume: 30 }];
       case "agents_watch": return true;
+      case "term_write": (window.__wrote ||= []).push(a.text); return null;
       case "agent_past": {
         const all = [["p1", "Exportação em PDF sem as margens", "app", 26], ["p2", "Testes da agenda em semana", "web", 50], ["p3", "Trocar o ícone do app", "app", 80]].map(([id, name, dir, h]) => ({ id, name, dir: "/home/mia/" + dir, at: Date.now() - h * 3600e3 }));
         const hits = all.filter((p) => p.name.toLowerCase().includes((a.words || "").toLowerCase()));
@@ -460,14 +461,16 @@ SCENES = {
     row("t3", "idle", "Exportar orçamento em PDF", "web", 22),
     row("t4", "busy", "Textos do site novo", "site", 9),
   ]);
+  // Claude Code's colours on a dark ground and on a light one
+  const [asked, gone, added] = termDark() ? ["5;237", "5;52", "5;22"] : ["5;254", "2;255;215;215", "2;210;244;214"];
   const say = [
-    "\\x1b[48;5;237m\\x1b[1m > \\x1b[22mDesenvolva LUME-42: leia o que pede, faça a mudança e teste. \\x1b[0m", "",
+    `\\x1b[48;${asked}m\\x1b[1m > \\x1b[22mDesenvolva LUME-42: leia o que pede, faça a mudança e teste. \\x1b[0m`, "",
     "\\x1b[37m●\\x1b[0m O formulário de login usa uma cor fixa. Vou trocar pela do tema.", "",
     "\\x1b[32m●\\x1b[0m \\x1b[1mRead\\x1b[0m(src/login/form.css)", "  \\x1b[2m⎿  Read 64 lines\\x1b[0m", "",
     "\\x1b[32m●\\x1b[0m \\x1b[1mUpdate\\x1b[0m(src/login/form.css)", "  \\x1b[2m⎿  Added 2 lines, removed 2 lines\\x1b[0m",
     "     \\x1b[2m12\\x1b[0m    .login-form {",
-    "     \\x1b[2m13\\x1b[0m \\x1b[48;5;52m-    color: #000;                      \\x1b[0m", "     \\x1b[2m14\\x1b[0m \\x1b[48;5;52m-    background: #000;                 \\x1b[0m",
-    "     \\x1b[2m13\\x1b[0m \\x1b[48;5;22m+    color: var(--ink);                \\x1b[0m", "     \\x1b[2m14\\x1b[0m \\x1b[48;5;22m+    background: var(--card);          \\x1b[0m",
+    `     \\x1b[2m13\\x1b[0m \\x1b[48;${gone}m-    color: #000;                      \\x1b[0m`, `     \\x1b[2m14\\x1b[0m \\x1b[48;${gone}m-    background: #000;                 \\x1b[0m`,
+    `     \\x1b[2m13\\x1b[0m \\x1b[48;${added}m+    color: var(--ink);                \\x1b[0m`, `     \\x1b[2m14\\x1b[0m \\x1b[48;${added}m+    background: var(--card);          \\x1b[0m`,
     "     \\x1b[2m15\\x1b[0m    }", "",
     "\\x1b[32m●\\x1b[0m \\x1b[1mBash\\x1b[0m(npm test -- login)", "  \\x1b[2m⎿  24 passed\\x1b[0m", "",
     "\\x1b[37m●\\x1b[0m Os testes passam. Falta conferir nos dois temas.", "",

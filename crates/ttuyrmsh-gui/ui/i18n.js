@@ -65,6 +65,7 @@ let THEME = localStorage.getItem("theme") || "system";
 function applyTheme() {
   const dark = THEME === "dark" || (THEME === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  dispatchEvent(new Event("theme"));
 }
 applyTheme();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);

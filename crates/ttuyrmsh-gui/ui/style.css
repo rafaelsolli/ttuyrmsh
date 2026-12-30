@@ -2571,8 +2571,11 @@ body.tasks-folded .tasks { flex: none; height: auto; min-height: 0; }
 :is(body.cal-folded:not(.call-on), body.call-folded.call-on) :is(.tasks[hidden] ~ .music.open, body.tasks-folded .music.open) > .pane-grip { display: none; }
 
 /* Claude Code's terminal (term.js) */
-.term-room { flex: 1; min-height: 0; padding: 8px 0 0 10px; background: #1b1a19; overflow: hidden; }
-.term-room .xterm { height: 100%; }
+.term-room { flex: 1; min-height: 0; background: var(--card); overflow: hidden; }
+:root[data-theme="dark"] .term-room { background: #1b1a19; }
+/* the space around is the terminal's own: only that one is counted when its rows are */
+.term-room .xterm { height: 100%; box-sizing: border-box; padding: 8px 0 8px 10px; }
+.term-room .xterm .xterm-viewport { background: none !important; } /* its own is black, also around */
 
 /* the Agents block's rows (agents.js) */
 :is(#agents-list, .agt-fly) .sec .more { margin-right: 0; }

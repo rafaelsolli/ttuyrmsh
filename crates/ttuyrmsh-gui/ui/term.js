@@ -25,6 +25,26 @@ function termLoad() {
   return termCode;
 }
 
+// its colours, as the app's theme; the dark one's sixteen are xterm.js's own
+const termDark = () => document.documentElement.dataset.theme === "dark";
+const termTheme = () => (termDark()
+  ? { background: "#1b1a19", foreground: "#e8e6e3", cursor: "#e8e6e3", cursorAccent: "#1b1a19", selectionBackground: "#4f52b2" }
+  : {
+    background: "#ffffff", foreground: "#242424", cursor: "#242424", cursorAccent: "#ffffff", selectionBackground: "#c9cbf0",
+    black: "#242424", red: "#b3261e", green: "#1a7f37", yellow: "#8a6100", blue: "#0550ae", magenta: "#8a3ffc", cyan: "#0b7285", white: "#6e6e6e",
+    brightBlack: "#616161", brightRed: "#c4314b", brightGreen: "#237b4b", brightYellow: "#9a6700", brightBlue: "#0969da", brightMagenta: "#8250df", brightCyan: "#1b7c83", brightWhite: "#424242",
+  });
+// text written for a dark ground (a session from before, a program with
+// colours of its own) stays readable on the light one
+const termContrast = () => (termDark() ? 1 : 4.5);
+addEventListener("theme", () => {
+  for (const one of new Set([...terms.values(), termOn].filter(Boolean))) {
+    one.term.options.minimumContrastRatio = termContrast();
+    one.term.options.theme = termTheme();
+    one.tellTheme();
+  }
+});
+
 // xterm.js writes its colours and sizes in <style>s, which the page's
 // policy refuses; the same rules in sheets made by script are allowed
 function termStyles(root) {
@@ -67,13 +87,21 @@ async function openTerm(name, dir, start, again) {
     fontSize: 13,
     scrollback: 2000,
     cursorBlink: false,
-    theme: { background: "#1b1a19", foreground: "#e8e6e3", selectionBackground: "#4f52b2" },
+    theme: termTheme(),
+    minimumContrastRatio: termContrast(),
     linkHandler: { activate: web },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon(web));
-  const one = { id: "", term, fit, room, name, dir, ended: false };
+  const one = { id: "", term, fit, room, name, dir, ended: false, tellTheme: () => {} };
+  // a program may ask to be told when the theme changes (mode 2031), as
+  // Claude Code does with its "auto" theme; xterm.js doesn't know it
+  let tells = false;
+  for (const [final, on] of [["h", true], ["l", false]]) term.parser.registerCsiHandler({ prefix: "?", final }, (p) => {
+    if (p.includes(2031)) tells = on;
+    return false;
+  });
   termShow(one);
   term.open(room);
   one.plain = termStyles(room);
@@ -91,6 +119,7 @@ async function openTerm(name, dir, start, again) {
       ack(old.length);
       if (!before && one.quiet) {
         one.quiet = false;
+        one.tellTheme(); // changed since, maybe
         if (room.isConnected && room.clientWidth) fit.fit();
       }
     });
@@ -123,6 +152,7 @@ async function openTerm(name, dir, start, again) {
   if (early) ack(early);
   const say = (text) => !one.ended && !one.quiet && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
   term.onData(say);
+  one.tellTheme = () => tells && say(`\x1b[?997;${termDark() ? 1 : 2}n`);
   term.onResize(({ cols, rows }) => invoke("term_size", { id: one.id, cols, rows }).catch(() => {}));
   term.attachCustomKeyEventHandler((e) => termKey(one, e, say));
   // its keys are Claude's, not the app's shortcuts

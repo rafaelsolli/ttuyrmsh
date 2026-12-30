@@ -506,6 +506,27 @@ fn started(cache: &Cache, id: &str, dir: &Path, config: &str, name: &str, from: 
     keep(cache, &list);
 }
 
+/// Claude Code's "auto" theme for a session here: its colours follow the
+/// terminal's, which follow the app's. Nothing where you chose a theme of
+/// another kind (colour-blind, ANSI, your own) or the command has settings.
+/// A file and not the JSON itself, which each shell quotes its own way.
+fn theme_args() -> Vec<String> {
+    let chosen = configs().iter().filter_map(|c| std::fs::read(c.join("settings.json")).ok()).any(|s| own_theme(&s));
+    if chosen || ai::command_line(Vec::new()).iter().any(|a| a.to_string_lossy().contains("--settings")) {
+        return Vec::new();
+    }
+    let Ok(file) = ttuyrmsh_core::session::config_dir().map(|d| d.join("claude-look.json")) else { return Vec::new() };
+    match std::fs::write(&file, r#"{"theme":"auto"}"#) {
+        Ok(()) => vec!["--settings".into(), file.display().to_string()],
+        Err(_) => Vec::new(),
+    }
+}
+
+fn own_theme(settings: &[u8]) -> bool {
+    let s: serde_json::Value = serde_json::from_slice(settings).unwrap_or_default();
+    s["theme"].as_str().is_some_and(|t| !["dark", "light", "auto"].contains(&t))
+}
+
 /// What a new session starts with.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -529,6 +550,7 @@ pub fn agent_start(h: AppHandle, new: New, cols: u16, rows: u16, out: Channel<In
     }
     let id = ai::new_uuid();
     let mut args = ai::options(&app.cache).sessions.session_args(&dir, true);
+    args.extend(theme_args());
     if let Some(from) = new.from.as_ref().filter(|_| !new.context.is_empty()) {
         args.extend(tell(&id, from, &new.context)?);
     }
@@ -570,6 +592,7 @@ pub fn agent_resume(h: AppHandle, id: String, cols: u16, rows: u16, out: Channel
     let (name, from) = was.map(|k| (k.name, k.from)).unwrap_or_else(|| (past::get(&id).map(|p| p.name).unwrap_or_default(), None));
     let dir = PathBuf::from(dir);
     let mut args = ai::options(&app.cache).sessions.session_args(&dir, false);
+    args.extend(theme_args());
     let mut own = id.clone();
     match &live {
         Some(l) if l.kind == "background" => {
@@ -654,6 +677,13 @@ mod tests {
       {"id": "c1", "kind": "background", "startedAt": 7, "sessionId": "c", "name": "Night", "state": "working", "cwd": "/w"},
       {"pid": 50, "kind": "print", "sessionId": "p", "cwd": "/w", "status": "busy"}
     ]"#;
+
+    #[test]
+    fn a_theme_of_your_own_stays() {
+        for (settings, own) in [(r#"{"theme":"dark"}"#, false), (r#"{"theme":"auto"}"#, false), ("{}", false), ("", false), (r#"{"theme":"dark-daltonized"}"#, true), (r#"{"theme":"custom:mine"}"#, true)] {
+            assert_eq!(own_theme(settings.as_bytes()), own, "{settings}");
+        }
+    }
 
     #[test]
     fn a_board_of_every_session() {
