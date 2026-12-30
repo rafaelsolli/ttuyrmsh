@@ -3,7 +3,8 @@
 //! outlives the window (`term_host.rs`; on Windows, by this one). What runs
 //! there is `agents.rs`' matter.
 //!
-//! What it writes goes to the page in batches, one per screen refresh, and
+//! What it writes goes to the page in batches, one per screen refresh (two a
+//! second for a terminal out of sight, which nobody sees drawn), and
 //! waits while the page is behind: a flood fills the pty, not the memory.
 
 use std::collections::HashMap;
@@ -11,7 +12,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
@@ -22,8 +23,12 @@ use crate::live::err;
 #[cfg(unix)]
 use crate::term_host as host;
 
-/// a batch waits this long for more
+/// between a batch and the next: the first after a pause, as a key's letter,
+/// goes at once
 const GATHER: Duration = Duration::from_millis(12);
+/// the same, for a terminal out of sight, unless this much waits
+const GATHER_UNSEEN: Duration = Duration::from_millis(500);
+const UNSEEN_HELD: usize = 64 << 10;
 /// most of it held here, and most sent that the page has not drawn yet
 const HELD: usize = 256 << 10;
 
@@ -33,6 +38,8 @@ struct Flow {
     /// sent, not yet drawn
     ahead: usize,
     ended: bool,
+    /// its terminal is not on screen
+    unseen: bool,
 }
 
 /// Who holds the pty.
@@ -211,16 +218,26 @@ fn follow(mut reader: impl Read + Send + 'static, out: Channel<InvokeResponseBod
     }).map_err(io)?;
 
     let f = flow.clone();
+    let mut last = Instant::now();
     thread("term-send").spawn(move || loop {
-        {
-            let Ok(mut s) = f.0.lock() else { return };
-            while !s.ended && (s.held.is_empty() || s.ahead >= HELD) {
-                s = match f.1.wait(s) { Ok(s) => s, Err(_) => return };
-            }
-        }
-        std::thread::sleep(GATHER);
         let (batch, ended) = {
             let Ok(mut s) = f.0.lock() else { return };
+            loop {
+                if s.ended {
+                    break;
+                }
+                if s.held.is_empty() || s.ahead >= HELD {
+                    s = match f.1.wait(s) { Ok(s) => s, Err(_) => return };
+                    continue;
+                }
+                let gap = if s.unseen && s.held.len() < UNSEEN_HELD { GATHER_UNSEEN } else { GATHER };
+                let left = gap.saturating_sub(last.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                s = match f.1.wait_timeout(s, left) { Ok(s) => s.0, Err(_) => return };
+            }
+            last = Instant::now();
             let b = std::mem::take(&mut s.held);
             s.ahead += b.len();
             f.1.notify_all();
@@ -268,6 +285,17 @@ pub fn term_size(id: String, cols: u16, rows: u16) -> Result<(), String> {
         Side::Here { master, .. } => master.resize(size(cols, rows)).map_err(err),
         #[cfg(unix)]
         Side::Host(l) => l.resize(cols, rows),
+    })
+}
+
+/// Terminal `id` came on screen, or left it.
+#[tauri::command]
+pub fn term_seen(id: String, seen: bool) -> Result<(), String> {
+    with(&id, |t| {
+        let Some(flow) = &t.flow else { return Ok(()) };
+        flow.0.lock().map_err(|_| "terminal")?.unseen = !seen;
+        flow.1.notify_all();
+        Ok(())
     })
 }
 

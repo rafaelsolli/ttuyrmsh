@@ -100,7 +100,10 @@ async function openTerm(name, dir, start, again) {
   let tells = false;
   for (const [final, on] of [["h", true], ["l", false]]) term.parser.registerCsiHandler({ prefix: "?", final }, (p) => {
     if (p.includes(2031)) tells = on;
-    return false;
+    // "hold the drawing" (2026), around each of Claude Code's frames: at its
+    // end xterm.js draws every line again, for a spinner that turned. A
+    // frame comes here whole (term.rs), and only what changed is drawn
+    return p.length === 1 && p[0] === 2026;
   });
   termShow(one);
   term.open(room);
@@ -153,6 +156,7 @@ async function openTerm(name, dir, start, again) {
   if (early) ack(early);
   const say = (text) => !one.ended && !one.quiet && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
   term.onData(say);
+  term.onKey(() => (typedAt = performance.now())); // a call's pictures slow down (call.js)
   one.tellTheme = () => tells && say(`\x1b[?997;${termDark() ? 1 : 2}n`);
   term.onResize(({ cols, rows }) => invoke("term_size", { id: one.id, cols, rows }).catch(() => {}));
   term.attachCustomKeyEventHandler((e) => termKey(one, e, say));
@@ -166,7 +170,13 @@ async function openTerm(name, dir, start, again) {
       { icon: "note", label: t("Paste"), act: () => termPaste(one, say) },
     ], { x: e.clientX, y: e.clientY });
   });
-  new ResizeObserver(() => room.isConnected && room.clientWidth && !one.quiet && fit.fit()).observe(room);
+  // out of the page it has no size: it is told, and comes in larger batches
+  let seen = true;
+  new ResizeObserver(() => {
+    const now = room.isConnected && room.clientWidth > 0;
+    if (now !== seen && !one.ended) invoke("term_seen", { id: one.id, seen: (seen = now) }).catch(() => {});
+    if (now && !one.quiet) fit.fit();
+  }).observe(room);
   // the size it has now, when the replay was for another
   if (again && !one.quiet) fit.fit();
   if (again) invoke("term_size", { id: one.id, cols: term.cols, rows: term.rows }).catch(() => {});

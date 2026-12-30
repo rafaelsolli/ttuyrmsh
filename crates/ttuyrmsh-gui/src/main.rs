@@ -30,6 +30,8 @@ mod updates;
 mod web;
 mod panels;
 mod people;
+#[cfg(target_os = "linux")]
+mod giveway;
 mod live;
 mod marks;
 mod paste;
@@ -734,14 +736,14 @@ fn open_url(url: String) -> Result<(), String> {
 
 /// WebKit settings measured to save memory (bench/gui.py, 2026-12-15),
 /// unless already set: GPU compositing off (-40 MB: buffers and driver
-/// state; the page is a list of text, drawn fine on the CPU) and JSC's JIT
-/// off (-8 MB: this page runs little script). Inherited by WebKit's child
-/// processes, so set before the first window.
+/// state; the page is a list of text, drawn fine on the CPU). Inherited by
+/// WebKit's child processes, so set before the first window. JSC's JIT was
+/// off too (-8 MB) while the page ran little script; the agents' terminals
+/// and the calls run a lot (bench/busy.py).
 fn lean_webkit() {
-    for (k, v) in [("WEBKIT_DISABLE_COMPOSITING_MODE", "1"), ("JSC_useJIT", "0")] {
-        if std::env::var_os(k).is_none() {
-            std::env::set_var(k, v);
-        }
+    let k = "WEBKIT_DISABLE_COMPOSITING_MODE";
+    if std::env::var_os(k).is_none() {
+        std::env::set_var(k, "1");
     }
 }
 
@@ -902,6 +904,8 @@ fn main() {
     #[cfg(target_os = "linux")]
     no_gpu_driver_here();
     #[cfg(target_os = "linux")]
+    giveway::start();
+    #[cfg(target_os = "linux")]
     no_realtime();
     forget_another_accounts_chats();
     web::at_start(Session::load().is_ok());
@@ -972,6 +976,7 @@ fn main() {
             term::term_write,
             term::term_size,
             term::term_ack,
+            term::term_seen,
             term::term_close,
             term::term_attach,
             web::web_open,

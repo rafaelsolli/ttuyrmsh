@@ -984,6 +984,13 @@ there when the other needs it. Checked items are done in the GUI.
       written. Closed in the middle of an answer, or killed, the session
       went on. A logout still ends them
     - [ ] The same on Windows, where they end with the window (it asks first)
+    - [x] Typing keeps up while agents build and a call runs (2026-12-30,
+      `bench/busy.py`): what agents run gives way (`giveway.rs`, Linux only),
+      only the lines that changed are drawn, terminals out of sight come
+      twice a second, JIT on
+    - [ ] The same giving way on Windows and macOS
+    - [ ] A shared screen comes at 1600x900 also for a small tile: half of
+      what a call costs the page is its pictures
     - [x] Not on the board: sessions another one started, and the ones other
       programs run in a temporary folder
     - [x] Each block's title has how much waits there: unread chats and e-mails,

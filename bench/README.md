@@ -228,3 +228,25 @@ python3 -I bench/shot.py --scene frame --out /tmp/gui.png
 python3 -I bench/tuishot.py --rows 38 --keys '\x1b[B\r' --out /tmp/tui.png
 python3 -I site/shots.py        # all of the site's, and the README's
 ```
+
+## Typing while it is busy
+
+`python3 -I bench/busy.py` (Linux with GNOME; nothing shows on the screen):
+from a key to its letter drawn, with three agents writing, a call with nine
+cameras and a shared screen, and an agent's build. Made-up chats, agents and
+call. 2026-12-30, on four of the laptop's slow cores, a build process for
+each; two runs of each, one after the other on each set of cores.
+
+| middle time of a key, ms | in an agent's terminal, before | after | page's CPU, before | after |
+|---|---:|---:|---:|---:|
+| 3 agents | 55-60 | 19 | 46% | 23% |
+| + a call | 59-69 | 18-19 | 71% | 48% |
+| + an agent's build | 728-752 | 59-100 | 58% | 56% |
+
+What it was: a build with the window's own priority, in front of each of the
+ten steps from key to letter (`giveway.rs`); xterm.js drawing every line again
+at each turn of Claude Code's spinner (mode 2026, `ui/term.js`); terminals out
+of sight parsed at full rate, and a wait of 12 ms before each letter
+(`term.rs`); JSC without its JIT; a call's pictures not slowing for keys typed
+in a terminal. The message box was never as slow: 13-15 ms with everything on,
+before and after. The GPU was not measured: that GNOME draws with the CPU.
