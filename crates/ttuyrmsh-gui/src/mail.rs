@@ -223,14 +223,6 @@ async fn sync(h: &AppHandle, folder: &str) -> Result<Synced, String> {
     Ok(Synced { changed, done: false })
 }
 
-#[tauri::command]
-pub fn set_unread(h: AppHandle, n: i64) {
-    if let Some(w) = h.get_webview_window("main") {
-        let _ = w.set_badge_count((n > 0).then_some(n));
-        let _ = w.set_title(&if n > 0 { format!("({n}) ttuyrmsh") } else { "ttuyrmsh".into() });
-    }
-}
-
 /// E-mail with these words, anywhere in your mailbox, as threads.
 #[tauri::command]
 pub async fn mail_search(h: AppHandle, q: String) -> Result<Vec<ThreadRow>, String> {

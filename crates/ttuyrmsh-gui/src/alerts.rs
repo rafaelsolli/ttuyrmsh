@@ -2,6 +2,10 @@
 //! muted chat only for an @ to you; not the chat you are looking at), a
 //! call someone started, a meeting about to begin. Nothing for what
 //! arrived while closed. `TTUYRMSH_GUI_NO_NOTIFY` turns them off.
+//!
+//! The bell (`ui/notices.js`) holds the same things: what the page alone
+//! knows of (agents, tasks) asks for its card here, what is read there takes
+//! its card away, and its count is the one on the app's icon.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -11,7 +15,7 @@ use tauri::{AppHandle, Manager};
 use ttuyrmsh_core::activity::Activity;
 use ttuyrmsh_core::calendar;
 use ttuyrmsh_core::chatsvc::{Conversation, ConversationKind, Message};
-use ttuyrmsh_core::notify::{self, desktop_alert, desktop_notify, Mode};
+use ttuyrmsh_core::notify::{self, desktop_alert, desktop_card, desktop_close, desktop_notify, Mode};
 use ttuyrmsh_core::profiles::Names;
 
 use crate::App;
@@ -111,6 +115,38 @@ pub fn notify_prefs(
         };
     }
     notify::set_mode(Mode::parse(&style).unwrap_or_default());
+}
+
+/// Something the page found out (an agent waits, a task changed): its card,
+/// unless your status or Teams' "Mute all" asks for quiet.
+#[tauri::command]
+pub fn notice_card(key: String, title: String, text: String) {
+    if on() && PREFS.lock().is_ok_and(|p| !p.dnd && !p.hush) {
+        desktop_card(&key, &title, &text);
+    }
+}
+
+/// Read in the app, or elsewhere: their cards leave the desktop's list.
+#[tauri::command]
+pub fn notice_close(keys: Vec<String>) {
+    if on() {
+        keys.iter().for_each(|k| desktop_close(k));
+    }
+}
+
+/// The bell's count, on the app's icon and in the window's title.
+#[tauri::command]
+pub fn set_unread(h: AppHandle, n: i64) {
+    let Some(w) = h.get_webview_window("main") else { return };
+    let _ = w.set_title(&if n > 0 { format!("({n}) ttuyrmsh") } else { "ttuyrmsh".into() });
+    // not Tauri's own on Linux: it takes the launcher to be ttuyrmsh.desktop,
+    // whatever its name is
+    #[cfg(target_os = "linux")]
+    if on() {
+        notify::launcher_count(n);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = w.set_badge_count((n > 0).then_some(n));
 }
 
 /// The page tells what it shows (on opening a chat, on focus and blur).
@@ -222,12 +258,14 @@ fn news(me: &str, names: &Names, c: &Conversation, m: &Message, looking: bool, s
 /// Meetings about to begin, at their reminder: the next day's events from
 /// Outlook every 15 minutes, checked every 30 s.
 pub async fn meetings(h: AppHandle) {
+    use tauri::Emitter;
     if !on() {
         return;
     }
     let mut events: Vec<calendar::Event> = Vec::new();
     let mut fetched: Option<std::time::Instant> = None;
-    let mut reminded: HashSet<String> = HashSet::new();
+    // in the bell, and on the desktop (later, when Do not disturb ends in time)
+    let (mut listed, mut reminded): (HashSet<String>, HashSet<String>) = Default::default();
     loop {
         if fetched.is_none_or(|t| t.elapsed().as_secs() >= 15 * 60) {
             if let Some(b) = h.state::<App>().live.get().cloned() {
@@ -250,11 +288,18 @@ pub async fn meetings(h: AppHandle) {
         let now = Utc::now();
         for e in &events {
             let Some(min) = e.reminder else { continue };
-            if !PREFS.lock().is_ok_and(|p| p.meetings && !p.dnd) || !e.counts() || e.all_day || now < e.start - chrono::Duration::minutes(min) || now >= e.start || !reminded.insert(e.id.clone()) {
+            let (wanted, dnd) = PREFS.lock().map(|p| (p.meetings, p.dnd)).unwrap_or((false, false));
+            if !wanted || !e.counts() || e.all_day || now < e.start - chrono::Duration::minutes(min) || now >= e.start {
+                continue;
+            }
+            if listed.insert(e.id.clone()) {
+                let _ = h.emit("meeting_soon", serde_json::json!({ "id": e.id, "subject": e.subject, "start_ms": e.start.timestamp_millis() }));
+            }
+            if dnd || !reminded.insert(e.id.clone()) {
                 continue;
             }
             let left = (e.start - now).num_minutes().max(0) + 1;
-            desktop_alert(&format!("📅 {}", e.subject), &format!("in {left} min"));
+            desktop_card(&format!("event:{}", e.id), &format!("📅 {}", e.subject), &format!("in {left} min"));
         }
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
     }

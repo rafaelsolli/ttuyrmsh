@@ -887,6 +887,15 @@ there when the other needs it. Checked items are done in the GUI.
       `consumptionhorizon`'s second field). Its mentions not seen yet are
       also a quick view over the chats, in Saved's column; with none, the
       view goes away, as in Teams
+- [x] One list of notifications (2026-12-30, `ui/notices.js`): the bell has
+      the Activity plus the chats and inbox e-mails not read (muted chats
+      out; e-mails of the last 7 days among the threads the list shows),
+      agents that wait or finished, meetings at their reminder, and tasks
+      that are new or changed. Its count is the app icon's. A desktop card
+      goes away once its thing is read, here or elsewhere, and a click on
+      it opens that thing (Linux; Windows and macOS keep the cards). The
+      dock's count goes by our own Unity launcher signal: Tauri's names
+      `ttuyrmsh.desktop`, whatever file opened the app
 - [x] The chat list and the calendar go up to the window's top (the search,
       the bell and your picture are over the conversation) and fold to
       strips, each with its button in its header. The chats' strip has

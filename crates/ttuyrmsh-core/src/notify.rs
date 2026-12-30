@@ -118,14 +118,63 @@ fn groups() -> std::sync::MutexGuard<'static, Vec<(String, Group)>> {
     GROUPS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What to do when the user clicks a notification of a conversation (or its
-/// "Open" button): e.g. bring the window forward. Linux only; set it once,
-/// early.
-pub fn set_on_activate(f: impl Fn() + Send + Sync + 'static) {
+/// What to do when the user clicks a notification (or its "Open" button),
+/// given what it is about (its key: a conversation's id, "" for none): e.g.
+/// bring the window forward. Linux only; set it once, early.
+pub fn set_on_activate(f: impl Fn(&str) + Send + Sync + 'static) {
     let _ = ON_ACTIVATE.set(Box::new(f));
 }
 
-static ON_ACTIVATE: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+type OnActivate = Box<dyn Fn(&str) + Send + Sync>;
+static ON_ACTIVATE: std::sync::OnceLock<OnActivate> = std::sync::OnceLock::new();
+
+/// The cards showing (as far as we know) and what each is about, to take
+/// them away once that is read. Linux only.
+static CARDS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+/// Most cards remembered (the oldest is forgotten first).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const MAX_CARDS: usize = 200;
+
+fn cards() -> std::sync::MutexGuard<'static, Vec<(String, u32)>> {
+    CARDS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A card is up: its id joins the ones about `key`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn card_up(cards: &mut Vec<(String, u32)>, key: &str, id: u32) {
+    cards.retain(|(_, i)| *i != id);
+    if cards.len() >= MAX_CARDS {
+        cards.remove(0);
+    }
+    cards.push((key.to_string(), id));
+}
+
+/// The ids of the cards about `key`, which are no longer up.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn cards_down(cards: &mut Vec<(String, u32)>, key: &str) -> Vec<u32> {
+    let ids = cards.iter().filter(|(k, _)| k == key).map(|(_, i)| *i).collect();
+    cards.retain(|(k, _)| k != key);
+    ids
+}
+
+/// What `key` is about was read: its cards leave the desktop's list, and the
+/// next message starts a new one. On Windows and macOS they stay.
+pub fn desktop_close(key: &str) {
+    groups().retain(|(k, _)| k != key);
+    #[cfg(target_os = "linux")]
+    if mode() == Mode::Grouped {
+        dbus::close(key);
+    } else {
+        send::close(key);
+    }
+}
+
+/// The count on the app's icon in the dock (Ubuntu's, KDE's…), on Linux:
+/// the dock finds the icon by its launcher's file name. 0 takes it away.
+#[cfg(target_os = "linux")]
+pub fn launcher_count(n: i64) {
+    dbus::count(n);
+}
 
 /// One group per conversation, as Teams has one card per chat. Few at a
 /// time: they leave when their window passes.
@@ -175,7 +224,7 @@ pub fn desktop_notify(chat: &str, title: &str, who: &str, text: &str) {
     let mode = mode();
     let summary = if who == title || who.is_empty() { title.to_string() } else { format!("{who} — {title}") };
     if mode == Mode::Separate {
-        show(summary, text.to_string(), Card::Alone, false);
+        show(summary, text.to_string(), Card::Alone { key: chat.to_string() }, false);
         return;
     }
     let (count, grouped) = add(&mut groups(), chat, who, text, Instant::now());
@@ -189,17 +238,49 @@ pub fn desktop_notify(chat: &str, title: &str, who: &str, text: &str) {
 
 /// For what must not be folded into the group (an incoming call).
 pub fn desktop_alert(title: &str, text: &str) {
-    show(title.to_string(), text.to_string(), Card::Alone, mode() == Mode::Grouped);
+    desktop_card("", title, text);
+}
+
+/// A card of its own about `key`: a click gives it to the hook
+/// ([`set_on_activate`]), and [`desktop_close`] takes the card away.
+pub fn desktop_card(key: &str, title: &str, text: &str) {
+    show(title.to_string(), text.to_string(), Card::Alone { key: key.to_string() }, mode() == Mode::Grouped);
 }
 
 /// Which card a notification is for.
 enum Card {
-    /// Its own card.
-    Alone,
+    /// Its own card, about `key`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Alone { key: String },
     /// The conversation's group card: `replace` it when one is showing,
     /// else start it.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Group { chat: String, replace: bool },
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl Card {
+    /// The id of the card to replace (0: none).
+    fn replaces(&self) -> u32 {
+        match self {
+            Card::Group { chat, replace: true } => groups().iter().find(|(k, _)| k == chat).map_or(0, |(_, g)| g.id),
+            _ => 0,
+        }
+    }
+
+    /// It is up, as `id`.
+    fn is_up(&self, id: u32) {
+        let key = match self {
+            Card::Group { chat, .. } => {
+                if let Some((_, g)) = groups().iter_mut().find(|(k, _)| k == chat) {
+                    g.id = id;
+                }
+                chat
+            }
+            Card::Alone { key } => key,
+        };
+        card_up(&mut cards(), key, id);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -223,17 +304,24 @@ fn show(summary: String, text: String, card: Card, _rich: bool) {
 /// `x-canonical-private-synchronous` hint, which it does not).
 #[cfg(not(any(windows, target_os = "macos")))]
 mod send {
-    use super::{groups, Card};
+    use super::{cards, cards_down, Card};
     use std::process::{Command, Stdio};
     use std::sync::{mpsc, OnceLock};
 
-    struct Job {
-        summary: String,
-        text: String,
-        card: Card,
+    enum Job {
+        Show { summary: String, text: String, card: Card },
+        Close(String),
     }
 
     static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+
+    /// Nothing went out yet: nothing to take away.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn close(key: &str) {
+        if let Some(tx) = TX.get() {
+            let _ = tx.send(Job::Close(key.to_string()));
+        }
+    }
 
     pub fn send(summary: String, text: String, card: Card) {
         let tx = TX.get_or_init(|| {
@@ -241,22 +329,34 @@ mod send {
             std::thread::spawn(move || worker(rx));
             tx
         });
-        let _ = tx.send(Job { summary, text, card });
+        let _ = tx.send(Job::Show { summary, text, card });
     }
 
     fn worker(rx: mpsc::Receiver<Job>) {
         for job in rx {
-            let replaces = match &job.card {
-                Card::Group { chat, replace: true } => groups().iter().find(|(k, _)| k == chat).map_or(0, |(_, g)| g.id),
-                _ => 0,
-            };
-            let id = run(&job.summary, &job.text, replaces);
-            if let (Some(id), Card::Group { chat, .. }) = (id, &job.card) {
-                if let Some((_, g)) = groups().iter_mut().find(|(k, _)| k == chat) {
-                    g.id = id;
+            match job {
+                Job::Show { summary, text, card } => {
+                    if let Some(id) = run(&summary, &text, card.replaces()) {
+                        card.is_up(id);
+                    }
+                }
+                Job::Close(key) => {
+                    let ids = cards_down(&mut cards(), &key);
+                    ids.into_iter().for_each(close_id);
                 }
             }
         }
+    }
+
+    /// `notify-send` has no way to close one: `gdbus` does it.
+    fn close_id(id: u32) {
+        let _ = Command::new("gdbus")
+            .args(["call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications"])
+            .args(["--method", "org.freedesktop.Notifications.CloseNotification", &id.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     /// The card's id, when this `notify-send` can tell it (libnotify 0.8+);
@@ -289,7 +389,7 @@ mod send {
 
 #[cfg(target_os = "linux")]
 mod dbus {
-    use super::{groups, Card, ON_ACTIVATE};
+    use super::{cards, cards_down, groups, Card, ON_ACTIVATE};
     use std::collections::HashMap;
     use std::sync::{mpsc, OnceLock};
     use zbus::blocking::{Connection, MessageIterator};
@@ -299,24 +399,43 @@ mod dbus {
     const SERVICE: &str = "org.freedesktop.Notifications";
     const PATH: &str = "/org/freedesktop/Notifications";
 
-    struct Job {
-        summary: String,
-        text: String,
-        card: Card,
+    enum Job {
+        Show { summary: String, text: String, card: Card },
+        Close(String),
+        Count(i64),
+        /// a dock came up: it has not heard the count
+        CountAgain,
     }
 
     static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
 
-    /// Hands the notification to a worker thread, started on first use: the
-    /// caller (a UI loop) never waits for the bus, and an app that never
-    /// notifies pays nothing.
-    pub fn send(summary: String, text: String, card: Card) {
+    /// Hands the job to a worker thread, started on first use: the caller
+    /// (a UI loop) never waits for the bus, and an app that never notifies
+    /// pays nothing.
+    fn job(job: Job) {
         let tx = TX.get_or_init(|| {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || worker(rx));
             tx
         });
-        let _ = tx.send(Job { summary, text, card });
+        let _ = tx.send(job);
+    }
+
+    pub fn send(summary: String, text: String, card: Card) {
+        job(Job::Show { summary, text, card });
+    }
+
+    /// Nothing went out yet: nothing to take away.
+    pub fn close(key: &str) {
+        if TX.get().is_some() {
+            job(Job::Close(key.to_string()));
+        }
+    }
+
+    pub fn count(n: i64) {
+        if n > 0 || TX.get().is_some() {
+            job(Job::Count(n));
+        }
     }
 
     fn worker(rx: mpsc::Receiver<Job>) {
@@ -326,24 +445,86 @@ mod dbus {
             let c = c.clone();
             std::thread::spawn(move || listen(c));
         }
+        let mut counted: Option<i64> = None;
         for job in rx {
-            let replaces = match &job.card {
-                Card::Group { chat, replace: true } => groups().iter().find(|(k, _)| k == chat).map_or(0, |(_, g)| g.id),
-                _ => 0,
-            };
-            let id = conn
-                .as_ref()
-                .and_then(|c| notify(c, &job, replaces).ok())
-                .or_else(|| super::send::run(&job.summary, &job.text, replaces));
-            if let (Some(id), Card::Group { chat, .. }) = (id, &job.card) {
-                if let Some((_, g)) = groups().iter_mut().find(|(k, _)| k == chat) {
-                    g.id = id;
+            match job {
+                Job::Show { summary, text, card } => {
+                    let replaces = card.replaces();
+                    let again = matches!(card, Card::Group { replace: true, .. });
+                    let id = conn
+                        .as_ref()
+                        .and_then(|c| notify(c, &summary, &text, again, replaces).ok())
+                        .or_else(|| super::send::run(&summary, &text, replaces));
+                    if let Some(id) = id {
+                        card.is_up(id);
+                    }
+                }
+                Job::Close(key) => {
+                    let ids = cards_down(&mut cards(), &key);
+                    if let Some(c) = &conn {
+                        for id in ids {
+                            // already gone: an error, and that is fine
+                            let _ = c.call_method(Some(SERVICE), PATH, Some(SERVICE), "CloseNotification", &id);
+                        }
+                    }
+                }
+                Job::Count(n) => {
+                    if let Some(c) = &conn {
+                        if counted.is_none() {
+                            let c = c.clone();
+                            std::thread::spawn(move || docks(c));
+                        }
+                        tell_docks(c, n);
+                        counted = Some(n);
+                    }
+                }
+                Job::CountAgain => {
+                    if let (Some(c), Some(n)) = (&conn, counted) {
+                        tell_docks(c, n);
+                    }
                 }
             }
         }
     }
 
-    fn notify(c: &Connection, job: &Job, replaces: u32) -> zbus::Result<u32> {
+    /// The launchers this app can be the icon of: the one it was opened by,
+    /// else the package's and the one a build from source has.
+    fn launchers() -> Vec<String> {
+        let var = |k: &str| std::env::var(k).ok();
+        // a terminal passes its own on to what it starts: only when ours
+        let ours = var("GIO_LAUNCHED_DESKTOP_FILE_PID").is_some_and(|p| p == std::process::id().to_string());
+        let file = var("GIO_LAUNCHED_DESKTOP_FILE").filter(|_| ours).and_then(|f| Some(std::path::Path::new(&f).file_name()?.to_str()?.to_string()));
+        file.map_or_else(|| vec!["ttuyrmsh.desktop".into(), "ttuyrmsh-gui.desktop".into()], |f| vec![f])
+    }
+
+    /// Unity's launcher signal, which Ubuntu's dock, Dash to Dock and KDE's
+    /// taskbar all hear.
+    fn tell_docks(c: &Connection, n: i64) {
+        for file in launchers() {
+            let what: HashMap<&str, Value> = HashMap::from([("count", Value::from(n)), ("count-visible", Value::from(n > 0))]);
+            let _ = c.emit_signal(None::<&str>, "/com/canonical/unity/launcherentry/ttuyrmsh", "com.canonical.Unity.LauncherEntry", "Update", &(format!("application://{file}"), what));
+        }
+    }
+
+    /// Ubuntu's dock comes and goes with the lock screen, and forgets the
+    /// counts: told again when it takes its name on the bus.
+    fn docks(c: Connection) {
+        let rule = MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.freedesktop.DBus")
+            .and_then(|b| b.member("NameOwnerChanged"))
+            .and_then(|b| b.arg(0, "com.canonical.Unity"))
+            .map(|b| b.build());
+        let Ok(rule) = rule else { return };
+        let Ok(signals) = MessageIterator::for_match_rule(rule, &c, None) else { return };
+        for msg in signals.flatten() {
+            if msg.body().deserialize::<(String, String, String)>().is_ok_and(|(name, _, new)| name == "com.canonical.Unity" && !new.is_empty()) {
+                job(Job::CountAgain);
+            }
+        }
+    }
+
+    fn notify(c: &Connection, summary: &str, text: &str, again: bool, replaces: u32) -> zbus::Result<u32> {
         let mut hints: HashMap<&str, Value> = HashMap::from([("category", Value::from("im.received"))]);
         if !super::SOUND.load(super::Ordering::Relaxed) {
             hints.insert("suppress-sound", Value::from(true));
@@ -352,16 +533,10 @@ mod dbus {
         // makes GNOME show the expand arrow on a group whose messages are
         // short (it shows one only when the text is cut or there is a button)
         let mut actions = vec!["default", "Open"];
-        if matches!(job.card, Card::Group { replace: true, .. }) {
+        if again {
             actions.extend(["open", "Open"]);
         }
-        let reply = c.call_method(
-            Some(SERVICE),
-            PATH,
-            Some(SERVICE),
-            "Notify",
-            &("ttuyrmsh", replaces, "mail-message-new", &job.summary, &job.text, actions, hints, -1i32),
-        )?;
+        let reply = c.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &("ttuyrmsh", replaces, "mail-message-new", summary, text, actions, hints, -1i32))?;
         Ok(reply.body().deserialize::<u32>()?)
     }
 
@@ -381,15 +556,16 @@ mod dbus {
                     if let Ok((id, reason)) = msg.body().deserialize::<(u32, u32)>() {
                         if id != 0 && (reason == 2 || reason == 3) {
                             groups().retain(|(_, g)| g.id != id);
+                            cards().retain(|(_, i)| *i != id);
                         }
                     }
                 }
                 Some("ActionInvoked") => {
                     if let Ok((id, action)) = msg.body().deserialize::<(u32, String)>() {
-                        if matches!(action.as_str(), "default" | "open") && id != 0 && groups().iter().any(|(_, g)| g.id == id) {
-                            if let Some(f) = ON_ACTIVATE.get() {
-                                f();
-                            }
+                        // every app's come here: only ours
+                        let key = cards().iter().find(|(_, i)| *i == id).map(|(k, _)| k.clone());
+                        if let (true, Some(key), Some(f)) = (matches!(action.as_str(), "default" | "open"), key, ON_ACTIVATE.get()) {
+                            f(&key);
                         }
                     }
                 }
@@ -477,6 +653,19 @@ mod tests {
             last = add(&mut g, "19:a", "Ana", &format!("m{i}"), t);
         }
         assert_eq!(last, (6, ["Ana: m6", "Ana: m5", "Ana: m4", "Ana: m3", "… +2"].join(sep())));
+    }
+
+    #[test]
+    fn what_was_read_takes_its_cards_away() {
+        let mut c = Vec::new();
+        card_up(&mut c, "19:a", 1);
+        card_up(&mut c, "19:b", 2);
+        // one card per message has several about the same chat; a group's is replaced
+        card_up(&mut c, "19:a", 3);
+        card_up(&mut c, "19:b", 2);
+        assert_eq!(cards_down(&mut c, "19:a"), [1, 3]);
+        assert_eq!(c, [("19:b".to_string(), 2)]);
+        assert!(cards_down(&mut c, "19:a").is_empty());
     }
 
     #[test]

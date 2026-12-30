@@ -348,6 +348,7 @@ function nameTerms() {
 
 listen("agents", (e) => {
   agentRows = e.payload;
+  noticeAgents(agentRows); // notices.js
   nameTerms();
   drawStrip();
   drawAgents();

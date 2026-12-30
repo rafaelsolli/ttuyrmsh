@@ -1054,7 +1054,6 @@ fn main() {
             mail::mail_threads,
             mail::mail_thread,
             mail::mail_act,
-            mail::set_unread,
             mail::mail_signature,
             mail::mail_signatures,
             mail::mail_search,
@@ -1133,6 +1132,9 @@ fn main() {
             people::statuses,
             alerts::viewing,
             alerts::notify_prefs,
+            alerts::notice_card,
+            alerts::notice_close,
+            alerts::set_unread,
             alerts::meetings_on,
             about,
             claude::claude_account,
@@ -1266,14 +1268,18 @@ fn main() {
                     mark("notify test done", None);
                 });
             }
-            // a click on a desktop notification brings the window forward (Linux)
+            // a click on a desktop notification brings the window forward, on
+            // what it is about (Linux)
             let h = a.handle().clone();
-            ttuyrmsh_core::notify::set_on_activate(move || {
-                use tauri::Manager;
+            ttuyrmsh_core::notify::set_on_activate(move |key| {
+                use tauri::{Emitter, Manager};
                 if let Some(w) = h.get_webview_window("main") {
                     let _ = w.unminimize();
                     let _ = w.show();
                     let _ = w.set_focus();
+                }
+                if !key.is_empty() {
+                    let _ = h.emit_to("main", "notice_open", key);
                 }
             });
             live::start(a.handle().clone());
@@ -1406,7 +1412,7 @@ mod i18n {
     fn every_text_has_its_translations() {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui/");
         let read = |f: &str| std::fs::read_to_string(format!("{ui}{f}")).unwrap();
-        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js", "actions.js"].iter().flat_map(|f| keys(&read(f))).collect();
+        let texts: Vec<String> = ["app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "notices.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js", "actions.js"].iter().flat_map(|f| keys(&read(f))).collect();
         assert!(texts.len() > 250, "{}", texts.len());
         for lang in ["pt", "es"] {
             let dict = read(&format!("i18n-{lang}.js"));
@@ -1437,7 +1443,7 @@ mod ui_tests {
         let ui = concat!(env!("CARGO_MANIFEST_DIR"), "/ui");
         let mut seen: std::collections::HashMap<String, String> = Default::default();
         let mut clashes = Vec::new();
-        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js", "actions.js"] {
+        for f in ["i18n.js", "i18n-pt.js", "i18n-es.js", "panes.js", "app.js", "code.js", "format.js", "emoji.js", "gifs.js", "agenda.js", "call.js", "notices.js", "activity.js", "settings.js", "mail.js", "work.js", "web.js", "github.js", "jira.js", "music.js", "sections.js", "term.js", "agents.js", "actions.js"] {
             let src = std::fs::read_to_string(format!("{ui}/{f}")).unwrap();
             for line in src.lines() {
                 let rest = ["const ", "let ", "var ", "function ", "async function ", "class "].iter().find_map(|k| line.strip_prefix(k));

@@ -1958,7 +1958,10 @@ function drawScheduled() {
 // what the window shows, for desktop notifications (none for the chat
 // you are looking at)
 function tellViewing() {
-  if (typeof markAgents === "function") markAgents(); // agents.js
+  if (typeof markAgents === "function") {
+    markAgents(); // agents.js
+    noticesSeen(); // notices.js
+  }
   // an e-mail thread open (mail.js): "mail:<thread>"
   const mail = typeof mailbox !== "undefined" && mailbox.open;
   const conv = mail ? "mail:" + mailbox.open.row.conversation : current && !panel ? current.id : null;

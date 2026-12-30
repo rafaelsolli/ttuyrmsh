@@ -1,8 +1,8 @@
-// Activity, Teams' bell: mentions of you, reactions, replies and calendar
-// changes, in a panel under the bell by your picture. The bell counts what
-// came since you last looked, here or in Teams; a line stays bold until it
-// is opened. What is read here is kept here (localStorage): Teams' own
-// Activity is not told.
+// The bell by your picture and the panel under it. Teams' Activity is here:
+// mentions of you, reactions, replies and calendar changes; the chats,
+// e-mails, agents, meetings and tasks that join it come from notices.js,
+// which counts them all. What is read of the Activity is kept here
+// (localStorage): Teams' own is not told.
 
 "use strict";
 
@@ -46,9 +46,7 @@ async function loadFeed() {
 }
 
 function drawBell() {
-  const n = (feed.items || []).filter((a) => a.at_ms > feed.seen && feedUnread(a)).length;
-  $("bell-n").hidden = !n;
-  $("bell-n").textContent = n > 99 ? "99+" : n;
+  countBell(); // notices.js
   setMentions((feed.items || []).filter((a) => a.kind === "mention")); // the quick view (app.js)
 }
 
@@ -88,7 +86,8 @@ function feedRow(a) {
   return li;
 }
 
-function drawFeed() {
+function drawFeed(items = bellItems()) {
+  bellDrawn = bellSays(items);
   const box = $("activity");
   const list = el("ul");
   const was = box.querySelector("ul");
@@ -96,13 +95,13 @@ function drawFeed() {
   const all = el("button", "icon-btn");
   all.title = t("Mark all as read");
   all.appendChild(icon("eyeglasses"));
-  all.disabled = !(feed.items || []).some(feedUnread);
+  all.disabled = !items.some((i) => i.unread);
   all.addEventListener("click", () => {
-    feedRead(feed.items);
+    readAllNotices();
     drawBell();
     drawFeed();
   });
-  head.append(el("h2", null, t("Activity")), all);
+  head.append(el("h2", null, t("Notifications")), all);
   const chips = el("div", "chips");
   for (const [only, label] of [["unread", t("Unread")], ["mentions", t("@Mentions")]]) {
     const b = el("button", feed.only === only ? "on" : "", label);
@@ -113,8 +112,8 @@ function drawFeed() {
     });
     chips.appendChild(b);
   }
-  const shown = (feed.items || []).filter((a) => (feed.only === "unread" ? feedUnread(a) : feed.only !== "mentions" || a.kind === "mention"));
-  if (shown.length) list.append(...shown.map(feedRow));
+  const shown = items.filter((i) => (feed.only === "mentions" ? i.feed && i.feed.kind === "mention" : (feed.only !== "unread" || i.unread) && !(i.feed && inNewChat(i.feed))));
+  if (shown.length) list.append(...shown.map(bellRow));
   else list.appendChild(el("li", "nothing", feed.items ? t("Nothing here") : feed.error ? t("Couldn't read them: {0}", { 0: feed.error }) : t("Loading…")));
   const top = was ? was.scrollTop : 0;
   box.replaceChildren(head, chips, list);

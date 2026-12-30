@@ -1042,6 +1042,9 @@ body.split-drag, body.split-drag * { cursor: col-resize !important; -webkit-user
 }
 .act .act-badge.mention { color: var(--fc-2); }
 .act-badge .ico { width: 14px; height: 14px; }
+.act-badge.waits { color: #e97548; }
+.act-badge.done { color: #6bb700; }
+.act-mark { border-radius: 6px; background: var(--hover); color: var(--fg2); }
 .act-badge img { width: 16px; height: 16px; }
 
 /* ---- the side columns folded: strips with the button that brings them back ---- */

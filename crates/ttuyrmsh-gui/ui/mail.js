@@ -2045,19 +2045,15 @@ async function sendMail() {
   }
 }
 
-// what is unread, chats and e-mail, on the app's icon and in the title
-let unreadShown = -1;
+// how many are unread, by each block's title; the bell and the app's icon
+// count theirs (notices.js)
 function tellUnread() {
   const shown = new Set(mailSections().map((m) => m.key.slice(5)));
   const mail = featureOn("mail") ? (mailbox.folders || []).filter((f) => shown.has(f.id)).reduce((n, f) => n + f.unread, 0) : 0;
   const talks = chats.filter((c) => c.unread && !c.muted && !c.hidden).length;
   paneCount(document.querySelector(".list > .list-head > h1"), talks, t("Unread chats")); // panes.js
   paneCount(document.querySelector("#mail-pane h1"), mail, t("Unread e-mails"));
-  if (!LIVE) return;
-  const n = talks + mail;
-  if (n === unreadShown) return;
-  unreadShown = n;
-  invoke("set_unread", { n }).catch(() => {});
+  countBell();
 }
 
 // "Replying to …" closed: the box answers the newest again

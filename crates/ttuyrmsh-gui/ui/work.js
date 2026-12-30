@@ -52,6 +52,8 @@ async function readWork(id) {
   try {
     const [rows, page] = await invoke("work_items", { id });
     workRows.set(id, { rows, page, at: Date.now() });
+    const l = workLists.find((x) => x.id === id);
+    if (l) noticeWork(l, had.rows, rows, !!had.at); // notices.js
     keepWorkRows();
   } catch (e) {
     workRows.set(id, { ...had, busy: false, error: String(e), at: Date.now() });
@@ -289,6 +291,7 @@ let workOpen = null; // { listId, row, source }
 
 
 function openWorkItem(listId, row) {
+  readNotices((n) => n.kind === "task" && n.to === row.key); // notices.js
   const l = workLists.find((x) => x.id === listId);
   if (!l || webHere()) return openWork(row, l ? l.source : "");
   if (typeof closeMail === "function") closeMail();

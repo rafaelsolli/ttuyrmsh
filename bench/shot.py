@@ -108,6 +108,7 @@ MOCK = """
   const invoke = async (cmd, a = {}) => {
     // the login over: Teams and Outlook answer nothing (window.__OUT), and what was asked is counted
     (window.__asked ||= []).push(cmd);
+    (window.__calls ||= []).push([cmd, a]); // for a --js check
     if (window.__OUT && ["sections", "saved_ids", "scheduled_list", "me", "presence", "reminders_list", "agenda", "activity_list", "teams_settings", "mail_folders", "chat_info"].includes(cmd)) throw "token endpoint: invalid_grant — AADSTS70043";
     switch (cmd) {
       case "clip_list": return a.kind === "sound" ? ["risada.wav", "tambores.wav"] : ["já volto.png", "dancinha.gif", "abertura com um nome bem comprido mesmo, daqueles.film"];
@@ -818,7 +819,22 @@ SCENES = {
 })()
 """,
     "activity": """
-(async () => { closeMention(); $("bell").click(); await new Promise((r) => setTimeout(r, 150)); return true; })()
+(async () => {
+  closeMention();
+  // an agent that finished and one that waits, a meeting soon, a task that moved
+  const at = (min) => Date.now() - min * 60e3;
+  const row = (id, state, name, dir, kw) => ({ id, state, name, dir: "/home/mia/" + dir, at: at(1), why: "", place: "here", term: id, from: null, how: {}, ...kw });
+  window.__emit("agents", [row("t1", "busy", "Exportar orçamento em PDF", "web"), row("t2", "busy", "Revisar · acme/app#34", "app")]);
+  window.__emit("agents", [row("t1", "busy", "Exportar orçamento em PDF", "web"), row("t2", "waiting", "Revisar · acme/app#34", "app", { why: "permission prompt", from: { kind: "pr", key: "acme/app#34", title: "" } })]);
+  agentNotice(agentRows[0], false, true);
+  window.__emit("meeting_soon", { id: "e5", subject: "Pré-refino", start_ms: Date.now() + 14 * 60e3 });
+  const l = workLists[0], rows = workRows.get(l.id).rows;
+  noticeWork(l, rows.map((r, i) => (i ? r : { ...r, status: "To do" })), rows, true);
+  for (let i = 0; i < 20 && !mailUnread().length; i++) await new Promise((r) => setTimeout(r, 200));
+  $("bell").click();
+  await new Promise((r) => setTimeout(r, 150));
+  return true;
+})()
 """,
     "reminders": """
 (async () => { closeMention(); showPanel("reminders"); await new Promise((r) => setTimeout(r, 150)); return true; })()

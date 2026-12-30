@@ -87,7 +87,8 @@ server (`ttuyrmsh mcp`, Teams for Claude Code and other agents). The CLI
 | Mute the call here · who has the microphone off, who speaks, who is spotlighted | ✅ | — | ✅ meetings; 1:1: mute here, who speaks | — |
 | Raise your hand, react, turn someone's microphone off | ✅ | — | ✅ meetings (someone's microphone: their tile's ⋯ or a right click) | — |
 | Desktop notifications (messages, calls, meetings) | ✅ | ✅ | ✅ | — |
-| Activity (the bell: mentions, reactions, replies, invitations) | ✅ | — | ◐ read here, not marked read in Teams | — |
+| Activity (mentions, reactions, replies, invitations) | ✅ | — | ◐ read here, not marked read in Teams | — |
+| The bell: Activity, unread chats and e-mails, agents, meetings and tasks in one list, whose count is on the app's icon | — | — | ✅ | — |
 
 ## Claude
 

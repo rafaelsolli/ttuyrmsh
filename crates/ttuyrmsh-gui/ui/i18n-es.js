@@ -1656,4 +1656,12 @@ DICT.es = {
   "Event made; no address for {who}": "Evento creado; sin dirección para {who}",
   "Event made, invitations sent": "Evento creado, invitaciones enviadas",
   "Event made": "Evento creado",
+  "waits for you": "te está esperando",
+  "finished": "terminó",
+  "is new in the list": "entró en la lista",
+  "is now: {0}": "ahora está: {0}",
+  "{0} tasks changed": "{0} tareas cambiaron",
+  "This session is no longer open": "Esta sesión ya no está abierta",
+  "No longer in the list": "Ya no está en la lista",
+  "starts at {0}": "empieza a las {0}",
 };
