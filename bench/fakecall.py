@@ -10,7 +10,8 @@ at most, as in a real one), no screen. With it, to weigh a busy meeting:
 FAKECALL_SCREEN=1 the first one shares a screen as big as a real one's,
 FAKECALL_CROWD=90 as many more people without a camera, FAKECALL_ROSTER=1
 someone's microphone goes on or off every second, and who speaks changes
-four times a second.
+four times a second. FAKECALL_GRAIN=40 gives the cameras a texture, as heavy
+as real ones.
 
     TTUYRMSH_CALL_EXE=bench/fakecall.py python3 -I bench/tuishot.py --out x.png --keys "<A-j>" --wait 3
 """
@@ -46,6 +47,9 @@ def devices(word):
     return True
 
 
+# cameras with a texture, as heavy as real ones (40: some 23 KB at 480 wide)
+grain = int(os.environ.get("FAKECALL_GRAIN", 0))
+grained = {}  # (line, how wide, which) -> its JPEG
 sizes = None  # how wide each line is shown, once the page says
 
 
@@ -57,6 +61,18 @@ def picture(line, w, h, t, a, b, text):
     w, h = shown(line, w), max(2, h * shown(line, w) // w)
     if not w:
         return
+    if grain:
+        # some made before, one after the other: noise drawn each time would
+        # be most of what is measured
+        k = (line, w, int(t * 5) % 6)
+        if k not in grained:
+            noise = Image.effect_noise((w // 3 + 1, h // 3 + 1), grain).resize((w, h), Image.BICUBIC)
+            img = Image.composite(Image.new("RGB", (w, h), a), Image.new("RGB", (w, h), (225, 205, 185)), noise)
+            ImageDraw.Draw(img).text((12, h - 30), text, fill=(255, 255, 255))
+            out = io.BytesIO()
+            img.save(out, "JPEG", quality=70)
+            grained[k] = base64.b64encode(out.getvalue()).decode()
+        return say(type="picture", line=line, jpeg=grained[k])
     img = Image.new("RGB", (w, h), a)
     d = ImageDraw.Draw(img)
     for i in range(0, h, 6):

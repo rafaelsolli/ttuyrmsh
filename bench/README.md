@@ -280,3 +280,13 @@ all three on one beat (7% each on its own). A page's own `<style>` is refused he
 WebKit's GPU compositing stays off: at that size, two runs of each, typing and
 the page's processor came out alike with it, the app's higher in a call
 (17% against 11%), and 60-75 MB more.
+
+A call's pictures as bytes, tried and left out (same day, nine cameras and a
+screen, `FAKECALL_GRAIN=40`, two runs of each). They come as wide as they are
+shown, so at 150 px each is 3 KB, and as text (base64 in JSON) all of them
+cost the page about 4% of a core. As bytes in `<img>` or in a canvas the page
+spent the same or up to 8 points more; with the column dragged very wide
+(370 px, 12 KB) the app spent 5 points less and the page the same. All shown
+in one frame, decoded before: no better. The rest of a call, some 8% in the
+page: the ring around who speaks 4, moving four times a second; the roster
+next to nothing.
