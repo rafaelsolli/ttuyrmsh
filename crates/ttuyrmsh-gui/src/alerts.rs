@@ -44,7 +44,10 @@ fn on() -> bool {
 pub struct Prefs {
     /// "all", "mentions" (and calls in a 1:1) or "off"
     chats: String,
-    meetings: bool,
+    /// where meetings' reminders and new e-mails show: "banner" (a card and
+    /// the bell), "feed" (only the bell) or "off"
+    meetings: String,
+    mail: String,
     /// the message's text in the notification
     preview: bool,
     /// your status is Do not disturb (or presenting): nothing but @ you
@@ -60,10 +63,9 @@ pub struct Prefs {
 }
 
 impl Prefs {
-    /// New mail: (keep quiet, show its text). It follows the chats'
-    /// setting: off, or only @ you (mail never is), or Do not disturb.
+    /// New mail: (keep quiet, show its text).
     pub fn quiet_for_mail(&self) -> (bool, bool) {
-        (self.chats == "off" || self.chats == "mentions" || self.dnd || self.hush, self.preview)
+        (self.mail != "banner" || self.dnd || self.hush, self.preview)
     }
 
     /// Whether a message stays quiet; `at_me` an @ to you (or a call in a
@@ -85,13 +87,14 @@ impl Prefs {
 }
 
 pub static PREFS: Mutex<Prefs> =
-    Mutex::new(Prefs { chats: String::new(), meetings: true, preview: true, dnd: false, hush: false, urgent: false, mention_banner: true, reaction_banner: false });
+    Mutex::new(Prefs { chats: String::new(), meetings: String::new(), mail: String::new(), preview: true, dnd: false, hush: false, urgent: false, mention_banner: true, reaction_banner: false });
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn notify_prefs(
     chats: String,
-    meetings: bool,
+    meetings: String,
+    mail: String,
     preview: bool,
     dnd: bool,
     style: String,
@@ -106,6 +109,7 @@ pub fn notify_prefs(
         *p = Prefs {
             chats,
             meetings,
+            mail,
             preview,
             dnd,
             hush: hush.unwrap_or(false),
@@ -288,14 +292,15 @@ pub async fn meetings(h: AppHandle) {
         let now = Utc::now();
         for e in &events {
             let Some(min) = e.reminder else { continue };
-            let (wanted, dnd) = PREFS.lock().map(|p| (p.meetings, p.dnd)).unwrap_or((false, false));
-            if !wanted || !e.counts() || e.all_day || now < e.start - chrono::Duration::minutes(min) || now >= e.start {
+            let (level, dnd) = PREFS.lock().map(|p| (p.meetings.clone(), p.dnd)).unwrap_or_default();
+            // empty: the page has not said yet
+            if level.is_empty() || level == "off" || !e.counts() || e.all_day || now < e.start - chrono::Duration::minutes(min) || now >= e.start {
                 continue;
             }
             if listed.insert(e.id.clone()) {
                 let _ = h.emit("meeting_soon", serde_json::json!({ "id": e.id, "subject": e.subject, "start_ms": e.start.timestamp_millis() }));
             }
-            if dnd || !reminded.insert(e.id.clone()) {
+            if dnd || level != "banner" || !reminded.insert(e.id.clone()) {
                 continue;
             }
             let left = (e.start - now).num_minutes().max(0) + 1;
@@ -331,7 +336,7 @@ mod tests {
 
     #[test]
     fn muted_as_in_teams_but_urgent_when_allowed() {
-        let p = |chats: &str, dnd, hush, urgent| Prefs { chats: chats.into(), meetings: true, preview: true, dnd, hush, urgent, mention_banner: true, reaction_banner: true };
+        let p = |chats: &str, dnd, hush, urgent| Prefs { chats: chats.into(), meetings: "banner".into(), mail: "banner".into(), preview: true, dnd, hush, urgent, mention_banner: true, reaction_banner: true };
         assert!(!p("all", false, false, false).quiet_for(false, false));
         assert!(p("mentions", false, false, false).quiet_for(false, false));
         assert!(!p("mentions", false, false, false).quiet_for(true, false));
@@ -341,6 +346,9 @@ mod tests {
         assert!(!p("all", false, true, true).quiet_for(false, true));
         assert!(p("all", false, true, true).quiet_for(true, false));
         assert!(p("all", false, true, false).quiet_for_mail().0);
+        // mail has its own setting, whatever the chats'
+        assert!(!p("mentions", false, false, false).quiet_for_mail().0);
+        assert!(Prefs { mail: "feed".into(), ..p("all", false, false, false) }.quiet_for_mail().0);
         assert!(!p("all", false, false, false).quiet_for_reaction());
         assert!(p("all", true, false, false).quiet_for_reaction());
     }

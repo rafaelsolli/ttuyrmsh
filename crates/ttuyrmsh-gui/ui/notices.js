@@ -32,6 +32,15 @@ function readNotices(which) {
   countBell();
 }
 
+// Where each kind shows, as its block's settings say: "banner" (a desktop
+// card and the bell), "feed" (only the bell) or "off". Chats have Teams' own.
+const NOTICE_FIRST = {
+  meeting: () => (PREF.get("notifyMeetings", "1") === "1" ? "banner" : "off"), // the switch it was before
+  mail: () => (PREF.get("notify", "all") === "all" ? "banner" : "feed"), // it followed the chats'
+};
+const noticeLevel = (source) => PREF.get("notice:" + source, NOTICE_FIRST[source] ? NOTICE_FIRST[source]() : "banner");
+const noticesOn = () => notices.filter((n) => noticeLevel(n.source) !== "off");
+
 const noticeCard = (key, title, text) => invoke("notice_card", { key, title, text }).catch(() => {});
 
 // ---- where each comes from ---------------------------------------------------
@@ -44,6 +53,8 @@ function mailUnread() {
   const rows = f && mailbox.threads.get(f.id);
   return Array.isArray(rows) ? rows.filter((r) => r.unread) : [];
 }
+// the ones the bell has
+const mailNew = () => (noticeLevel("mail") === "off" ? [] : mailUnread().filter((r) => Date.now() - r.ms < NOTICE_FOR));
 // the inbox is read even with its section folded: the bell has its e-mails
 let inboxAsked = false;
 function askInbox() {
@@ -58,11 +69,13 @@ let agentWas = null;
 const agentInSight = (term) => !!term && document.hasFocus() && panel === "term" && !!termOn && termOn.id === term;
 
 function agentNotice(r, waits, card) {
+  const source = waits ? "agentWaits" : "agentDone";
+  if (noticeLevel(source) === "off") return;
   const say = waits ? t("waits for you") + (agentWhy(r.why) ? ": " + agentWhy(r.why) : "") : t("finished");
   const name = r.name || t("New session"), where = lastPart(agentFolder(r.dir));
   const read = agentInSight(r.term);
-  addNotice({ id: "agent:" + r.id, kind: "agent", name, say, where, icon: (r.from && AGENT_FROM[r.from.kind]) || "terminal-window", to: r.id, waits, read });
-  if (card && !read) noticeCard("agent:" + r.id, name, `${say} · ${where}`);
+  addNotice({ id: "agent:" + r.id, kind: "agent", source, name, say, where, icon: (r.from && AGENT_FROM[r.from.kind]) || "terminal-window", to: r.id, waits, read });
+  if (card && !read && noticeLevel(source) === "banner") noticeCard("agent:" + r.id, name, `${say} · ${where}`);
 }
 
 // the board changed (agents.js): one that waits for you, or that finished
@@ -102,11 +115,12 @@ function noticeWork(l, had, rows, fresh) {
     } else if (l.source === "jira" || r.kind !== "pr" || o.state !== r.state) {
       if (o.status !== r.status) say = t("is now: {0}", { 0: l.source === "jira" ? r.status : t(r.status) });
     } else if (r.yours && o.status !== r.status && o.status !== "open") say = t("is now: {0}", { 0: t(r.status) }); // a bare "open": what it waits for could not be read
-    if (!say) continue;
+    const source = o ? "taskChanged" : "taskNew";
+    if (!say || noticeLevel(source) === "off") continue;
     const read = document.hasFocus() && panel === "work" && !!workOpen && workOpen.row.key === r.key;
     const key = r.key.replace(/^[^/#]+\//, "");
-    addNotice({ id: "task:" + r.key, card: "work:" + l.id, kind: "task", name: key, say, prev: r.title, where: l.name, icon: l.source === "jira" ? "kanban" : "github-logo", to: r.key, list: l.id, read });
-    if (!read) news.push([`${key} ${say}`, r.title]);
+    addNotice({ id: "task:" + r.key, card: "work:" + l.id, kind: "task", source, name: key, say, prev: r.title, where: l.name, icon: l.source === "jira" ? "kanban" : "github-logo", to: r.key, list: l.id, read });
+    if (!read && noticeLevel(source) === "banner") news.push([`${key} ${say}`, r.title]);
   }
   if (!fresh || !news.length) return;
   // one card a list, however many changed
@@ -134,8 +148,8 @@ const inNewChat = (a) => (a.kind === "mention" || a.kind === "reply") && feedUnr
 function bellItems() {
   const items = [];
   for (const c of chatsNew()) items.push({ key: c.id, at: c.ms, unread: true, counts: true, chat: c });
-  for (const r of mailUnread()) if (Date.now() - r.ms < NOTICE_FOR) items.push({ key: "mail:" + r.conversation, at: r.ms, unread: true, counts: true, mail: r });
-  for (const n of notices) items.push({ key: n.id, at: n.at, unread: !n.read, counts: !n.read, notice: n });
+  for (const r of mailNew()) items.push({ key: "mail:" + r.conversation, at: r.ms, unread: true, counts: true, mail: r });
+  for (const n of noticesOn()) items.push({ key: n.id, at: n.at, unread: !n.read, counts: !n.read, notice: n });
   for (const a of feed.items || []) {
     const unread = feedUnread(a);
     // a reaction or an invitation counts until you look at the list
@@ -158,7 +172,7 @@ function countBell() {
   if (n !== bellTold) invoke("set_unread", { n }).catch(() => {});
   bellTold = n;
   // read since: their cards go. A muted chat has one too, for an @ to you
-  const now = new Set([...chats.filter((c) => c.unread).map((c) => c.id), ...mailUnread().map((r) => "mail:" + r.conversation), ...notices.filter((x) => !x.read).map((x) => x.card)]);
+  const now = new Set([...chats.filter((c) => c.unread).map((c) => c.id), ...(noticeLevel("mail") === "off" ? [] : mailUnread()).map((r) => "mail:" + r.conversation), ...noticesOn().filter((x) => !x.read).map((x) => x.card)]);
   if (items.some((i) => i.feed && i.counts)) now.add(FEED_CARD);
   const gone = [...cardsOf].filter((k) => !now.has(k));
   cardsOf = now;
@@ -175,7 +189,7 @@ setInterval(() => readNotices((n) => n.kind === "event" && Date.now() > n.start_
 function readAllNotices() {
   for (const c of chatsNew()) chatAct(c, () => { c.unread = false; }, "mark_read", { conv: c.id });
   const f = mailInbox();
-  for (const r of mailUnread()) if (Date.now() - r.ms < NOTICE_FOR) mailDo(r, f.id, "read");
+  for (const r of mailNew()) mailDo(r, f.id, "read");
   readNotices(() => true);
   if (feed.items) feedRead(feed.items);
 }
@@ -255,5 +269,5 @@ async function openCard(key) {
 if (LIVE) {
   listen("notice_open", ({ payload }) => openCard(payload).catch((e) => toast(String(e))));
   listen("meeting_soon", ({ payload: m }) =>
-    addNotice({ id: "event:" + m.id, kind: "event", name: m.subject, say: t("starts at {0}", { 0: dateText(new Date(m.start_ms), { hour: HOUR, minute: "2-digit" }) }), where: t("Calendar"), icon: "calendar-blank", to: m.id, start_ms: m.start_ms }));
+    addNotice({ id: "event:" + m.id, kind: "event", source: "meeting", name: m.subject, say: t("starts at {0}", { 0: dateText(new Date(m.start_ms), { hour: HOUR, minute: "2-digit" }) }), where: t("Calendar"), icon: "calendar-blank", to: m.id, start_ms: m.start_ms }));
 }

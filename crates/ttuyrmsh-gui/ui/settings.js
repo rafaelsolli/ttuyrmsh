@@ -30,7 +30,8 @@ function sendNotifyPrefs() {
   const hush = PREF.get("teamsMute", "0") === "1" || (inMeeting && PREF.get("teamsInMeetings", "1") === "0");
   invoke("notify_prefs", {
     chats: PREF.get("notify", "all"),
-    meetings: PREF.get("notifyMeetings", "1") === "1",
+    meetings: noticeLevel("meeting"), // notices.js
+    mail: noticeLevel("mail"),
     preview: PREF.get("notifyPreview", "1") === "1",
     style: PREF.get("notifyStyle", "grouped"),
     dnd,
@@ -600,7 +601,7 @@ const SECTION_BODY = {
     const rest = el("div");
     const fill = () => {
       if (!featureOn("mail")) return rest.replaceChildren();
-      rest.replaceChildren(fromOutlook(outlookMailGroups), outlookRoom(), group(t("Kept on this computer"), t("Older e-mails leave this computer and its list; they stay in Outlook."),
+      rest.replaceChildren(noticeGroup([["mail", t("New e-mails"), t("The ones that come to the inbox")]]), fromOutlook(outlookMailGroups), outlookRoom(), group(t("Kept on this computer"), t("Older e-mails leave this computer and its list; they stay in Outlook."),
         storageBlock((s, draw) => [storeKind("mail", s.mail, s.keep, async (c) => (await saveKeep(s.keep, c), draw()))])));
     };
     fill();
@@ -624,13 +625,15 @@ const SECTION_BODY = {
           if (callOn) callSend(on ? "light on" : "light off");
         })] : [])),
     fromOutlook(outlookAgendaGroups),
-    group(t("Notifications"), null,
-      toggle(t("Meeting reminders"), t("At the reminder time Outlook has for each meeting"), PREF.get("notifyMeetings", "1") === "1", (on) => {
-        PREF.set("notifyMeetings", on ? "1" : "0");
-        sendNotifyPrefs();
-      })),
+    noticeGroup([["meeting", t("Meeting reminders"), t("At the reminder time Outlook has for each meeting")]]),
   ],
-  tasks: () => workSettings(), // work.js
+  tasks: () => [
+    ...workSettings(), // work.js
+    noticeGroup([
+      ["taskNew", t("A task new in a list")],
+      ["taskChanged", t("A task that changed status"), t("Pull requests: when the next step is yours, or they are merged or closed")],
+    ]),
+  ],
   music: () => musicSettings(), // music.js
   // Claude: how it answers (an API key, or the claude program's login);
   // its features once it can
@@ -653,6 +656,10 @@ const SECTION_BODY = {
           group(t("Sessions"), t("The ones you start in Agents. What you choose here wins over the command's own options, and counts from the next session on."), ...claudeHow(o, "sessions", draw)),
           group(t("Quick answers"), t("Summaries, rewrites and questions about messages and e-mails. A lighter model answers sooner."), ...claudeHow(o, "answers", draw)),
         ] : []),
+        ...(can ? [noticeGroup([
+          ["agentWaits", t("A session waiting for you"), t("It asks permission, or has a question")],
+          ["agentDone", t("A session that finished")],
+        ])] : []),
         ...(can && actionsOn() ? [actionsGroup()] : []), // actions.js
         ...(can ? [group(t("Features"), null, featureToggle("claude", t("Show Claude's features"), t("Ask Claude on messages and e-mails, summaries, rewrites in the box, and the Agents block.")))] : []),
       );
@@ -944,8 +951,17 @@ function setTeams(key, on) {
   );
 }
 // one kind's notifications, a choice of three; as setTeams, put back if Teams refuses
+const NOTICE_LEVELS = () => [["banner", t("On the desktop and in the bell")], ["feed", t("Only in the bell")], ["off", t("Turned off")]];
+// a block's notifications: [[what (notices.js), label, hint?]]
+function noticeGroup(rows) {
+  return group(t("Notifications"), null, ...rows.map(([source, label, hint]) => pickRow(label, hint, NOTICE_LEVELS(), noticeLevel(source), (v) => {
+    PREF.set("notice:" + source, v);
+    sendNotifyPrefs();
+    countBell();
+  })));
+}
 function teamsPick(label, key) {
-  const items = [["banner", t("Notification and Activity")], ["feed", t("Only in the Activity")], ["off", t("Turned off")]];
+  const items = NOTICE_LEVELS();
   const now = teamsKnown?.[key] || PREF.get(TEAMS_CHOICES[key], key === "reactions" ? "feed" : "banner");
   const row = pickRow(label, null, items, now, (v) => {
     const was = { ...(teamsKnown || {}) };
