@@ -77,10 +77,13 @@ pub struct Item {
     pub key: String,
     pub title: String,
     pub url: String,
-    /// its status's name ("Em andamento"), "open", "merged"…
+    /// its status's name ("Em andamento"), "open", "merged"…; an open pull
+    /// request's says what it waits for ("awaiting review", github.rs)
     pub status: String,
     /// what kind of status: "todo", "doing", "done", "open", "draft", "merged", "closed"
     pub state: String,
+    /// a pull request whose next step is yours
+    pub yours: bool,
     /// who has it (Jira's assignee) or opened it (GitHub)
     pub who: String,
     /// who wrote it (Jira's reporter, GitHub's opener), and their picture's

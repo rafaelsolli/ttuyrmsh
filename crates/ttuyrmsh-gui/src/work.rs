@@ -64,6 +64,7 @@ pub struct ItemRow {
     url: String,
     status: String,
     state: String,
+    yours: bool,
     who: String,
     author: String,
     /// their picture, through the app; empty: none
@@ -80,7 +81,7 @@ pub async fn work_items(h: AppHandle, id: String) -> Result<(Vec<ItemRow>, Optio
     let (items, page) = lists::items(http(), &app.cache, &id, MAX).await.map_err(err)?;
     let rows = items
         .into_iter()
-        .map(|i| ItemRow { key: i.key, title: i.title, url: i.url, status: i.status, state: i.state, who: i.who, author: i.author, face: if i.face.is_empty() { i.face } else { through_app(&i.face) }, ms: i.updated.timestamp_millis(), kind: i.kind })
+        .map(|i| ItemRow { key: i.key, title: i.title, url: i.url, status: i.status, state: i.state, yours: i.yours, who: i.who, author: i.author, face: if i.face.is_empty() { i.face } else { through_app(&i.face) }, ms: i.updated.timestamp_millis(), kind: i.kind })
         .collect();
     Ok((rows, page))
 }

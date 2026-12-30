@@ -79,6 +79,7 @@ fn item(i: &Value, site: &str) -> Option<Item> {
             _ => "todo",
         }
         .into(),
+        yours: false,
         who: f["assignee"]["displayName"].as_str().unwrap_or("").to_string(),
         author: author["displayName"].as_str().unwrap_or("").to_string(),
         face: author["avatarUrls"]["48x48"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("").to_string(),

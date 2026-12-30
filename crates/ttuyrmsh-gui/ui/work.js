@@ -65,7 +65,7 @@ const workView = { words: "", only: { jira: false, github: false, open: false } 
 const workKeeps = (r) => {
   if (workView.only.open && ["done", "merged", "closed"].includes(r.state)) return false;
   const f = fold(workView.words.trim());
-  return !f || [r.title, r.key, r.who, r.author, r.status].some((x) => x && fold(String(x)).includes(f));
+  return !f || [r.title, r.key, r.who, r.author, r.status, t(r.status || "")].some((x) => x && fold(String(x)).includes(f));
 };
 
 function workSections() {
@@ -246,14 +246,14 @@ function workRowMenu(li, anchor) {
 // as a session's in Agents: who wrote it with its state's dot, the title,
 // and under it the status and the key
 function workRow(r, source, listId) {
-  const li = el("li", "chat work st-" + r.state);
+  const li = el("li", "chat work st-" + r.state + (r.yours ? " yours" : ""));
   li.listId = listId;
   li.setAttribute("role", "option");
   li.work = r;
   const status = source === "github" ? t(r.status) : r.status;
   // rows kept from before the author came: GitHub's `who` is them too
   const author = r.author || (source === "github" ? r.who : "");
-  li.title = [r.title, r.key + " · " + status, author && t("Author") + ": " + author, source === "jira" && r.who && t("Assignee") + ": " + r.who].filter(Boolean).join("\n");
+  li.title = [r.title, r.key + " · " + status, r.yours && t("Your turn"), author && t("Author") + ": " + author, source === "jira" && r.who && t("Assignee") + ": " + r.who].filter(Boolean).join("\n");
   const mark = el("span", "ag-mark");
   mark.appendChild(workFace(author, 32, r.face));
   const name = el("span", "name");

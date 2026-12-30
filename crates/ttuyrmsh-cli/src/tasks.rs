@@ -37,7 +37,7 @@ pub async fn run(http: &Client, list: Option<&str>, key: Option<&str>, act: Opti
                 Ok((items, _)) => {
                     println!("{} ({}, {})", l.name, l.source, items.len());
                     for i in items {
-                        println!("  {:<22} {:<14} {}", i.key, i.status, i.title);
+                        println!("  {:<22} {:<22} {}", i.key, i.status, i.title);
                     }
                 }
                 Err(e) if json => out.push(json!({ "list": l.name, "error": format!("{e:#}") })),

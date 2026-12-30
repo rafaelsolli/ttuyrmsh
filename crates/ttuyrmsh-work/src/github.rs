@@ -87,7 +87,98 @@ pub async fn items(http: &Client, q: &Query, token: &str, max: usize) -> Result<
         let why = body["errors"].as_array().into_iter().flatten().filter_map(|e| e["message"].as_str()).collect::<Vec<_>>().join("; ");
         bail!("GitHub: HTTP {}: {}{}", status.as_u16(), body["message"].as_str().unwrap_or(""), if why.is_empty() { String::new() } else { format!(": {why}") });
     }
-    Ok(body["items"].as_array().into_iter().flatten().filter_map(item).collect())
+    let found: Vec<(Item, &str)> = body["items"].as_array().into_iter().flatten().filter_map(|i| Some((item(i)?, i["node_id"].as_str().unwrap_or("")))).collect();
+    let ids: Vec<&str> = found.iter().filter(|(i, id)| i.kind == "pr" && i.state == "open" && !id.is_empty()).map(|(_, id)| *id).collect();
+    // without it (a token that may not, GitHub busy) they stay just open
+    let waits = waits(http, token, &ids).await.unwrap_or_default();
+    Ok(found
+        .into_iter()
+        .map(|(mut i, id)| {
+            if let Some((_, status, yours)) = waits.iter().find(|(x, ..)| x == id) {
+                i.status = status.to_string();
+                i.yours = *yours;
+            }
+            i
+        })
+        .collect())
+}
+
+/// What each open pull request (by its node's id) waits for, and whether
+/// that is up to whose the token is. The search says none of it.
+async fn waits(http: &Client, token: &str, ids: &[&str]) -> Result<Vec<(String, &'static str, bool)>> {
+    const ASK: &str = "query($ids: [ID!]!) { viewer { login } nodes(ids: $ids) { ... on PullRequest {
+        id viewerDidAuthor reviewDecision mergeable mergeStateStatus author { login }
+        reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
+        viewerLatestReviewRequest { id }
+        latestReviews(first: 30) { nodes { state submittedAt author { __typename login } } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+    } } }";
+    let mut out = Vec::new();
+    for ids in ids.chunks(50) {
+        let r = http
+            .post("https://api.github.com/graphql")
+            .bearer_auth(token)
+            .header("User-Agent", "ttuyrmsh")
+            .timeout(std::time::Duration::from_secs(15))
+            .json(&serde_json::json!({ "query": ASK, "variables": { "ids": ids } }))
+            .send()
+            .await
+            .context("asking GitHub")?;
+        let body: Value = r.error_for_status()?.json().await?;
+        // what it couldn't tell of one doesn't take the others away
+        let me = body["data"]["viewer"]["login"].as_str().unwrap_or("");
+        for p in body["data"]["nodes"].as_array().into_iter().flatten() {
+            if let Some(id) = p["id"].as_str() {
+                let (status, yours) = waits_for(p, me);
+                out.push((id.to_string(), status, yours));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// GitHub's own words where it has them. Its `reviewDecision` is empty in a
+/// repository that asks no approval: there the reviews themselves tell.
+fn waits_for(p: &Value, me: &str) -> (&'static str, bool) {
+    let mine = p["viewerDidAuthor"].as_bool() == Some(true);
+    let nodes = |v: &Value| v["nodes"].as_array().cloned().unwrap_or_default();
+    let asked = p["viewerLatestReviewRequest"].is_object() || nodes(&p["reviewRequests"]).iter().any(|r| !me.is_empty() && r["requestedReviewer"]["login"].as_str() == Some(me));
+    if asked && !mine {
+        return ("your review requested", true);
+    }
+    let reviews = nodes(&p["latestReviews"]);
+    let author = p["author"]["login"].as_str();
+    let has = |state: &str| reviews.iter().any(|r| r["state"].as_str() == Some(state));
+    let decision = p["reviewDecision"].as_str();
+    let last = &p["commits"]["nodes"][0]["commit"];
+    let checks = last["statusCheckRollup"]["state"].as_str();
+    if decision == Some("CHANGES_REQUESTED") || (decision.is_none() && has("CHANGES_REQUESTED")) {
+        return ("changes requested", mine);
+    }
+    if p["mergeable"].as_str() == Some("CONFLICTING") {
+        return ("merge conflicts", mine);
+    }
+    if matches!(checks, Some("FAILURE" | "ERROR")) {
+        return ("checks failing", mine);
+    }
+    if decision == Some("APPROVED") || (decision.is_none() && has("APPROVED")) {
+        return match (checks, p["mergeStateStatus"].as_str()) {
+            (Some("PENDING" | "EXPECTED"), _) => ("checks running", false),
+            (_, Some("CLEAN" | "HAS_HOOKS" | "UNSTABLE")) => ("ready to merge", mine),
+            (_, Some("BEHIND")) => ("approved, branch out of date", mine),
+            _ => ("approved", mine),
+        };
+    }
+    // a person's comments, until the author answers or sends more. A bot's
+    // are no review
+    let asks_again = !nodes(&p["reviewRequests"]).is_empty();
+    let of_author = |r: &&Value| r["author"]["login"].as_str() == author;
+    let said = reviews.iter().filter(|r| !of_author(r) && r["author"]["__typename"].as_str() != Some("Bot") && r["state"].as_str() == Some("COMMENTED")).map(|r| time(&r["submittedAt"])).max();
+    let answered = reviews.iter().filter(of_author).map(|r| time(&r["submittedAt"])).max().unwrap_or(0).max(time(&last["committedDate"]));
+    if !asks_again && said.is_some_and(|s| s > answered) {
+        return ("review comments", mine);
+    }
+    ("awaiting review", false)
 }
 
 fn item(i: &Value) -> Option<Item> {
@@ -106,6 +197,7 @@ fn item(i: &Value) -> Option<Item> {
         url: i["html_url"].as_str()?.to_string(),
         status: state.to_string(),
         state: state.to_string(),
+        yours: false,
         who: i["user"]["login"].as_str().unwrap_or("").to_string(),
         author: i["user"]["login"].as_str().unwrap_or("").to_string(),
         face: i["user"]["avatar_url"].as_str().filter(|u| u.starts_with("https://")).unwrap_or("").to_string(),
@@ -249,7 +341,7 @@ fn detail_of(key: &str, issue: &Value, pull: Option<&Value>, comments: &Value, r
         }
         i
     })
-    .unwrap_or(Item { key: key.into(), title: String::new(), url: String::new(), status: String::new(), state: String::new(), who: String::new(), author: String::new(), face: String::new(), updated: Utc::now(), kind: String::new() });
+    .unwrap_or(Item { key: key.into(), title: String::new(), url: String::new(), status: String::new(), state: String::new(), yours: false, who: String::new(), author: String::new(), face: String::new(), updated: Utc::now(), kind: String::new() });
     let login = |v: &Value| v["login"].as_str().unwrap_or("").to_string();
     let mut facts = vec![
         ("author".to_string(), login(&issue["user"])),
@@ -452,6 +544,40 @@ mod tests {
         let i = item(&g).unwrap();
         assert_eq!((i.key.as_str(), i.state.as_str(), i.kind.as_str()), ("acme/app#34", "merged", "pr"));
         assert_eq!((i.author.as_str(), i.face.as_str()), ("bia", "https://example.com/bia.png"));
+    }
+
+    #[test]
+    fn what_a_pull_request_waits_for_and_whose_turn_it_is() {
+        let pr = |mine: bool, more: Value| {
+            let mut p = json!({ "viewerDidAuthor": mine, "author": { "login": if mine { "eu" } else { "bia" } }, "reviewDecision": null, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "viewerLatestReviewRequest": null,
+                "reviewRequests": { "nodes": [] }, "latestReviews": { "nodes": [] }, "commits": { "nodes": [{ "commit": { "committedDate": "2026-01-02T10:00:00Z", "statusCheckRollup": { "state": "SUCCESS" } } }] } });
+            for (k, v) in more.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            waits_for(&p, "eu")
+        };
+        let review = |who: &str, kind: &str, state: &str, at: &str| json!({ "state": state, "submittedAt": format!("2026-01-02T{at}:00Z"), "author": { "__typename": kind, "login": who } });
+        let checks = |state: &str| json!({ "nodes": [{ "commit": { "committedDate": "2026-01-02T10:00:00Z", "statusCheckRollup": { "state": state } } }] });
+        assert_eq!(pr(true, json!({})), ("awaiting review", false));
+        assert_eq!(pr(false, json!({ "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "eu" } }] }, "mergeable": "CONFLICTING" })), ("your review requested", true));
+        assert_eq!(pr(true, json!({ "reviewRequests": { "nodes": [{ "requestedReviewer": { "login": "ana" } }] }, "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "11:00")] } })), ("awaiting review", false), "asked again");
+        for mine in [true, false] {
+            assert_eq!(pr(mine, json!({ "reviewDecision": "CHANGES_REQUESTED" })), ("changes requested", mine));
+            assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "CHANGES_REQUESTED", "11:00")] } })), ("changes requested", mine));
+            assert_eq!(pr(mine, json!({ "mergeable": "CONFLICTING", "commits": checks("FAILURE") })), ("merge conflicts", mine));
+            assert_eq!(pr(mine, json!({ "reviewDecision": "APPROVED", "commits": checks("FAILURE") })), ("checks failing", mine));
+            assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "APPROVED", "11:00")] } })), ("ready to merge", mine));
+            assert_eq!(pr(mine, json!({ "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "11:00")] } })), ("review comments", mine));
+        }
+        assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "mergeStateStatus": "BLOCKED" })), ("approved", true));
+        assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "mergeStateStatus": "BEHIND" })), ("approved, branch out of date", true));
+        assert_eq!(pr(true, json!({ "reviewDecision": "APPROVED", "commits": checks("PENDING") })), ("checks running", false));
+        assert_eq!(pr(true, json!({ "reviewDecision": "REVIEW_REQUIRED", "latestReviews": { "nodes": [review("ana", "User", "APPROVED", "11:00")] } })), ("awaiting review", false), "one more is needed");
+        // answered: by a commit after it, by the author's own words; a bot's never counts
+        assert_eq!(pr(true, json!({ "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "09:00")] } })), ("awaiting review", false));
+        assert_eq!(pr(true, json!({ "latestReviews": { "nodes": [review("ana", "User", "COMMENTED", "11:00"), review("eu", "User", "COMMENTED", "12:00")] } })), ("awaiting review", false));
+        assert_eq!(pr(true, json!({ "latestReviews": { "nodes": [review("robo", "Bot", "COMMENTED", "11:00")] } })), ("awaiting review", false));
+        assert_eq!(pr(true, json!({ "mergeable": "UNKNOWN", "commits": { "nodes": [] } })), ("awaiting review", false));
     }
 
     #[test]
