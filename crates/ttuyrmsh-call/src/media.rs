@@ -974,7 +974,8 @@ pub mod video {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use libwebrtc::video_frame::{BoxVideoFrame, VideoBuffer};
+    use libwebrtc::video_frame::native::VideoFrameBufferExt;
+    use libwebrtc::video_frame::{BoxVideoFrame, I420Buffer, VideoBuffer};
 
     /// Lines for the others' cameras in our offer.
     /// Nine, as Teams web: a grid of three by three.
@@ -1005,11 +1006,16 @@ pub mod video {
         /// the others' cameras: how many come in, and the line looked at
         cameras: Mutex<(usize, Option<String>)>,
         light: std::sync::atomic::AtomicBool,
+        /// how wide each line is shown (none told: as wide as `pace` says)
+        sizes: Mutex<Option<std::collections::HashMap<String, u32>>>,
+        screen_of: Mutex<Option<(String, String)>>,
+        /// the shared screens' last pictures, whole
+        kept: Mutex<std::collections::HashMap<String, I420Buffer>>,
     }
 
     impl Pictures {
         pub fn new(sink: Sink) -> Self {
-            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()), cameras: Mutex::new((0, None)), light: Default::default() }
+            Pictures { sink, last: Mutex::new(Default::default()), big: Mutex::new(Default::default()), cameras: Mutex::new((0, None)), light: Default::default(), sizes: Default::default(), screen_of: Default::default(), kept: Default::default() }
         }
 
         pub fn light(&self, on: bool) {
@@ -1036,12 +1042,61 @@ pub mod video {
             (if light { LIGHT_EVERY } else { every }, width)
         }
 
+        /// Another of our screens may be about to come on "screen": the last
+        /// one's picture goes.
         pub fn big(&self, line: &str) {
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).remove(line);
             self.big.lock().unwrap_or_else(|e| e.into_inner()).insert(line.to_string());
         }
 
-        pub fn offer(&self, line: &str, buf: &libwebrtc::video_frame::I420Buffer) {
-            let (every, width) = self.pace(line);
+        /// Whose screen comes in (who, line), as it is now: another's, or
+        /// none, and the last picture kept is gone.
+        pub fn screen_of(&self, now: Option<&(String, String)>) {
+            let mut had = self.screen_of.lock().unwrap_or_else(|e| e.into_inner());
+            if had.as_ref() != now {
+                *had = now.cloned();
+                self.kept.lock().unwrap_or_else(|e| e.into_inner()).retain(|line, _| line == "screen");
+            }
+        }
+
+        /// How wide each line is shown, by whoever shows the call: no wider
+        /// is made, and nothing of a line not there (out of sight).
+        pub fn sizes(self: &std::sync::Arc<Self>, sizes: std::collections::HashMap<String, u32>) {
+            let mut had = self.sizes.lock().unwrap_or_else(|e| e.into_inner());
+            // a screen nobody touches may send nothing for long: the picture
+            // it had comes again, as big as it is shown now
+            let grown: Vec<String> = match &*had {
+                Some(had) => sizes.iter().filter(|(l, w)| had.get(*l).is_none_or(|h| h < *w)).map(|(l, _)| l.clone()).collect(),
+                None => Vec::new(),
+            };
+            *had = Some(sizes);
+            drop(had);
+            let kept: Vec<_> = {
+                let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+                grown.into_iter().filter_map(|l| kept.remove(&l).map(|b| (l, b))).collect()
+            };
+            if !kept.is_empty() {
+                let me = self.clone();
+                std::thread::spawn(move || kept.into_iter().for_each(|(line, buf)| me.make(&line, buf)));
+            }
+        }
+
+        /// How wide a line's picture is made: 0, not at all.
+        pub(super) fn width(&self, line: &str) -> u32 {
+            let most = self.pace(line).1;
+            match &*self.sizes.lock().unwrap_or_else(|e| e.into_inner()) {
+                Some(sizes) => sizes.get(line).map_or(0, |w| most.min(*w)),
+                None => most,
+            }
+        }
+
+        /// A line's picture, had only if its turn has come.
+        pub fn offer(&self, line: &str, buf: impl FnOnce() -> I420Buffer) {
+            let every = self.pace(line).0;
+            // out of sight, and not a screen (whose last one is kept)
+            if self.width(line) == 0 && !self.is_big(line) {
+                return;
+            }
             {
                 let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
                 if last.get(line).is_some_and(|t| t.elapsed() < every) {
@@ -1049,16 +1104,58 @@ pub mod video {
                 }
                 last.insert(line.to_string(), Instant::now());
             }
-            if let Some(jpeg) = jpeg(buf, width) {
+            self.make(line, buf());
+        }
+
+        fn is_big(&self, line: &str) -> bool {
+            self.big.lock().unwrap_or_else(|e| e.into_inner()).contains(line)
+        }
+
+        fn make(&self, line: &str, buf: I420Buffer) {
+            let width = self.width(line);
+            if self.is_big(line) {
+                // the same picture, not a copy
+                self.kept.lock().unwrap_or_else(|e| e.into_inner()).insert(line.to_string(), buf.to_i420());
+            }
+            if let Some(jpeg) = (width > 0).then(|| jpeg(&buf, width)).flatten() {
                 (self.sink)(line, &jpeg);
             }
         }
     }
 
+    /// A picture's planes, as the encoder takes them: they are already what a
+    /// JPEG has inside, and going through RGB took four times as long.
+    struct Planes<'a>(&'a I420Buffer);
+
+    impl jpeg_encoder::ImageBuffer for Planes<'_> {
+        fn get_jpeg_color_type(&self) -> jpeg_encoder::JpegColorType {
+            jpeg_encoder::JpegColorType::Ycbcr
+        }
+
+        fn width(&self) -> u16 {
+            self.0.width() as u16
+        }
+
+        fn height(&self) -> u16 {
+            self.0.height() as u16
+        }
+
+        fn fill_buffers(&self, row: u16, to: &mut [Vec<u8>; 4]) {
+            let (row, w) = (row as usize, self.0.width() as usize);
+            let (sy, su, sv) = self.0.strides();
+            let (y, u, v) = self.0.data();
+            to[0].extend_from_slice(&y[row * sy as usize..][..w]);
+            for (n, plane, stride) in [(1, u, su), (2, v, sv)] {
+                let half = &plane[row / 2 * stride as usize..][..w.div_ceil(2)];
+                to[n].extend(half.iter().flat_map(|&c| [c, c]).take(w));
+            }
+        }
+    }
+
     /// A picture as JPEG, scaled down to `width` at most.
-    pub fn jpeg(buf: &libwebrtc::video_frame::I420Buffer, width: u32) -> Option<Vec<u8>> {
+    pub fn jpeg(buf: &I420Buffer, width: u32) -> Option<Vec<u8>> {
         let (w0, h0) = (buf.width(), buf.height());
-        if w0 < 2 || h0 < 2 {
+        if w0 < 2 || h0 < 2 || w0 > u16::MAX.into() || h0 > u16::MAX.into() {
             return None;
         }
         let small;
@@ -1068,22 +1165,8 @@ pub mod video {
         } else {
             buf
         };
-        let (w, h) = (buf.width() as usize, buf.height() as usize);
-        let (sy, su, sv) = buf.strides();
-        let (y, u, v) = buf.data();
-        let mut rgb = Vec::with_capacity(w * h * 3);
-        for r in 0..h {
-            for x in 0..w {
-                let yy = y[r * sy as usize + x] as f32;
-                let uu = u[(r / 2) * su as usize + x / 2] as f32 - 128.0;
-                let vv = v[(r / 2) * sv as usize + x / 2] as f32 - 128.0;
-                for c in [yy + 1.402 * vv, yy - 0.344 * uu - 0.714 * vv, yy + 1.772 * uu] {
-                    rgb.push(c.clamp(0.0, 255.0) as u8);
-                }
-            }
-        }
         let mut out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8).ok()?;
+        jpeg_encoder::Encoder::new(&mut out, 70).encode_image(Planes(buf)).ok()?;
         Some(out)
     }
     /// How often the kept picture is written again.
@@ -1134,7 +1217,7 @@ pub mod video {
                 *n += 1;
             }
             if let Some(p) = &self.pictures {
-                p.offer(mid, &frame.buffer.to_i420());
+                p.offer(mid, || frame.buffer.to_i420());
             }
             let Some(path) = &self.shot else { return };
             {
@@ -1200,7 +1283,7 @@ pub mod video {
                 }
             }
             if let Some(p) = &pictures {
-                p.offer("me", &buf);
+                p.offer("me", || buf.to_i420());
             }
             let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: started.elapsed().as_micros() as i64, frame_metadata: None, buffer: buf };
             source.capture_frame(&frame);
@@ -1232,6 +1315,49 @@ pub mod video {
             assert_eq!(p.pace("2"), (super::CROWD_EVERY, super::CROWD_WIDTH));
             assert_eq!(p.pace("4").1, super::LOOK_WIDTH);
             assert_eq!(p.pace("11").1, 1600);
+        }
+
+        #[test]
+        fn a_picture_is_as_wide_as_it_is_shown_and_none_is_made_out_of_sight() {
+            use libwebrtc::video_frame::I420Buffer;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = std::sync::Arc::new(super::Pictures::new(std::sync::Arc::new(move |line: &str, jpeg: &[u8]| {
+                let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).unwrap();
+                let _ = tx.send((line.to_string(), img.width(), img.height()));
+            })));
+            p.big("11");
+            p.cameras(9, None);
+            let sizes = |of: &[(&str, u32)]| p.sizes(of.iter().map(|(l, w)| (l.to_string(), *w)).collect());
+            sizes(&[("2", 160), ("4", 900)]);
+            for line in ["2", "3", "4", "11"] {
+                p.offer(line, || I420Buffer::new_black(1280, 720));
+            }
+            assert_eq!(rx.try_iter().collect::<Vec<_>>(), [("2".into(), 160, 90), ("4".into(), super::CROWD_WIDTH, 202)]);
+            // the screen comes in sight, then big, with nothing new from it
+            let wait = std::time::Duration::from_secs(5);
+            sizes(&[("11", 320)]);
+            assert_eq!(rx.recv_timeout(wait).unwrap(), ("11".into(), 320, 180));
+            sizes(&[("11", 1600)]);
+            assert_eq!(rx.recv_timeout(wait).unwrap(), ("11".into(), 1280, 720));
+            // someone else's screen on the same line: never the last one's picture
+            p.screen_of(Some(&("8:orgid:b".into(), "11".into())));
+            sizes(&[]);
+            sizes(&[("11", 1600)]);
+            assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err());
+        }
+
+        #[test]
+        fn a_jpeg_has_the_pictures_colours() {
+            let mut buf = libwebrtc::video_frame::I420Buffer::new(66, 34);
+            let (y, u, v) = buf.data_mut();
+            y.fill(120);
+            u.fill(90);
+            v.fill(200);
+            let img = image::load_from_memory(&super::jpeg(&buf, 480).unwrap()).unwrap().to_rgb8();
+            assert_eq!(img.dimensions(), (66, 34));
+            for (got, want) in img.get_pixel(65, 33).0.into_iter().zip([221, 82, 53]) {
+                assert!(got.abs_diff(want) <= 4, "{got} for {want}");
+            }
         }
 
         #[test]

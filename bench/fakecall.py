@@ -46,7 +46,17 @@ def devices(word):
     return True
 
 
+sizes = None  # how wide each line is shown, once the page says
+
+
+def shown(line, w):
+    return w if sizes is None else min(w, sizes.get(line, 0))
+
+
 def picture(line, w, h, t, a, b, text):
+    w, h = shown(line, w), max(2, h * shown(line, w) // w)
+    if not w:
+        return
     img = Image.new("RGB", (w, h), a)
     d = ImageDraw.Draw(img)
     for i in range(0, h, 6):
@@ -73,9 +83,18 @@ if crowd and os.environ.get("FAKECALL_SCREEN"):
         d = ImageDraw.Draw(img)
         for y in range(0, 900, 14):
             d.text((20, y), " ".join(f"{(y * 7 + x * 13 + k * 14) % 9973:04d}" for x in range(50)), fill=(40, 40, 60))
+        desk.append(img)
+desks = {}  # (which, how wide) -> its JPEG
+
+
+def desk_at(k, w):
+    if (k, w) not in desks:
         out = io.BytesIO()
-        img.save(out, "JPEG", quality=70)
-        desk.append(base64.b64encode(out.getvalue()).decode())
+        desk[k].resize((w, w * 9 // 16)).save(out, "JPEG", quality=70)
+        desks[k, w] = base64.b64encode(out.getvalue()).decode()
+    return desks[k, w]
+
+
 if crowd:
     names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga", "Nina Alves"]
     people = [{"mri": f"8:orgid:p{i}", "name": names[i % 12], "camera": True, "line": str(i + 2) if i < 9 else None, "screen": None} for i in range(crowd)]
@@ -168,6 +187,8 @@ while True:
             say(type="screen", on=True)
         elif devices(word):
             pass
+        elif word.split(" ")[0] == "sizes":
+            sizes = {l: int(w) for l, w in (s.split("=") for s in word.split()[1:])}
         elif word.startswith("light "):
             light = word == "light on"
         elif word == "admit" and state["lobby"]:
@@ -179,8 +200,8 @@ while True:
     t = time.time() - t0
     if crowd:
         beat += 1
-        if desk and (beat % 4 == 1 if light else beat % 2):
-            say(type="picture", line="20", jpeg=desk[beat // 2 % 4])
+        if desk and shown("20", 1600) and (beat % 4 == 1 if light else beat % 2):
+            say(type="picture", line="20", jpeg=desk_at(beat // 2 % 4, shown("20", 1600)))
         if os.environ.get("FAKECALL_ROSTER"):
             if beat % 2:
                 say(type="speaking", who=[people[beat // 2 % len(people)]["mri"]])

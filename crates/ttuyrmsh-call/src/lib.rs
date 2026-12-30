@@ -128,6 +128,9 @@ pub enum Command {
     Look(Option<String>),
     /// fewer pictures a second, asked for and shown: less work for the computer
     Light(bool),
+    /// how wide each line's pictures are shown, in points of the screen; those
+    /// not named are out of sight, and none is made of them
+    Sizes(std::collections::HashMap<String, u32>),
     /// hear the call or not; the others notice nothing
     ToggleSound,
     /// turn someone's microphone off (their mri)
@@ -758,9 +761,11 @@ async fn run(
     let mut share_slot: Option<(String, u32)> = None;
     let mut share_asked: Option<u32> = None;
     let share_shown = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &Option<u32>| -> Option<(String, String)> {
-        let (mid, _) = slot.as_ref()?;
-        let src = (*asked)?;
-        shares.iter().find(|(_, s)| **s == src).map(|(m, _)| (m.clone(), mid.clone()))
+        let shown = slot.as_ref().zip(*asked).and_then(|((mid, _), src)| shares.iter().find(|(_, s)| **s == src).map(|(m, _)| (m.clone(), mid.clone())));
+        if let Some(p) = &pictures {
+            p.screen_of(shown.as_ref());
+        }
+        shown
     };
     let mut share_asks: u64 = 1_000_000;
     let mut ask_share = |shares: &std::collections::BTreeMap<String, u32>, slot: &Option<(String, u32)>, asked: &mut Option<u32>, ask_at: &Option<String>| {
@@ -1014,6 +1019,11 @@ async fn run(
                     }
                     let shown = share_shown(&shares, &share_slot, &share_asked);
                     tell_people(&people, &seats, &cameras, &slots, &asked, &mut told, &shown);
+                }
+                Command::Sizes(sizes) => {
+                    if let Some(p) = &pictures {
+                        p.sizes(sizes);
+                    }
                 }
                 Command::Light(on) => {
                     if light.swap(on, Ordering::Relaxed) != on {

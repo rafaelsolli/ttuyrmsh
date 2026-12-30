@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use libwebrtc::native::yuv_helper::{nv12_to_i420, yuy2_to_i420};
+use libwebrtc::video_frame::native::VideoFrameBufferExt;
 use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 use nokhwa::Camera;
@@ -120,7 +121,7 @@ pub fn pump(mut camera: Camera, source: NativeVideoSource, running: Arc<AtomicBo
             continue;
         };
         if let Some(p) = &pictures {
-            p.offer("me", &buffer);
+            p.offer("me", || buffer.to_i420());
         }
         let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: started.elapsed().as_micros() as i64, frame_metadata: None, buffer };
         source.capture_frame(&frame);

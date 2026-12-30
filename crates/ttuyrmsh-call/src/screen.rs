@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use libwebrtc::desktop_capturer::{CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions, PortalPickerEvent};
 use libwebrtc::native::yuv_helper::argb_to_i420;
+use libwebrtc::video_frame::native::VideoFrameBufferExt;
 use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 
@@ -70,7 +71,7 @@ pub fn start(what: Share, source: NativeVideoSource, running: Arc<AtomicBool>, e
                         buf = buf.scale(MAX_WIDTH as i32, ((h * MAX_WIDTH / w) & !1) as i32);
                     }
                     if let Some(p) = &pics {
-                        p.offer("screen", &buf);
+                        p.offer("screen", || buf.to_i420());
                     }
                     let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: started.elapsed().as_micros() as i64, frame_metadata: None, buffer: buf };
                     feed.capture_frame(&frame);

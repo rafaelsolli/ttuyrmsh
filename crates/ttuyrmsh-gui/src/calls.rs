@@ -300,13 +300,14 @@ pub fn call_decline(ring: u64) -> Result<(), String> {
 /// An ask of the running call: "mute", "camera", "screen" (on/off), "admit",
 /// "look <mri>" (whose camera is shown big; alone, nobody's), "sound" (heard
 /// here or not), "hand" (up or down), "react <name>", "mute-person <mri>", "hangup";
+/// "sizes <line>=<width> ..." (the pictures in sight, and how wide);
 /// "devices" (what there is to call with, told as `devices`), and the picks:
 /// "microphone <id>", "speaker <id>", "webcam <id>", "share screen|window <id>";
 /// "show" and "play" stop what clips::clip_play started.
 #[tauri::command]
 pub fn call_send(what: String) -> Result<(), String> {
     let word = what.split(' ').next().unwrap_or_default();
-    let says_what = ["look", "microphone", "speaker", "webcam", "share", "mute-person", "react", "light"].contains(&word) && !what.contains(['\n', '\r']);
+    let says_what = ["look", "microphone", "speaker", "webcam", "share", "mute-person", "react", "light", "sizes"].contains(&word) && !what.contains(['\n', '\r']);
     if !says_what && !["mute", "sound", "hand", "camera", "screen", "devices", "admit", "hangup", "show", "play"].contains(&what.as_str()) {
         return Err("not an ask of a call".into());
     }

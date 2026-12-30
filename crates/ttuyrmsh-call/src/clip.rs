@@ -13,6 +13,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use image::{AnimationDecoder, ImageDecoder, RgbaImage};
 use libwebrtc::audio_frame::AudioFrame;
 use libwebrtc::audio_source::native::NativeAudioSource;
+use libwebrtc::video_frame::native::VideoFrameBufferExt;
 use libwebrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
 use libwebrtc::video_source::native::NativeVideoSource;
 
@@ -134,7 +135,7 @@ impl Screen {
             frame.timestamp_us = now.as_micros() as i64;
             self.source.capture_frame(&frame);
             if let Some(p) = &self.pictures {
-                p.offer("me", &frame.buffer);
+                p.offer("me", || frame.buffer.to_i420());
             }
             let left = until.saturating_sub(self.started.elapsed());
             if left.is_zero() {

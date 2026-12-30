@@ -235,6 +235,7 @@ listen("call", ({ payload: e }) => {
     callOwners.clear();
     callFloats.clear();
     callLooked = "";
+    callSized = null;
     if (loginOver) showWelcome();
     toast(CALL_ENDS[why] ? t(CALL_ENDS[why]) : why ? t("Call ended: {0}", { 0: why }) : t("You left the call"));
   }
@@ -334,7 +335,7 @@ function callTile(key, name, who, line, video, screen, waits, seat) {
     tile.append(more);
   }
   tile.classList.toggle("speaking", !screen && callOn.speaking.includes(key));
-  tile.classList.toggle("video", video);
+  tile.classList.toggle("video", !!video); // undefined would turn it on
   tile.addEventListener("click", () => {
     callOn.focus = callOn.focus === key ? null : key;
     drawCallTiles();
@@ -419,6 +420,7 @@ function drawCallTiles() {
     callLooked = look;
     callSend(look ? "look " + look : "look");
   }
+  tellSizes();
 }
 
 // the cameras' grid: the columns that make its 16:9 tiles biggest with all
@@ -442,11 +444,33 @@ function fitCams() {
   const cols = tile > best.tile ? Math.max(1, Math.floor((w + gap) / (tile + gap))) : best.cols;
   grid.style.gridTemplateColumns = `repeat(${cols}, ${tile}px)`;
 }
-new ResizeObserver(() => callOn && fitCams()).observe($("call-scroll"));
+new ResizeObserver(() => callOn && (fitCams(), tellSizes())).observe($("call-scroll"));
+$("call-scroll").addEventListener("scroll", () => tellSizes(), { passive: true });
 
 const callPictures = new Map(); // line → its last picture (a data: URL)
 const callOwners = new Map(); // line → whose picture it carries (mri)
 let callLooked = ""; // whose camera we last asked to come sharp
+let callSized = null, sizesTimer = 0; // the sizes we last told
+
+// the tiles with a picture that are in sight
+function tilesInSight() {
+  if (document.hidden) return [];
+  const pane = $("call-scroll").getBoundingClientRect();
+  return [...document.querySelectorAll("#callpane .call-tile.video")].map((tile) => ({ line: tile.dataset.line, at: tile.getBoundingClientRect() })).filter(({ at }) => at.height && at.bottom > pane.top && at.top < pane.bottom);
+}
+// the call makes each picture as wide as it is shown, and none out of
+// sight; in steps, so dragging the pane's edge doesn't ask at every point
+function tellSizes() {
+  if (sizesTimer) return;
+  sizesTimer = setTimeout(() => {
+    sizesTimer = 0;
+    if (!callOn || !callOn.since) return;
+    const sizes = tilesInSight().map(({ line, at }) => line + "=" + Math.ceil((at.width * devicePixelRatio) / 40) * 40).sort().join(" ");
+    if (sizes === callSized) return;
+    callSized = sizes;
+    invoke("call_send", { what: "sizes " + sizes }).catch(() => (callSized = null));
+  }, 60);
+}
 
 // with many people someone's microphone changes all the time, and each
 // time every tile is made again: at most once a second. At once when who is
@@ -489,12 +513,7 @@ async function takePictures() {
       if (wait > 0) await new Promise((go) => setTimeout(go, wait));
       picturesMore = false;
       picturesAt = performance.now();
-      const pane = $("call-scroll").getBoundingClientRect();
-      const lines = [...document.querySelectorAll("#callpane .call-tile.video")].filter((tile) => {
-        const r = tile.getBoundingClientRect();
-        return r.height && r.bottom > pane.top && r.top < pane.bottom;
-      }).map((tile) => tile.dataset.line);
-      const got = await invoke("call_pictures", { lines });
+      const got = await invoke("call_pictures", { lines: tilesInSight().map(({ line }) => line) });
       if (!callOn) break;
       for (const [line, jpeg] of Object.entries(got)) showPicture(line, jpeg);
       await picturesDrawn();
@@ -505,7 +524,7 @@ async function takePictures() {
   picturesBusy = false;
 }
 listen("call-pictures", takePictures);
-document.addEventListener("visibilitychange", () => callOn && !document.hidden && takePictures());
+document.addEventListener("visibilitychange", () => callOn && (tellSizes(), document.hidden || takePictures()));
 
 function showPicture(line, jpeg) {
   callPictures.set(line, "data:image/jpeg;base64," + jpeg);

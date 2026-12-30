@@ -250,3 +250,13 @@ of sight parsed at full rate, and a wait of 12 ms before each letter
 (`term.rs`); JSC without its JIT; a call's pictures not slowing for keys typed
 in a terminal. The message box was never as slow: 13-15 ms with everything on,
 before and after. The GPU was not measured: that GNOME draws with the CPU.
+
+A call's pictures, the same day, two runs of each: with three agents and the
+call, the page went from 52-57% of a core to 41-44%, the app from 20-22% to
+10-11%, their memory from about 250 MB to 175. In the call's own process, one
+picture on a slow core (made-up pictures):
+
+| picture | before, ms | after, ms | shown small, ms |
+|---|---:|---:|---:|
+| a shared screen, 1600x900 | 165 | 41 | 6 (640x360) |
+| a camera among nine, 360x202 | 6.7 | 1.2 | 0.4 (192x108) |

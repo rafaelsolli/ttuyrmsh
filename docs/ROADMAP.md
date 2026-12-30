@@ -989,8 +989,11 @@ there when the other needs it. Checked items are done in the GUI.
       only the lines that changed are drawn, terminals out of sight come
       twice a second, JIT on
     - [ ] The same giving way on Windows and macOS
-    - [ ] A shared screen comes at 1600x900 also for a small tile: half of
-      what a call costs the page is its pictures
+    - [x] A call's pictures are made as wide as they are shown, none out of
+      sight, and in a quarter of the time (2026-12-30: straight from the
+      video's own colours, `jpeg-encoder`). The page tells the call `sizes`.
+      In a real meeting, before this, making them was over half of the
+      call's processor use; decoding the video, some 2%
     - [x] Not on the board: sessions another one started, and the ones other
       programs run in a temporary folder
     - [x] Each block's title has how much waits there: unread chats and e-mails,

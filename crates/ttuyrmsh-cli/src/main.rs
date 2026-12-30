@@ -1500,6 +1500,8 @@ fn picks(line: &str) -> Option<ttuyrmsh_call::Command> {
         "mute-person" if !rest.is_empty() => Command::MutePerson(rest.into()),
         "react" => Command::React(rest.into()),
         "light" => Command::Light(rest == "on"),
+        // "sizes 3=320 20=640": how wide each line is shown; the others are out of sight
+        "sizes" => Command::Sizes(rest.split_whitespace().filter_map(|s| s.split_once('=')).filter_map(|(l, w)| Some((l.to_string(), w.parse().ok()?))).collect()),
         "show" => Command::Show((!rest.is_empty()).then(|| rest.into())),
         "play" => Command::Play((!rest.is_empty()).then(|| rest.into())),
         "share" => {
@@ -1902,6 +1904,9 @@ mod call_words_in {
         assert_eq!(super::picks("share screen"), Some(Command::Share(Share::Screen(None))));
         assert_eq!(super::picks("share window 18446744073709551615"), Some(Command::Share(Share::Window(Some(u64::MAX)))));
         assert_eq!(super::picks("share window x"), None);
+        assert_eq!(super::picks("sizes 3=320 20=640"), Some(Command::Sizes([("3".into(), 320), ("20".into(), 640)].into())));
+        // nothing in sight
+        assert_eq!(super::picks("sizes"), Some(Command::Sizes(Default::default())));
         // the camera's switch, not a pick
         assert_eq!(super::picks("camera"), None);
     }
