@@ -119,7 +119,8 @@ event. Each project remembers its folder.
 ### Calls
 
 Meetings run in the side column: sound, up to nine cameras, shared screens,
-your camera and your screen. Call someone from your chat with them, or answer when
+your camera and your screen. A button moves the call to a window of its own,
+over all the others, and back. Call someone from your chat with them, or answer when
 they call, with sound and cameras (the cameras are new, and not yet tried with
 someone on the official Teams). The media stack loads only while a call
 runs. [How calls work](https://rafaelsolli.github.io/ttuyrmsh/calls.html)

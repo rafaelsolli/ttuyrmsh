@@ -6641,7 +6641,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "ttuyrmsh-call"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -6660,7 +6660,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6680,7 +6680,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6700,7 +6700,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-gui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -6724,7 +6724,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-mcp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6737,7 +6737,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-spotify"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6751,7 +6751,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-teams"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6774,7 +6774,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-tui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6795,7 +6795,7 @@ dependencies = [
 
 [[package]]
 name = "ttuyrmsh-work"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
