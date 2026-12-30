@@ -952,6 +952,10 @@ there when the other needs it. Checked items are done in the GUI.
       worktree and MCP servers, apart for sessions and for quick answers
       (`ai::Options`, the TUI's answers too). Plain asks start none of your
       MCP servers: a summary's start went from 5.6 s to 2.5 s
+    - [x] A session's name, model and effort come from its conversation
+      (2026-12-30, `past::follow`): `claude agents --json` can stay with the
+      folder's name (`app-e2`) after the session has a title. Only what was
+      added to the file is read. The terminal's head has the account too
     - [x] Actions of your own (2026-12-29, `ui/actions.js`): a name, an
       icon, where it shows (a Jira issue, a GitHub issue or pull request, a
       chat, messages, an e-mail conversation or its e-mails, an event), a

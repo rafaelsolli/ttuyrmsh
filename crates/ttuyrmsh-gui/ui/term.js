@@ -149,6 +149,7 @@ async function openTerm(name, dir, start, again) {
     throw e;
   }
   terms.set(one.id, one);
+  nameTerms(); // agents.js
   if (early) ack(early);
   const say = (text) => !one.ended && !one.quiet && invoke("term_write", { id: one.id, text }).catch((e) => toast(String(e)));
   term.onData(say);
@@ -248,7 +249,7 @@ function termHead(one) {
     return b;
   };
   const where = el("div", "wk-crumbs");
-  where.append(icon("terminal-window"), el("span", "web-title", one.name || t("New session")), el("span", "web-host", shortDir(one.dir)));
+  where.append(icon("terminal-window"), el("span", "web-title", one.name || t("New session")), el("span", "web-host", [shortDir(one.dir), ...howSaid(one.how)].join(" · ")));
   where.title = one.dir;
   head.append(where);
   if (!one.ended) head.append(button("stop", t("End this session"), () => agentEnd(one)));
@@ -256,10 +257,13 @@ function termHead(one) {
   return head;
 }
 
-// its name or folder is known now, or changed
-function termNamed(one, name, dir) {
-  if (one.name === name && one.dir === dir) return;
-  Object.assign(one, { name, dir });
+// its model and effort, its account
+const howSaid = (how) => [agentHow(how), how && how.account].filter(Boolean); // agents.js
+
+// its name, folder or model is known now, or changed
+function termNamed(one, name, dir, how) {
+  if (one.name === name && one.dir === dir && String(howSaid(one.how)) === String(howSaid(how))) return;
+  Object.assign(one, { name, dir, how });
   if (termOn === one && one.room.isConnected) $("panel").firstChild.replaceWith(termHead(one));
 }
 

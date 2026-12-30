@@ -32,6 +32,10 @@ function shortDir(dir) {
   return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : dir || "";
 }
 
+const EFFORT_SAY = { low: () => t("Low"), medium: () => t("Medium"), high: () => t("High"), xhigh: () => t("Very high"), max: () => t("Maximum") };
+// "Opus 5.6 Medium", as its status line says; nothing before its first answer
+const agentHow = ({ model, effort } = {}) => [model, model && effort && (EFFORT_SAY[effort] ? EFFORT_SAY[effort]() : effort)].filter(Boolean).join(" ");
+
 function agentLine(r) {
   const li = el("li", "chat mail ag-row " + r.state);
   li.row = r;
@@ -44,8 +48,8 @@ function agentLine(r) {
   const tree = (WORKTREE.exec(r.dir || "") || [])[1];
   const name = el("span", "name");
   name.appendChild(el("span", "t", r.name || shortDir(r.dir) || t("New session")));
-  li.append(mark, name, when, el("span", "prev", [what, tree, place].filter(Boolean).join(" · ")));
-  li.title = [r.from && r.from.title, r.dir].filter(Boolean).join("\n");
+  li.append(mark, name, when, el("span", "prev", [what, agentHow(r.how), tree, place].filter(Boolean).join(" · ")));
+  li.title = [r.name, r.from && r.from.title, r.dir, agentHow(r.how), r.how && r.how.account].filter(Boolean).join("\n");
   li.addEventListener("click", () => agentOpen(r));
   li.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -215,7 +219,7 @@ function foundAgents() {
   const { past, total } = agentFind;
   const here = new Set(open.map((r) => r.id));
   const kept = new Map(agentRows.map((r) => [r.id, r]));
-  const old = (past || []).filter((p) => !here.has(p.id)).map((p) => ({ ...p, name: (kept.get(p.id) || p).name || p.name, from: kept.get(p.id)?.from, state: "ended", term: null, why: "", place: "here", past: true }));
+  const old = (past || []).filter((p) => !here.has(p.id)).map((p) => ({ ...p, from: kept.get(p.id)?.from, state: "ended", term: null, why: "", place: "here", past: true }));
   const items = folderSections([...open.filter((r) => has(r.name, r.dir, r.from && r.from.title)), ...old], [], true);
   if (!past) items.push(el("li", "nothing", t("Loading…")));
   else if (total > past.length) items.push(el("li", "nothing", t("The latest {0} of {1}: write more to find the others", { 0: past.length, 1: total.toLocaleString(LANG) })));
@@ -334,12 +338,17 @@ function folderField(card, dir, label) {
   return where;
 }
 
-listen("agents", (e) => {
-  agentRows = e.payload;
+// each terminal's head says what the board does
+function nameTerms() {
   for (const r of agentRows) {
     const one = r.term && terms.get(r.term);
-    if (one) termNamed(one, r.name, r.dir || one.dir);
+    if (one) termNamed(one, r.name, r.dir || one.dir, r.how);
   }
+}
+
+listen("agents", (e) => {
+  agentRows = e.payload;
+  nameTerms();
   drawStrip();
   drawAgents();
 });

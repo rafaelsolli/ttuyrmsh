@@ -454,11 +454,11 @@ SCENES = {
   agentsHere = true;
   await loadMusic();
   const at = (min) => Date.now() - min * 60e3;
-  const row = (id, state, name, dir, min, kw) => ({ id, state, name, dir: "/home/mia/" + dir, at: at(min), why: "", place: "here", term: id, from: null, ...kw });
+  const row = (id, state, name, dir, min, kw) => ({ id, state, name, dir: "/home/mia/" + dir, at: at(min), why: "", place: "here", term: id, from: null, how: { model: "Opus 5.6", effort: "medium", account: "mia@example.com" }, ...kw });
   window.__emit("agents", [
     row("t1", "busy", "Desenvolver · LUME-42", "app", 1, { from: { kind: "jira", key: "LUME-42", title: "Tela de login some no tema escuro" } }),
     row("t2", "waiting", "Revisar · acme/app#34", "app", 4, { why: "permission prompt", from: { kind: "pr", key: "acme/app#34", title: "Nova tela de agenda" } }),
-    row("t3", "idle", "Exportar orçamento em PDF", "web", 22),
+    row("t3", "idle", "Exportar orçamento em PDF", "web", 22, { how: { model: "Sonnet 5.6", effort: "high", account: "mia@example.com" } }),
     row("t4", "busy", "Textos do site novo", "site", 9),
   ]);
   // Claude Code's colours on a dark ground and on a light one

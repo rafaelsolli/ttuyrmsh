@@ -199,6 +199,21 @@ struct Live {
     waiting_for: String,
     #[serde(skip)]
     config: String,
+    /// its name is only the folder's, until it has one
+    #[serde(skip)]
+    unnamed: bool,
+    #[serde(skip)]
+    how: How,
+}
+
+/// How a session runs, as Claude Code's status line would say.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct How {
+    /// of its last answer: "Opus 5.6", "medium"; empty: none yet
+    model: String,
+    effort: String,
+    /// the e-mail of its account
+    account: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -216,6 +231,7 @@ pub struct Row {
     /// "here", "elsewhere" (another terminal, an editor) or "background"
     place: &'static str,
     from: Option<From>,
+    how: How,
 }
 
 fn now() -> i64 {
@@ -296,19 +312,45 @@ fn ask(program: &Path, config: &Path) -> Option<Vec<Live>> {
     let out = ttuyrmsh_core::system::no_window(&mut cmd).output().ok()?;
     let mut list = parse(&out.stdout)?;
     list.retain(|l| l.kind == "background" || !answers(config, l.pid));
+    let account = account(config);
     for l in &mut list {
         l.config = dir.clone();
+        l.unnamed = session_file(config, l.pid).is_some_and(|v| v["nameSource"] == "derived");
+        l.how.account = account.clone();
     }
     Some(list)
+}
+
+/// The e-mail of the account of a Claude Code folder; the default one keeps
+/// it beside itself.
+fn account(config: &Path) -> String {
+    let file = match named(&config.display().to_string()) {
+        Some(c) => c.join(".claude.json"),
+        None => config.with_file_name(".claude.json"),
+    };
+    let all: serde_json::Value = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all["oauthAccount"]["emailAddress"].as_str().unwrap_or_default().to_string()
+}
+
+fn session_file(config: &Path, pid: u32) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(config.join("sessions").join(format!("{pid}.json"))).ok()?).ok()
+}
+
+/// What its conversation says goes before what the list does: that one can
+/// stay with the folder's name (`app-e2`) after the session has a title, as
+/// when it is taken up again.
+fn hear(l: &mut Live, said: past::Said) {
+    if let Some(name) = said.yours.or(said.title.filter(|_| l.unnamed || l.name.is_empty())) {
+        l.name = name;
+    }
+    l.how.model = said.model.unwrap_or_default();
+    l.how.effort = said.effort.unwrap_or_default();
 }
 
 /// It is a `claude -p`, as our answers in the chats are: the list calls it
 /// interactive too, only its session file tells.
 fn answers(config: &Path, pid: u32) -> bool {
-    std::fs::read(config.join("sessions").join(format!("{pid}.json")))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        .is_some_and(|v| v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")))
+    session_file(config, pid).is_some_and(|v| v["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")))
 }
 
 fn parse(out: &[u8]) -> Option<Vec<Live>> {
@@ -338,7 +380,7 @@ fn ancestry(pid: u32) -> Vec<u32> {
 /// Its conversation is on disk, to be taken up again.
 fn has_talk(config: &str, id: &str) -> bool {
     let dirs = if config.is_empty() { configs() } else { vec![PathBuf::from(config)] };
-    dirs.iter().any(|c| std::fs::read_dir(c.join("projects")).into_iter().flatten().flatten().any(|d| d.path().join(format!("{id}.jsonl")).is_file()))
+    dirs.iter().any(|c| past::talk_file(c, id).is_some())
 }
 
 /// A folder that is only for a while.
@@ -400,12 +442,13 @@ fn board(live: &[Live], terms: &[(String, Option<u32>, Duration)], list: &mut Ve
             why: l.waiting_for.clone(),
             at: l.started_at,
             from,
+            how: l.how.clone(),
         });
     }
     for (id, _, age) in terms.iter().filter(|t| !seen.contains(&t.0)) {
         let k = list.iter().find(|k| k.id == *id).cloned().unwrap_or_default();
         let slow = *age > SLOW;
-        rows.push(Row { id: id.clone(), term: Some(id.clone()), name: k.name, dir: k.dir, state: if slow { "waiting" } else { "busy" }, why: String::new(), at: k.at, place: "here", from: k.from });
+        rows.push(Row { id: id.clone(), term: Some(id.clone()), name: k.name, dir: k.dir, state: if slow { "waiting" } else { "busy" }, why: String::new(), at: k.at, place: "here", from: k.from, how: How::default() });
     }
     list.retain_mut(|k| {
         if rows.iter().any(|r| r.id == k.id) {
@@ -423,7 +466,7 @@ fn board(live: &[Live], terms: &[(String, Option<u32>, Duration)], list: &mut Ve
     list.sort_by_key(|k| std::cmp::Reverse(if k.ended == 0 { i64::MAX } else { k.ended }));
     list.truncate(KEEP);
     for k in list.iter().filter(|k| k.ended > 0) {
-        rows.push(Row { id: k.id.clone(), term: None, name: k.name.clone(), dir: k.dir.clone(), state: "ended", why: String::new(), at: k.ended, place: "here", from: k.from.clone() });
+        rows.push(Row { id: k.id.clone(), term: None, name: k.name.clone(), dir: k.dir.clone(), state: "ended", why: String::new(), at: k.ended, place: "here", from: k.from.clone(), how: How::default() });
     }
     rows
 }
@@ -448,6 +491,10 @@ fn look(cache: &Cache, program: &Path) -> Vec<Row> {
             }
             live.extend(asked[&c].2.iter().cloned());
         }
+    }
+    let mut said = past::follow(&live.iter().map(|l| (l.config.as_str(), l.session_id.as_str())).collect::<Vec<_>>());
+    for l in &mut live {
+        hear(l, said.remove(&l.session_id).unwrap_or_default());
     }
     let _one = KEEPING.lock();
     let mut list = kept(cache);
@@ -716,6 +763,19 @@ mod tests {
         let rows = board(&after, &terms[..1], &mut list, now, up, |_, _| true);
         assert_eq!((rows[0].id.as_str(), rows[0].term.as_deref()), ("a2", Some("a")));
         assert!(rows.iter().any(|r| r.id == "a" && r.state == "ended"));
+    }
+
+    #[test]
+    fn a_session_has_the_name_its_conversation_says() {
+        let name = |unnamed, yours: Option<&str>, title: Option<&str>| {
+            let mut l = Live { name: "app-e2".into(), unnamed, ..Default::default() };
+            hear(&mut l, past::Said { yours: yours.map(Into::into), title: title.map(Into::into), ..Default::default() });
+            l.name
+        };
+        assert_eq!(name(true, None, None), "app-e2");
+        assert_eq!(name(true, None, Some("Fix the login")), "Fix the login");
+        assert_eq!(name(false, None, Some("Fix the login")), "app-e2", "the list has a real name");
+        assert_eq!(name(false, Some("Login"), Some("Fix the login")), "Login");
     }
 
     #[test]
