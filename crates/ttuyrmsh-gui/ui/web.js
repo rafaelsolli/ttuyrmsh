@@ -2,8 +2,8 @@
 // A task's own page (Jira's, GitHub's) in the conversation's place, while
 // the web window is on (Settings > General). The page is a webview of its
 // own laid over this one (web.rs, `inside`): it shows above anything drawn
-// here, so it is told where its room is, and to step aside while a menu, a
-// dialog or another pane needs that room. Only on Linux; elsewhere it opens
+// here, so it is told where its room is, and which parts of it to leave free
+// for a menu, a dialog or another pane. Only on Linux; elsewhere it opens
 // in a window.
 
 const WEB_INSIDE = /Linux/.test(navigator.userAgent);
@@ -97,25 +97,45 @@ function closeWeb() {
   closePanel();
 }
 
-// something of ours lies over its room
-function webCovered(r) {
+// what of ours lies over its room, as boxes the page leaves free, and how
+// much a dialog darkens the rest; null when nothing of the page is left
+function webOver(r) {
+  const over = [];
+  let dim = 0;
+  const add = (c, s) => {
+    const b = c.getBoundingClientRect();
+    if (!b.width || !b.height || b.left >= r.right || b.right <= r.left || b.top >= r.bottom || b.bottom <= r.top) return true;
+    if (b.left <= r.left && b.right >= r.right && b.top <= r.top && b.bottom >= r.bottom) return false;
+    over.push([b, parseFloat(s.borderTopLeftRadius) || 0]);
+    return true;
+  };
   for (const c of document.body.children) {
     if (c.hidden || c.id === "toast" || c.classList.contains("split") || c.classList.contains("offscreen")) continue;
     const s = getComputedStyle(c);
     if (s.display === "none" || (s.position !== "fixed" && s.zIndex === "auto")) continue;
-    const b = c.getBoundingClientRect();
-    if (b.width && b.height && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top) return true;
+    if (c.classList.contains("modal")) {
+      // only its boxes hide the page: the rest of it is a shade
+      const shade = /rgba\(.*,\s*([\d.]+)\)/.exec(s.backgroundColor);
+      dim = Math.max(dim, shade ? +shade[1] : 0);
+      for (const box of c.children) if (!add(box, getComputedStyle(box))) return null;
+    } else if (!add(c, s)) return null;
   }
-  return false;
+  return { over, dim };
 }
 
 // where it goes, as parts of the window: the same whatever the zoom
 function webPlace() {
   if (!webShown) return;
-  let at = null;
+  let at = null, over = [], dim = 0;
   if (webRoom && webRoom.isConnected) {
     const r = webRoom.getBoundingClientRect(), w = document.body.getBoundingClientRect();
-    if (r.width && r.height && !webCovered(r)) at = [(r.left - w.left) / w.width, (r.top - w.top) / w.height, r.width / w.width, r.height / w.height];
+    const part = (b) => [(b.left - w.left) / w.width, (b.top - w.top) / w.height, b.width / w.width, b.height / w.height];
+    const ours = r.width && r.height ? webOver(r) : null;
+    if (ours) {
+      at = part(r);
+      over = ours.over.map(([b, round]) => [...part(b), round / w.width]);
+      dim = ours.dim;
+    }
   }
   document.body.classList.toggle("web-on", !!at);
   // under a menu or a dialog is not left
@@ -124,10 +144,10 @@ function webPlace() {
     clearTimeout(webGoing);
     webGoing = 0;
   } else webGoing = webGoing || setTimeout(closeWeb, WEB_STAYS);
-  const said = JSON.stringify(at);
+  const said = JSON.stringify([at, over, dim]);
   if (said === webPlaced) return;
   webPlaced = said;
-  invoke("web_place", { at }).catch((e) => console.warn("web page", e));
+  invoke("web_place", { at, over, dim }).catch((e) => console.warn("web page", e));
 }
 let webSoon = 0;
 const webLook = () => {

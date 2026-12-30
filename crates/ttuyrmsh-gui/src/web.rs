@@ -167,14 +167,16 @@ pub async fn web_open(h: AppHandle, url: String) -> Result<(), String> {
 }
 
 /// Where the page goes in the main window (left, top, width, height, as
-/// parts of it), or out of sight.
+/// parts of it), or out of sight. `over`: the boxes of ours that lie over
+/// it (the same four, and how round their corners are), `dim`: how dark the
+/// shade of a dialog is.
 #[tauri::command]
-pub fn web_place(h: AppHandle, at: Option<[f64; 4]>) -> Result<(), String> {
+pub fn web_place(h: AppHandle, at: Option<[f64; 4]>, over: Vec<[f64; 5]>, dim: f64) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    return h.run_on_main_thread(move || inside::place(at)).map_err(|e| e.to_string());
+    return h.run_on_main_thread(move || inside::place(at, over, dim)).map_err(|e| e.to_string());
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (h, at);
+        let _ = (h, at, over, dim);
         Ok(())
     }
 }
@@ -199,6 +201,7 @@ pub fn web_close(h: AppHandle) {
 #[cfg(target_os = "linux")]
 mod inside {
     use super::*;
+    use gtk::glib::translate::ToGlibPtr;
     use gtk::prelude::*;
     use std::cell::{Cell, RefCell};
 
@@ -206,6 +209,46 @@ mod inside {
         static OVER: RefCell<Option<gtk::Overlay>> = const { RefCell::new(None) };
         static PAGE_VIEW: RefCell<Option<gtk::Widget>> = const { RefCell::new(None) };
         static AT: Cell<Option<[f64; 4]>> = const { Cell::new(None) };
+        static HOLES: RefCell<Vec<[f64; 5]>> = const { RefCell::new(Vec::new()) };
+        static DIM: Cell<f64> = const { Cell::new(0.0) };
+    }
+
+    /// Parts of the main window as its pixels.
+    fn pixels(o: &gtk::Overlay, [x, y, w, h]: [f64; 4]) -> gtk::Rectangle {
+        let (ow, oh) = (o.allocated_width() as f64, o.allocated_height() as f64);
+        let (left, top) = ((x * ow).round(), (y * oh).round());
+        let (right, bottom) = (((x + w) * ow).round(), ((y + h) * oh).round());
+        gtk::Rectangle::new(left as i32, top as i32, (right - left).max(1.0) as i32, (bottom - top).max(1.0) as i32)
+    }
+
+    /// The page draws around what of ours lies over it, which then shows
+    /// from below. Whole pixels only: GDK draws WebKit's picture through a
+    /// clip made of those, and through no other.
+    fn cut(o: &gtk::Overlay, cr: &gtk::cairo::Context) {
+        let Some(at) = AT.get().map(|a| pixels(o, a)) else { return };
+        let left = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, at.width(), at.height()));
+        HOLES.with_borrow(|holes| {
+            for &[x, y, w, h, round] in holes {
+                let b = pixels(o, [x, y, w, h]);
+                let (bx, by) = (b.x() - at.x(), b.y() - at.y());
+                let r = ((round * o.allocated_width() as f64).round() as i32).clamp(0, b.width().min(b.height()) / 2);
+                let free = |x, y, w, h| {
+                    let _ = left.subtract_rectangle(&gtk::cairo::RectangleInt::new(x, y, w, h));
+                };
+                free(bx, by + r, b.width(), b.height() - 2 * r);
+                for row in 0..r {
+                    let up = r as f64 - row as f64 - 0.5;
+                    let inset = (r as f64 - ((r * r) as f64 - up * up).sqrt()).round() as i32;
+                    free(bx + inset, by + row, b.width() - 2 * inset, 1);
+                    free(bx + inset, by + b.height() - 1 - row, b.width() - 2 * inset, 1);
+                }
+            }
+        });
+        for i in 0..left.num_rectangles() {
+            let r = left.rectangle(i);
+            cr.rectangle(r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64);
+        }
+        cr.clip();
     }
 
     /// The main window's webview under a `gtk::Overlay`, the first time.
@@ -220,11 +263,7 @@ mod inside {
         vbox.remove(&own);
         over.add(&own);
         over.connect_get_child_position(|o, _| {
-            let [x, y, w, h] = AT.get()?;
-            let (ow, oh) = (o.allocated_width() as f64, o.allocated_height() as f64);
-            let (left, top) = ((x * ow).round(), (y * oh).round());
-            let (right, bottom) = (((x + w) * ow).round(), ((y + h) * oh).round());
-            Some(gtk::Rectangle::new(left as i32, top as i32, (right - left).max(1.0) as i32, (bottom - top).max(1.0) as i32))
+            Some(pixels(o, AT.get()?))
         });
         vbox.pack_start(&over, true, true, 0);
         over.show();
@@ -261,7 +300,30 @@ mod inside {
             }
             AT.set(None);
             view.hide();
-            OVER.with_borrow(|o| o.as_ref().map(|o| o.add_overlay(&view)));
+            if let Some(o) = OVER.with_borrow(Clone::clone) {
+                o.add_overlay(&view);
+                let under = o.clone();
+                view.connect_draw(move |view, cr| {
+                    let dim = DIM.get();
+                    if dim <= 0.0 && HOLES.with_borrow(Vec::is_empty) {
+                        return gtk::glib::Propagation::Proceed;
+                    }
+                    cut(&under, cr);
+                    // WebKit's own drawing, from here: GTK takes the clip
+                    // back between one handler and the next
+                    if let Some(draw) = view.class().as_ref().draw {
+                        // SAFETY: the class's own function, on its widget
+                        // and the context GTK gave for it
+                        unsafe { draw(view.as_ptr(), cr.to_glib_none().0) };
+                    }
+                    // the dialog's shade, over the page as over the rest
+                    if dim > 0.0 {
+                        cr.set_source_rgba(0.0, 0.0, 0.0, dim);
+                        let _ = cr.paint();
+                    }
+                    gtk::glib::Propagation::Stop
+                });
+            }
             PAGE_VIEW.set(Some(view));
             let _ = tx.send(Ok(()));
         })
@@ -269,23 +331,35 @@ mod inside {
         rx.recv().await.ok_or("no answer")?
     }
 
-    pub fn place(at: Option<[f64; 4]>) {
+    pub fn place(at: Option<[f64; 4]>, holes: Vec<[f64; 5]>, dim: f64) {
         AT.set(at.filter(|a| a.iter().all(|v| v.is_finite())));
+        // a dialog's shade takes the clicks even where its box is elsewhere
+        let covered = !holes.is_empty() || dim > 0.0;
+        HOLES.set(holes);
+        DIM.set(dim);
         let (Some(view), Some(over)) = (PAGE_VIEW.with_borrow(Clone::clone), OVER.with_borrow(Clone::clone)) else { return };
         // closed meanwhile
         if view.parent().is_none() {
             PAGE_VIEW.set(None);
             return;
         }
+        let had = view.has_focus();
         if AT.get().is_some() {
             view.show();
-            over.queue_resize();
-        } else {
-            let had = view.has_focus();
-            view.hide();
-            if let Some(own) = over.child().filter(|_| had) {
-                own.grab_focus();
+            // under a menu it only shows: the mouse is ours, and a click
+            // beside the menu closes it
+            over.set_overlay_pass_through(&view, covered);
+            if let Some(win) = view.window() {
+                let side = if covered { 0 } else { i16::MAX as i32 };
+                win.input_shape_combine_region(&gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, side, side)), 0, 0);
             }
+            over.queue_resize();
+            view.queue_draw();
+        } else {
+            view.hide();
+        }
+        if let Some(own) = over.child().filter(|_| had && (covered || AT.get().is_none())) {
+            own.grab_focus();
         }
     }
 }
