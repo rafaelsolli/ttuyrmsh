@@ -543,7 +543,7 @@ SCENES = {
     # a meeting in the call pane: eleven people, ten cameras (nine come in), made up
     "call": """
 (async () => {
-  callOn = { title: "Weekly sync", since: Date.now() - 754e3, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], focus: null, step: "" };
+  callOn = { title: "Weekly sync", since: Date.now() - 754e3, muted: true, camera: false, sharing: false, silent: false, hand: false, lobby: [], people: [], speaking: [], clip: {}, focus: null, step: "" };
   const names = ["Ana Souza", "Bia Lima", "Caio Prado", "Davi Reis", "Eva Nunes", "Fábio Melo", "Gil Rocha", "Helena Dias", "Igor Paz", "Júlia Sá", "Léo Braga"];
   const people = names.map((name, i) => ({ mri: "8:orgid:p" + i, name, camera: i < 10, line: i < 9 ? String(i + 2) : null, screen: null }));
   window.__emit("call", { type: "people", people });

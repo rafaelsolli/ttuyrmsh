@@ -170,17 +170,17 @@ listen("call", ({ payload: e }) => {
       callOn.since = Date.now();
       callOn.step = "";
     } else if (CALL_STEPS[e.text]) callOn.step = t(CALL_STEPS[e.text]);
-    else if (e.text.startsWith("letting ")) toast(t("Letting them in"));
-    else if (e.text.startsWith("could not let them in")) toast(t("Couldn't let them in"));
-    else if (e.text.startsWith("the camera: ")) toast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
-    else if (e.text.startsWith("the microphone: ")) toast(t("Couldn't use that microphone: {0}", { 0: e.text.slice(16) }));
-    else if (e.text.startsWith("the speaker: ")) toast(t("Couldn't use that speaker: {0}", { 0: e.text.slice(13) }));
-    else if (e.text.startsWith("the clip: ")) toast(t("Couldn't play it: {0}", { 0: e.text.slice(10) }));
-    else if (e.text.startsWith("could not mute them")) toast(t("Couldn't turn their microphone off: only who organizes or presents can"));
-    else if (e.text === "someone turned your microphone off") toast(t("Someone turned your microphone off"));
-    else if (e.text.startsWith("the hand: ")) toast(t("Couldn't raise or lower your hand: {0}", { 0: e.text.slice(10) }));
-    else if (e.text.startsWith("the reaction: ")) toast(t("Couldn't send the reaction: {0}", { 0: e.text.slice(14) }));
-    else if (e.text.startsWith("the screen: ") && e.text !== "the screen: cancelled") toast(t("Couldn't share the screen: {0}", { 0: e.text.slice(12) }));
+    else if (e.text.startsWith("letting ")) callToast(t("Letting them in"));
+    else if (e.text.startsWith("could not let them in")) callToast(t("Couldn't let them in"));
+    else if (e.text.startsWith("the camera: ")) callToast(t("Couldn't turn the camera on: {0}", { 0: e.text.slice(12) }));
+    else if (e.text.startsWith("the microphone: ")) callToast(t("Couldn't use that microphone: {0}", { 0: e.text.slice(16) }));
+    else if (e.text.startsWith("the speaker: ")) callToast(t("Couldn't use that speaker: {0}", { 0: e.text.slice(13) }));
+    else if (e.text.startsWith("the clip: ")) callToast(t("Couldn't play it: {0}", { 0: e.text.slice(10) }));
+    else if (e.text.startsWith("could not mute them")) callToast(t("Couldn't turn their microphone off: only who organizes or presents can"));
+    else if (e.text === "someone turned your microphone off") callToast(t("Someone turned your microphone off"));
+    else if (e.text.startsWith("the hand: ")) callToast(t("Couldn't raise or lower your hand: {0}", { 0: e.text.slice(10) }));
+    else if (e.text.startsWith("the reaction: ")) callToast(t("Couldn't send the reaction: {0}", { 0: e.text.slice(14) }));
+    else if (e.text.startsWith("the screen: ") && e.text !== "the screen: cancelled") callToast(t("Couldn't share the screen: {0}", { 0: e.text.slice(12) }));
   } else if (e.type === "muted") {
     callOn.muted = e.muted;
     drawCallTiles();
@@ -202,7 +202,7 @@ listen("call", ({ payload: e }) => {
     const had = new Set(callOn.people.filter((p) => p.screen).map((p) => p.mri));
     const lit = new Set(callOn.people.filter((p) => p.spotlight).map((p) => p.mri));
     const hands = new Set(callOn.people.filter((p) => p.hand != null).map((p) => p.mri));
-    for (const p of e.people) if (p.hand != null && !hands.has(p.mri)) toast(t("{0} raised their hand", { 0: p.name || t("A guest") }));
+    for (const p of e.people) if (p.hand != null && !hands.has(p.mri)) callToast(t("{0} raised their hand", { 0: p.name || t("A guest") }));
     callOn.people = e.people;
     // a line that changed hands: not the last person's picture on the next one
     for (const p of e.people)
@@ -242,16 +242,95 @@ listen("call", ({ payload: e }) => {
   drawCall();
 });
 
+// ---- the call in a window of its own, over the others (call_window.rs) ------
+
+// The pane itself goes there and comes back: the same elements, still run
+// by this page. The calendar has its place meanwhile.
+const callDoc = () => (callWin ? callWin.document : document);
+const callToast = (text) => toast(text, callDoc());
+let callOpening = false;
+// not slowed down while the main window is out of sight
+const callSleep = (ms) => new Promise((go) => (callWin || window).setTimeout(go, ms));
+
+async function detachCall() {
+  if (callWin || callOpening) return;
+  const w = window.open("call.html", "call");
+  if (!w) return toast(t("Couldn't open the call's window"));
+  callOpening = true;
+  const there = () => w.document.readyState === "complete" && !!w.document.body?.classList.contains("call-window");
+  for (let i = 0; i < 100 && !there(); i++) await new Promise((go) => setTimeout(go, 50));
+  callOpening = false;
+  if (!callOn || !there()) {
+    if (callOn) toast(t("Couldn't open the call's window"));
+    return dockCall();
+  }
+  closeMenu();
+  foldPane("call", false);
+  const pane = $("callpane"), doc = w.document;
+  callWin = w;
+  doc.body.append(pane);
+  dressCall();
+  doc.addEventListener("mousedown", (e) => e.target.closest("#menu") || closeMenu());
+  doc.addEventListener("contextmenu", (e) => e.preventDefault());
+  doc.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    closeMenu();
+    doc.querySelector(".modal")?.remove();
+  });
+  doc.addEventListener("visibilitychange", callSeen);
+  callMoved();
+}
+
+// back in the column: its button, the window's X, or the call's end
+function dockCall() {
+  if (callWin) {
+    closeMenu();
+    const pane = $("callpane");
+    document.body.classList.remove("call-one");
+    callWin = null;
+    $("agenda-body").before(pane);
+    callMoved();
+  }
+  invoke("call_window_close").catch(() => {});
+}
+function callMoved() {
+  watchCallSize();
+  drawCall();
+  drawCallTiles();
+  if (callOn) takePictures();
+}
+listen("call-dock", dockCall);
+addEventListener("pagehide", () => callWin && dockCall());
+$("call-out").addEventListener("click", () => (callWin ? dockCall() : detachCall()));
+
+// the same theme and size of text as here, also when they change
+function dressCall() {
+  if (!callWin) return;
+  const from = document.documentElement, to = callWin.document.documentElement;
+  to.className = from.className;
+  to.lang = from.lang;
+  to.dataset.theme = from.dataset.theme;
+  to.style.zoom = from.style.zoom;
+}
+new MutationObserver(dressCall).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
+
 // the head, the lobby and the buttons
 function drawCall() {
+  if (!callOn && callWin) return dockCall(); // it draws again, in the column
   $("callpane").hidden = !callOn;
   if (!callOn && foldedPanes.has("call")) foldPane("call", false);
-  document.body.classList.toggle("call-on", !!callOn);
-  document.body.classList.toggle("call-one", !!(callOn && callOn.person));
+  document.body.classList.toggle("call-on", !!callOn && !callWin);
+  document.body.classList.toggle("call-away", !!callWin);
+  callDoc().body.classList.toggle("call-one", !!(callOn && callOn.person));
   drawCallButton();
   drawJoin();
   if (!callOn) return;
   $("call-title").textContent = callOn.title || t("Meeting");
+  if (callWin) callWin.document.title = $("call-title").textContent;
+  const out = $("call-out");
+  out.title = callWin ? t("Put the call back in the column") : t("Open the call in its own window, over the others");
+  out.setAttribute("aria-label", out.title);
+  out.querySelector("use").setAttribute("href", "icons.svg#" + (callWin ? "arrow-square-in" : "arrow-square-out"));
   $("call-state").textContent = callOn.since ? callTime(Date.now() - callOn.since) : callOn.step;
   const mic = $("call-mic");
   mic.classList.toggle("off", callOn.muted);
@@ -330,7 +409,7 @@ function callTile(key, name, who, line, video, screen, waits, seat) {
     });
     tile.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      open({ x: e.clientX, y: e.clientY });
+      open({ x: e.clientX, y: e.clientY, doc: tile.ownerDocument });
     });
     tile.append(more);
   }
@@ -352,7 +431,7 @@ function callMark(name, title) {
 
 // who speaks: a ring around them, the tiles left as they are
 function showSpeaking() {
-  for (const tile of document.querySelectorAll("#callpane .call-tile:not(.screen)")) tile.classList.toggle("speaking", callOn.speaking.includes(tile.dataset.key));
+  for (const tile of $("callpane").querySelectorAll(".call-tile:not(.screen)")) tile.classList.toggle("speaking", callOn.speaking.includes(tile.dataset.key));
 }
 
 // a reaction floats over who sent it, and goes
@@ -364,7 +443,7 @@ function showReaction(who, name) {
   const float = el("span", "call-float", emoji);
   float.style.left = 20 + Math.random() * 55 + "%";
   callFloats.set(who, [...(callFloats.get(who) || []), float].slice(-6));
-  document.querySelector(`#callpane .call-tile[data-key="${CSS.escape(who)}"]`)?.append(float);
+  $("callpane").querySelector(`.call-tile[data-key="${CSS.escape(who)}"]`)?.append(float);
   setTimeout(() => {
     float.remove();
     callFloats.set(who, (callFloats.get(who) || []).filter((f) => f !== float));
@@ -412,7 +491,7 @@ function drawCallTiles() {
   setTiles($("call-grid"), rest.map(([, tile]) => tile));
   for (const key of callTiles.keys()) if (!all.some(([k]) => k === key)) callTiles.delete(key);
   // a redraw keeps what floats
-  for (const [who, floats] of callFloats) if (floats.length) document.querySelector(`#callpane .call-tile[data-key="${CSS.escape(who)}"]`)?.append(...floats);
+  for (const [who, floats] of callFloats) if (floats.length) $("callpane").querySelector(`.call-tile[data-key="${CSS.escape(who)}"]`)?.append(...floats);
   fitCams();
   // whose camera is big: it comes sharper, and always has a line
   const look = callOn.people.some((p) => p.mri === callOn.focus) ? callOn.focus : "";
@@ -444,7 +523,14 @@ function fitCams() {
   const cols = tile > best.tile ? Math.max(1, Math.floor((w + gap) / (tile + gap))) : best.cols;
   grid.style.gridTemplateColumns = `repeat(${cols}, ${tile}px)`;
 }
-new ResizeObserver(() => callOn && (fitCams(), tellSizes())).observe($("call-scroll"));
+let callSizes = null;
+// by the window it is in: another's doesn't notice
+function watchCallSize() {
+  callSizes?.disconnect();
+  callSizes = new (callWin || window).ResizeObserver(() => callOn && (fitCams(), tellSizes()));
+  callSizes.observe($("call-scroll"));
+}
+watchCallSize();
 $("call-scroll").addEventListener("scroll", () => tellSizes(), { passive: true });
 
 const callPictures = new Map(); // line → its last picture (a data: URL)
@@ -454,9 +540,9 @@ let callSized = null, sizesTimer = 0; // the sizes we last told
 
 // the tiles with a picture that are in sight
 function tilesInSight() {
-  if (document.hidden) return [];
+  if (callDoc().hidden) return [];
   const pane = $("call-scroll").getBoundingClientRect();
-  return [...document.querySelectorAll("#callpane .call-tile.video")].map((tile) => ({ line: tile.dataset.line, at: tile.getBoundingClientRect() })).filter(({ at }) => at.height && at.bottom > pane.top && at.top < pane.bottom);
+  return [...$("callpane").querySelectorAll(".call-tile.video")].map((tile) => ({ line: tile.dataset.line, at: tile.getBoundingClientRect() })).filter(({ at }) => at.height && at.bottom > pane.top && at.top < pane.bottom);
 }
 // the call makes each picture as wide as it is shown, and none out of
 // sight; in steps, so dragging the pane's edge doesn't ask at every point
@@ -465,7 +551,7 @@ function tellSizes() {
   sizesTimer = setTimeout(() => {
     sizesTimer = 0;
     if (!callOn || !callOn.since) return;
-    const sizes = tilesInSight().map(({ line, at }) => line + "=" + Math.ceil((at.width * devicePixelRatio) / 40) * 40).sort().join(" ");
+    const sizes = tilesInSight().map(({ line, at }) => line + "=" + Math.ceil((at.width * (callWin || window).devicePixelRatio) / 40) * 40).sort().join(" ");
     if (sizes === callSized) return;
     callSized = sizes;
     invoke("call_send", { what: "sizes " + sizes }).catch(() => (callSized = null));
@@ -500,17 +586,17 @@ document.addEventListener("beforeinput", () => (typedAt = performance.now()), tr
 const picturesDrawn = () => new Promise((go) => {
   // no frames come to a window out of sight
   const late = setTimeout(go, 500);
-  requestAnimationFrame(() => setTimeout(() => (clearTimeout(late), go()), 0));
+  (callWin || window).requestAnimationFrame(() => setTimeout(() => (clearTimeout(late), go()), 0));
 });
 async function takePictures() {
   picturesMore = true;
   if (picturesBusy) return;
   picturesBusy = true;
   try {
-    while (picturesMore && callOn && !document.hidden) {
+    while (picturesMore && callOn && !callDoc().hidden) {
       const gap = performance.now() - typedAt < 1500 ? PICTURES_TYPING : callLight() ? PICTURES_LIGHT : PICTURES_GAP;
       const wait = picturesAt + gap - performance.now();
-      if (wait > 0) await new Promise((go) => setTimeout(go, wait));
+      if (wait > 0) await callSleep(wait);
       picturesMore = false;
       picturesAt = performance.now();
       const got = await invoke("call_pictures", { lines: tilesInSight().map(({ line }) => line) });
@@ -524,11 +610,12 @@ async function takePictures() {
   picturesBusy = false;
 }
 listen("call-pictures", takePictures);
-document.addEventListener("visibilitychange", () => callOn && (tellSizes(), document.hidden || takePictures()));
+const callSeen = () => callOn && (tellSizes(), callDoc().hidden || takePictures());
+document.addEventListener("visibilitychange", callSeen);
 
 function showPicture(line, jpeg) {
   callPictures.set(line, "data:image/jpeg;base64," + jpeg);
-  const tile = document.querySelector(`#callpane .call-tile.video[data-line="${CSS.escape(line)}"]`);
+  const tile = $("callpane").querySelector(`.call-tile.video[data-line="${CSS.escape(line)}"]`);
   if (!tile) return;
   const img = tile.querySelector(".call-picture");
   img.src = callPictures.get(line);
@@ -541,7 +628,7 @@ const callTime = (ms) => {
 };
 setInterval(() => callOn && callOn.since && ($("call-state").textContent = callTime(Date.now() - callOn.since)), 1000);
 
-const callSend = (what) => invoke("call_send", { what }).catch((e) => toast(String(e)));
+const callSend = (what) => invoke("call_send", { what }).catch((e) => callToast(String(e)));
 $("call-cam").addEventListener("click", () => callSend("camera"));
 $("call-mic").addEventListener("click", () => callSend("mute"));
 $("call-share").addEventListener("click", () => callSend("screen"));
@@ -566,7 +653,7 @@ $("call-react").addEventListener("click", () => {
 
 // the open menu goes over its button, its width now known
 function overCall(button) {
-  const menu = $("menu"), r = button.getBoundingClientRect();
+  const menu = $("menu"), r = button.getBoundingClientRect(), { innerWidth } = menu.ownerDocument.defaultView;
   menu.classList.add("call-menu");
   menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + "px";
   menu.style.top = Math.max(8, r.top - menu.offsetHeight - 4) + "px";
@@ -630,7 +717,7 @@ function clipRows(kind) {
     del.addEventListener("click", (e) => {
       e.stopPropagation();
       closeMenu();
-      confirmDialog(t("Delete “{0}”? Your original file stays where it is.", { 0: clipName(file) }), t("Delete"), () => invoke("clip_remove", { kind, name: file }).catch((x) => toast(String(x))));
+      confirmDialog(t("Delete “{0}”? Your original file stays where it is.", { 0: clipName(file) }), t("Delete"), () => invoke("clip_remove", { kind, name: file }).catch((x) => callToast(String(x))), callDoc());
     });
     box.append(menuItem(it, box), del);
     return box;
@@ -655,7 +742,7 @@ async function clipPlay(kind, file) {
     // stopped meanwhile
     if (clipHeard === ctx) from.start();
   } catch (e) {
-    toast(t("Couldn't play it: {0}", { 0: e.message || e }));
+    callToast(t("Couldn't play it: {0}", { 0: e.message || e }));
   }
 }
 
@@ -682,7 +769,7 @@ $("call-clip-stop").addEventListener("click", () => {
 // what was picked then never comes
 let clipInput = null;
 function clipPick(kind) {
-  const input = (clipInput = el("input"));
+  const input = (clipInput = callDoc().createElement("input")); // of the window that was clicked
   input.type = "file";
   input.accept = kind === "camera" ? "image/png,image/jpeg,image/gif,image/webp,video/*" : "audio/*,video/*";
   input.addEventListener("change", () => input.files[0] && clipAdd(kind, input.files[0]));
@@ -757,14 +844,14 @@ async function clipAdd(kind, file) {
       if (!add.sound) throw new Error(t("this computer can't open that sound"));
     } else if (file.type.startsWith("image/")) add.data = clip64(new Uint8Array(await file.arrayBuffer()));
     else {
-      toast(t("Preparing the video: it takes as long as it lasts, up to {0} s", { 0: CLIP_MOST }));
+      callToast(t("Preparing the video: it takes as long as it lasts, up to {0} s", { 0: CLIP_MOST }));
       // no sound in it is no error
       [add.frames, add.sound] = await Promise.all([clipFrames(file), clipSound(file).catch(() => null)]);
     }
     const name = await invoke("clip_add", add);
-    toast(kind === "camera" ? t("“{0}” is in the camera's menu", { 0: clipName(name) }) : t("“{0}” is in the microphone's menu", { 0: clipName(name) }));
+    callToast(kind === "camera" ? t("“{0}” is in the camera's menu", { 0: clipName(name) }) : t("“{0}” is in the microphone's menu", { 0: clipName(name) }));
   } catch (e) {
-    toast(t("Couldn't add it: {0}", { 0: e.message || e }));
+    callToast(t("Couldn't add it: {0}", { 0: e.message || e }));
   }
 }
 
@@ -791,16 +878,16 @@ function callMenu(d) {
     if (callOn.sharing) items.push("-", { label: t("Stop sharing"), icon: "x", act: () => callOn && callOn.sharing && callSend("screen") });
   }
   const more = $(id + "-more");
-  const shut = document.body.classList.contains("agenda-shut");
+  const shut = !callWin && document.body.classList.contains("agenda-shut");
   showMenu(items, shut ? $(id) : more.parentElement);
   const menu = $("menu");
   overCall(shut ? $(id) : more.parentElement);
-  for (const m of document.querySelectorAll(".call-more")) m.classList.toggle("open", m === more);
+  for (const m of $("callpane").querySelectorAll(".call-more")) m.classList.toggle("open", m === more);
   new MutationObserver((_, o) => {
     if (menu.isConnected) return;
     more.classList.remove("open");
     o.disconnect();
-  }).observe(document.body, { childList: true });
+  }).observe(menu.ownerDocument.body, { childList: true });
 }
 
 $("call-admit").textContent = t("Let in");

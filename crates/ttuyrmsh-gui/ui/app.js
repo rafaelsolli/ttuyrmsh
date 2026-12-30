@@ -5,7 +5,8 @@
 translatePage(document.body);
 
 const invoke = window.__TAURI__.core.invoke;
-const $ = (id) => document.getElementById(id);
+let callWin = null; // the call's own window, while it is out of the column (call.js)
+const $ = (id) => document.getElementById(id) || (callWin && callWin.document.getElementById(id));
 const PAGE = 40;
 // started by the benchmark (it opens a chat): report when things show
 const BENCH = location.hash !== "";
@@ -4089,7 +4090,9 @@ function showMenu(items, anchor) {
     }
     menu.appendChild(it instanceof Node ? it : menuItem(it, menu));
   }
-  document.body.appendChild(menu);
+  // in the window of what was clicked
+  const doc = anchor.doc || anchor.ownerDocument || document, { innerWidth, innerHeight } = doc.defaultView;
+  doc.body.appendChild(menu);
   // an element, or the point where the mouse was (a right click)
   const point = anchor.getBoundingClientRect === undefined;
   const r = point ? { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y } : anchor.getBoundingClientRect();
@@ -4382,7 +4385,7 @@ function pollDialog(c) {
   });
 }
 
-function modal(title, build) {
+function modal(title, build, doc = document) {
   const back = el("div", "modal");
   const card = el("div", "card");
   card.appendChild(el("h3", null, title));
@@ -4392,7 +4395,7 @@ function modal(title, build) {
     if (e.target === back) close();
   });
   build(card, close);
-  document.body.appendChild(back);
+  doc.body.appendChild(back);
   return close;
 }
 
@@ -4410,8 +4413,8 @@ function buttons(card, close, label, run, danger) {
   return ok;
 }
 
-function confirmDialog(text, label, run) {
-  modal(text, (card, close) => buttons(card, close, label, run, true).focus());
+function confirmDialog(text, label, run, doc) {
+  modal(text, (card, close) => buttons(card, close, label, run, true).focus(), doc);
 }
 
 // as Teams': recipients (chats and people) as chips, a message of your
@@ -4719,13 +4722,13 @@ function linkCard(c) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, doc = document) {
   let t = $("toast");
   if (!t) {
     t = el("div", "toast");
     t.id = "toast";
-    document.body.appendChild(t);
   }
+  if (t.parentNode !== doc.body) doc.body.appendChild(t);
   t.textContent = text;
   t.onclick = null;
   t.style.cursor = "";

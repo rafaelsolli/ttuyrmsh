@@ -2422,7 +2422,7 @@ button.set-cat:hover, button.set-cat.on { border-color: var(--brand); }
 /* a call of ours: the right column's top, the calendar's place (Tasks stay
    below); everyone a small 16:9 tile, the chosen one big above them, the
    buttons at the bottom as Teams' */
-body.call-on .meetbar { display: none; }
+body:is(.call-on, .call-away) .meetbar { display: none; }
 body.call-on:not(.agenda-shut) #agenda-body { display: none; }
 .callpane { flex: 1; min-height: 220px; display: flex; flex-direction: column; overflow: hidden; }
 .callpane[hidden] { display: none; }
@@ -2505,6 +2505,13 @@ body.call-one :is(.call-split:has(#call-share), #call-react) { display: none; }
 .ring-text span { color: var(--fg2); }
 .ring-card .call-btn { flex: none; width: 36px; height: 36px; }
 .ring-card .call-btn .ico { width: 18px; height: 18px; }
+/* the call in its own window (call.html): the pane is all of it */
+body.call-window { display: flex; flex-direction: column; background: var(--pane); -webkit-user-select: none; user-select: none; }
+.call-head .icon-btn { opacity: 1; margin-right: -4px; }
+.call-window .callpane { min-height: 0; }
+.call-window .call-head { padding-left: 16px; }
+.call-window .fold-btn { display: none; }
+.call-window .folds { cursor: default; }
 /* the column folded to a strip: only the buttons, one above the other,
    over the calendar's strip (whose button opens the column again) */
 body.agenda-shut .callpane { flex: none; min-height: 0; }

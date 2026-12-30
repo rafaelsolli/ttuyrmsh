@@ -15,6 +15,7 @@
 mod agents;
 mod past;
 mod alerts;
+mod call_window;
 mod calls;
 mod apps;
 mod claude;
@@ -1097,6 +1098,7 @@ fn main() {
             work::work_remove_jira,
             work::work_add_github,
             work::work_remove_github,
+            call_window::call_window_close,
             calls::call_available,
             calls::call_join,
             calls::call_pictures,
@@ -1194,7 +1196,7 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("media", |ctx, req, responder| {
             let h = ctx.app_handle().clone();
             // the web window's pages get none of it: some is fetched with your token
-            if ctx.webview_label() != "main" {
+            if !["main", call_window::LABEL].contains(&ctx.webview_label()) {
                 return responder.respond(tauri::http::Response::builder().status(403).body(Vec::new()).unwrap_or_default());
             }
             let path = req.uri().path().to_string();
@@ -1226,7 +1228,11 @@ fn main() {
                 .inner_size(wide, high)
                 .min_inner_size(720.0, 480.0)
                 // only the app's own pages; links go out through open_url
-                .on_navigation(|u| matches!(u.scheme(), "tauri") || u.host_str() == Some("tauri.localhost"))
+                .on_navigation(call_window::ours)
+                .on_new_window({
+                    let h = a.handle().clone();
+                    move |u, features| call_window::asked(&h, &u, features)
+                })
                 .build()?
                 .on_window_event({
                     let h = a.handle().clone();
@@ -1235,6 +1241,10 @@ fn main() {
                             if agents::hold_close(&h) {
                                 api.prevent_close();
                             }
+                        }
+                        // alone, it would keep the app running
+                        if matches!(e, tauri::WindowEvent::Destroyed) {
+                            call_window::call_window_close(h.clone());
                         }
                     }
                 });

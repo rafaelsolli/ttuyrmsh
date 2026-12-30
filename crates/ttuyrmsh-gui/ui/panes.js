@@ -247,6 +247,7 @@ function fitBlocks() {
 // localStorage, but for a call's: the next one starts open.
 const foldedPanes = new Set((localStorage.getItem("foldedPanes") || "").split(" ").filter(Boolean));
 function foldPane(name, shut) {
+  if (name === "call" && callWin) return; // in its own window it is all there is
   if (shut) foldedPanes.add(name);
   else foldedPanes.delete(name);
   localStorage.setItem("foldedPanes", [...foldedPanes].filter((n) => n !== "call").join(" "));

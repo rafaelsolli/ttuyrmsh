@@ -41,7 +41,7 @@ function updatesGroup() {
   if (upd.done) {
     g.appendChild(el("p", "hint", t("Installed. It runs once the window opens again; your drafts stay.")));
     button(t("Reopen now"), " primary", () => {
-      if (document.body.classList.contains("call-on")) return toast(t("Leave the call first"));
+      if (callOn) return toast(t("Leave the call first"));
       invoke("update_reopen");
     });
   } else if (upd.at !== null) {
@@ -75,7 +75,7 @@ function updatesGroup() {
 
 async function updInstall() {
   // Windows' installer closes the window
-  if (document.body.classList.contains("call-on")) return toast(t("Leave the call first"));
+  if (callOn) return toast(t("Leave the call first"));
   updSet({ at: 0, error: "" });
   try {
     await invoke("update_install");
